@@ -7,6 +7,8 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { YEMEN_GOVERNORATES } from './data/yemenLocations';
 import { INITIAL_CATEGORIES } from './data/seedData';
 import { OfflineStatusBanner } from './components/OfflineStatusBanner';
+import { GuestMarketplaceShell } from './components/engagement/GuestMarketplaceShell';
+import { getOrCreateGuestSessionId } from './utils/engagementClient';
 import type {
   BarcodeCatalogItem,
   BusinessOffer,
@@ -2361,6 +2363,41 @@ export default function App() {
     ) : null;
 
   if (!currentUser) {
+    const handleGuestAuthComplete = (
+      user: PlatformUser,
+      updatedConfig?: CommissionConfig,
+      token?: string
+    ) => {
+      if (token) {
+        sessionTokenRef.current = token;
+        syncSessionTokenStorage(token);
+      }
+      setCurrentUser(user);
+      if (updatedConfig) {
+        setState((prev) => ({ ...prev, config: updatedConfig }));
+      }
+      const nextSec =
+        initialTrackCode && canAccessSection(user, 'tracking')
+          ? 'tracking'
+          : defaultSectionForUser(user);
+      setActiveSection(nextSec);
+      const guestSid = getOrCreateGuestSessionId();
+      if (guestSid && user.accountStatus === 'active') {
+        void fetch('/api/engagement/guest-merge', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }, token || null),
+          credentials: 'include',
+          body: JSON.stringify({ sessionId: guestSid }),
+        }).catch(() => {});
+      }
+      if (user.accountStatus === 'active') {
+        void fetchScopedState({
+          tokenOverride: token || null,
+          targetSection: nextSec,
+        });
+      }
+    };
+
     return (
       <>
         {gmpQuotaBanner}
@@ -2368,51 +2405,17 @@ export default function App() {
           fallback={
             <div
               dir="rtl"
-              className="min-h-screen bg-[#0F1419] text-gray-300 flex items-center justify-center text-sm"
+              className="min-h-screen bg-stone-50 dark:bg-stone-950 text-stone-700 dark:text-stone-300 flex items-center justify-center text-sm"
             >
-              جاري تجهيز بوابة الدخول...
+              جاري فتح السوق...
             </div>
           }
         >
-          <LazyAuthGatewayView
+          <GuestMarketplaceShell
             governorates={state.governorates}
             config={state.config}
-            onLoginSuccess={(user: PlatformUser, updatedConfig?: CommissionConfig, token?: string) => {
-              if (token) {
-                sessionTokenRef.current = token;
-                syncSessionTokenStorage(token);
-              }
-              setCurrentUser(user);
-              if (updatedConfig) {
-                setState((prev) => ({ ...prev, config: updatedConfig }));
-              }
-              const nextSec =
-                initialTrackCode && canAccessSection(user, 'tracking')
-                  ? 'tracking'
-                  : defaultSectionForUser(user);
-              setActiveSection(nextSec);
-              if (user.accountStatus === 'active') {
-                void fetchScopedState({
-                  tokenOverride: token || null,
-                  targetSection: nextSec,
-                });
-              }
-            }}
-            onRegisterSuccess={(user: PlatformUser, token?: string) => {
-              if (token) {
-                sessionTokenRef.current = token;
-                syncSessionTokenStorage(token);
-              }
-              setCurrentUser(user);
-              const nextSec = defaultSectionForUser(user);
-              setActiveSection(nextSec);
-              if (user.accountStatus === 'active') {
-                void fetchScopedState({
-                  tokenOverride: token || null,
-                  targetSection: nextSec,
-                });
-              }
-            }}
+            onAuthSuccess={handleGuestAuthComplete}
+            AuthGatewayComponent={LazyAuthGatewayView}
           />
         </Suspense>
         <OfflineIndicator />

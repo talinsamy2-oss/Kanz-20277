@@ -144,6 +144,7 @@ import { StorefrontHiddenOptionsDrawer } from './StorefrontHiddenOptionsDrawer';
 import type { AppSection } from './TopNavbar';
 import { notifySystem } from '../utils/systemNotifications';
 import { trackStorefrontEvent } from '../utils/storefrontAnalytics';
+import { BentoEngagementHub } from './engagement/BentoEngagementHub';
 
 interface CartEntry {
   product: ProductItem;
@@ -1277,8 +1278,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     trackStorefrontEvent('add_to_cart', {
       storeId: product.storeId,
       productId: product.id,
-      qty: qty,
-      value: (offer ? offer.offerPrice : product.price) * qty,
+      qty: 1,
+      value: offer ? offer.offerPrice : product.price,
     });
     const unitPrice = offer ? offer.offerPrice : product.price;
     const offerId = offer?.id;
@@ -2249,6 +2250,47 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* Modern Bento Engagement Hub: Live Stories, Flash Deals, Missions & Personalized Picks */}
+      {!activeStoreId && (
+        <div className="max-w-[1320px] mx-auto px-3 sm:px-6 pt-4 pb-2">
+          <BentoEngagementHub
+            isGuest={!currentUser}
+            products={products.map((p) => ({
+              id: p.id,
+              storeId: p.storeId,
+              title: p.title,
+              category: p.category,
+              price: p.price,
+              image: p.image,
+              unitLabel: p.unitLabel,
+            }))}
+            stores={stores.map((s) => ({
+              id: s.id,
+              name: s.name,
+              category: s.category,
+              governorate: s.governorate,
+              image: s.image,
+              rating: s.rating,
+            }))}
+            harajCount={0}
+            realEstateCount={0}
+            heroImage={heroImageUrl}
+            onSelectProduct={(_pid, sid) => {
+              if (sid) setActiveStoreId(sid);
+            }}
+            onSelectStore={(sid) => {
+              if (sid) setActiveStoreId(sid);
+            }}
+            onNavigateSection={(sec) => {
+              onNavigateSection?.(sec);
+            }}
+            onRequireAuth={() => {
+              _onOpenAuth?.();
+            }}
+          />
+        </div>
+      )}
 
       {/* Section 1: Dynamic Admin-Configured Storefront Hero (General Market only) */}
       {showHeroSection && !activeStoreId && (

@@ -97,7 +97,11 @@ export const users = pgTable('users', {
   craftEmergencyAvailable: boolean('craft_emergency_available'),
   rating: doublePrecision('rating').notNull().default(5),
   createdAt: text('created_at').notNull(),
-});
+}, (table) => [
+  index('users_phone_idx').on(table.phone),
+  index('users_username_idx').on(table.username),
+  index('users_role_status_idx').on(table.role, table.accountStatus),
+]);
 
 export const categories = pgTable('categories', {
   id: text('id').primaryKey(),
@@ -109,7 +113,10 @@ export const categories = pgTable('categories', {
   active: boolean('active').notNull().default(true),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-});
+}, (table) => [
+  index('categories_parent_id_idx').on(table.parentId),
+  index('categories_active_sort_idx').on(table.active, table.sortOrder),
+]);
 
 export const stores = pgTable('stores', {
   id: text('id').primaryKey(),
@@ -141,7 +148,11 @@ export const stores = pgTable('stores', {
   businessSettings: jsonb('business_settings').$type<StoreBusinessSettings>(),
   invoiceSeq: integer('invoice_seq').notNull().default(0),
   wholesaleSeq: integer('wholesale_seq').notNull().default(0),
-});
+}, (table) => [
+  index('stores_owner_id_idx').on(table.ownerId),
+  index('stores_gov_open_idx').on(table.governorate, table.isOpen),
+  index('stores_category_idx').on(table.category),
+]);
 
 export const products = pgTable('products', {
   id: text('id').primaryKey(),
@@ -280,7 +291,12 @@ export const craftQuotes = pgTable('craft_quotes', {
   status: text('status').$type<CraftQuoteStatus>().notNull().default('pending_quote'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-});
+}, (table) => [
+  index('craft_quotes_order_id_idx').on(table.orderId),
+  index('craft_quotes_customer_id_idx').on(table.customerId),
+  index('craft_quotes_craftsman_id_idx').on(table.craftsmanUserId),
+  index('craft_quotes_status_idx').on(table.status),
+]);
 
 export const favoriteStores = pgTable('favorite_stores', {
   id: text('id').primaryKey(),
@@ -291,7 +307,10 @@ export const favoriteStores = pgTable('favorite_stores', {
     .references(() => stores.id, { onDelete: 'cascade' })
     .notNull(),
   createdAt: text('created_at').notNull(),
-});
+}, (table) => [
+  uniqueIndex('favorite_stores_user_store_idx').on(table.userId, table.storeId),
+  index('favorite_stores_store_id_idx').on(table.storeId),
+]);
 
 export const walletTransactions = pgTable(
   'wallet_transactions',
@@ -328,7 +347,9 @@ export const chatMessages = pgTable('chat_messages', {
   senderRole: text('sender_role').$type<UserRole>().notNull(),
   text: text('text').notNull(),
   createdAt: text('created_at').notNull(),
-});
+}, (table) => [
+  index('chat_messages_order_created_idx').on(table.orderId, table.createdAt),
+]);
 
 export const auditLogs = pgTable('audit_logs', {
   id: text('id').primaryKey(),
@@ -338,7 +359,10 @@ export const auditLogs = pgTable('audit_logs', {
   target: text('target').notNull(),
   severity: text('severity').$type<'info' | 'warning' | 'critical'>().notNull(),
   createdAt: text('created_at').notNull(),
-});
+}, (table) => [
+  index('audit_logs_created_at_idx').on(table.createdAt),
+  index('audit_logs_severity_idx').on(table.severity),
+]);
 
 export const otpChallenges = pgTable('otp_challenges', {
   phone: text('phone').primaryKey(),
@@ -392,7 +416,10 @@ export const storeMembers = pgTable('store_members', {
   addedByUserId: text('added_by_user_id').notNull(),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-});
+}, (table) => [
+  index('store_members_store_active_idx').on(table.storeId, table.active),
+  index('store_members_user_id_idx').on(table.userId),
+]);
 
 export const stockMovements = pgTable(
   'stock_movements',
@@ -510,7 +537,9 @@ export const storeAccounts = pgTable('store_accounts', {
   isSystem: boolean('is_system').notNull().default(false),
   active: boolean('active').notNull().default(true),
   createdAt: text('created_at').notNull(),
-});
+}, (table) => [
+  index('store_accounts_store_code_idx').on(table.storeId, table.code),
+]);
 
 export const storeAccountEntries = pgTable('store_account_entries', {
   id: text('id').primaryKey(),
@@ -569,7 +598,10 @@ export const businessOffers = pgTable('business_offers', {
   createdByUserId: text('created_by_user_id').notNull(),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-});
+}, (table) => [
+  index('business_offers_store_status_idx').on(table.storeId, table.status),
+  index('business_offers_published_ends_idx').on(table.publishedToStorefront, table.endsAt),
+]);
 
 export const wholesaleListings = pgTable('wholesale_listings', {
   id: text('id').primaryKey(),
@@ -640,7 +672,9 @@ export const businessAuditLogs = pgTable('business_audit_logs', {
   summary: text('summary').notNull(),
   amountImpact: doublePrecision('amount_impact'),
   createdAt: text('created_at').notNull(),
-});
+}, (table) => [
+  index('business_audit_logs_store_created_idx').on(table.storeId, table.createdAt),
+]);
 
 export const platformDocuments = pgTable('platform_documents', {
   id: text('id').primaryKey(),
@@ -705,7 +739,11 @@ export const directTransportRequests = pgTable('direct_transport_requests', {
   notes: text('notes'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-});
+}, (table) => [
+  index('direct_transport_status_scope_idx').on(table.status, table.scope),
+  index('direct_transport_customer_idx').on(table.customerId),
+  index('direct_transport_driver_idx').on(table.driverId),
+]);
 
 export const transportBids = pgTable('transport_bids', {
   id: text('id').primaryKey(),
@@ -724,7 +762,10 @@ export const transportBids = pgTable('transport_bids', {
   status: text('status').$type<TransportBidStatus>().notNull(),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-});
+}, (table) => [
+  index('transport_bids_request_status_idx').on(table.requestId, table.status),
+  index('transport_bids_driver_idx').on(table.driverId),
+]);
 
 export const harajListings = pgTable('haraj_listings', {
   id: text('id').primaryKey(),
@@ -750,7 +791,11 @@ export const harajListings = pgTable('haraj_listings', {
   moderationNote: text('moderation_note'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-});
+}, (table) => [
+  index('haraj_listings_status_cat_gov_idx').on(table.status, table.category, table.governorate),
+  index('haraj_listings_seller_idx').on(table.sellerId),
+  index('haraj_listings_created_at_idx').on(table.createdAt),
+]);
 
 export const harajMessages = pgTable('haraj_messages', {
   id: text('id').primaryKey(),
@@ -763,7 +808,9 @@ export const harajMessages = pgTable('haraj_messages', {
   offerAmount: doublePrecision('offer_amount'),
   text: text('text').notNull(),
   createdAt: text('created_at').notNull(),
-});
+}, (table) => [
+  index('haraj_messages_listing_created_idx').on(table.listingId, table.createdAt),
+]);
 
 export const harajReports = pgTable('haraj_reports', {
   id: text('id').primaryKey(),
@@ -779,7 +826,9 @@ export const harajReports = pgTable('haraj_reports', {
   reviewedByName: text('reviewed_by_name'),
   reviewedAt: text('reviewed_at'),
   createdAt: text('created_at').notNull(),
-});
+}, (table) => [
+  index('haraj_reports_listing_status_idx').on(table.listingId, table.status),
+]);
 
 export const realEstateAds = pgTable('real_estate_ads', {
   id: text('id').primaryKey(),
@@ -824,7 +873,11 @@ export const realEstateAds = pgTable('real_estate_ads', {
   viewsCount: integer('views_count').notNull().default(0),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-});
+}, (table) => [
+  index('real_estate_status_filter_idx').on(table.status, table.category, table.listingType, table.governorate),
+  index('real_estate_publisher_idx').on(table.publisherId),
+  index('real_estate_expires_at_idx').on(table.expiresAt),
+]);
 
 export const driverWallets = pgTable('driver_wallets', {
   driverId: text('driver_id').primaryKey().references(() => users.id),
@@ -978,6 +1031,286 @@ export const productEmbeddings = pgTable(
     updatedAt: text('updated_at').notNull(),
   },
   (table) => [index('product_embeddings_model_idx').on(table.modelName)]
+);
+
+// ==========================================
+// Engagement, Retention, Persistent Notifications, Analytics & Reviews Tables
+// ==========================================
+
+export const reviews = pgTable(
+  'reviews',
+  {
+    id: text('id').primaryKey(),
+    targetType: text('target_type').$type<'store' | 'product' | 'craftsman'>().notNull(),
+    targetId: text('target_id').notNull(),
+    storeId: text('store_id'),
+    authorId: text('author_id').notNull(),
+    authorName: text('author_name').notNull(),
+    rating: integer('rating').notNull(),
+    comment: text('comment').notNull().default(''),
+    verifiedPurchase: boolean('verified_purchase').notNull().default(false),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('reviews_target_idx').on(table.targetType, table.targetId),
+    index('reviews_store_idx').on(table.storeId),
+    index('reviews_author_idx').on(table.authorId),
+  ]
+);
+
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    type: text('type').notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    section: text('section'),
+    orderId: text('order_id'),
+    storeId: text('store_id'),
+    entityType: text('entity_type'),
+    entityId: text('entity_id'),
+    read: boolean('read').notNull().default(false),
+    readAt: text('read_at'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('notifications_user_read_created_idx').on(table.userId, table.read, table.createdAt),
+    index('notifications_type_created_idx').on(table.type, table.createdAt),
+  ]
+);
+
+export const analyticsEvents = pgTable(
+  'analytics_events',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    sessionId: text('session_id'),
+    userId: text('user_id'),
+    isGuest: boolean('is_guest').notNull().default(true),
+    storeId: text('store_id'),
+    productId: text('product_id'),
+    categoryId: text('category_id'),
+    storyId: text('story_id'),
+    dealId: text('deal_id'),
+    entityType: text('entity_type'),
+    entityId: text('entity_id'),
+    searchQuery: text('search_query'),
+    resultCount: integer('result_count'),
+    qty: integer('qty'),
+    value: doublePrecision('value'),
+    reason: text('reason'),
+    occurredAt: text('occurred_at').notNull(),
+  },
+  (table) => [
+    index('analytics_events_name_occurred_idx').on(table.name, table.occurredAt),
+    index('analytics_events_session_idx').on(table.sessionId),
+    index('analytics_events_user_idx').on(table.userId),
+    index('analytics_events_occurred_idx').on(table.occurredAt),
+  ]
+);
+
+export const merchantStories = pgTable(
+  'merchant_stories',
+  {
+    id: text('id').primaryKey(),
+    authorUserId: text('author_user_id').notNull(),
+    storeId: text('store_id'),
+    authorName: text('author_name').notNull(),
+    authorAvatar: text('author_avatar'),
+    mediaType: text('media_type').$type<'image' | 'video'>().notNull().default('image'),
+    mediaUrl: text('media_url').notNull(),
+    caption: text('caption').notNull(),
+    ctaLabel: text('cta_label'),
+    linkedEntityType: text('linked_entity_type').$type<'product' | 'store' | 'haraj' | 'real_estate' | 'flash_deal'>(),
+    linkedEntityId: text('linked_entity_id'),
+    viewsCount: integer('views_count').notNull().default(0),
+    likesCount: integer('likes_count').notNull().default(0),
+    active: boolean('active').notNull().default(true),
+    expiresAt: text('expires_at').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('merchant_stories_active_expires_idx').on(table.active, table.expiresAt),
+    index('merchant_stories_store_idx').on(table.storeId),
+  ]
+);
+
+export const storyInteractions = pgTable(
+  'story_interactions',
+  {
+    id: text('id').primaryKey(),
+    storyId: text('story_id')
+      .references(() => merchantStories.id, { onDelete: 'cascade' })
+      .notNull(),
+    actorKey: text('actor_key').notNull(),
+    userId: text('user_id'),
+    interactionType: text('interaction_type').$type<'view' | 'like' | 'click'>().notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('story_interactions_unique_idx').on(table.storyId, table.actorKey, table.interactionType),
+    index('story_interactions_story_idx').on(table.storyId),
+  ]
+);
+
+export const flashDeals = pgTable(
+  'flash_deals',
+  {
+    id: text('id').primaryKey(),
+    storeId: text('store_id').notNull(),
+    storeName: text('store_name').notNull(),
+    productId: text('product_id').notNull(),
+    title: text('title').notNull(),
+    image: text('image').notNull(),
+    originalPrice: doublePrecision('original_price').notNull(),
+    dealPrice: doublePrecision('deal_price').notNull(),
+    allocatedQty: integer('allocated_qty').notNull().default(20),
+    claimedQty: integer('claimed_qty').notNull().default(0),
+    startsAt: text('starts_at').notNull(),
+    endsAt: text('ends_at').notNull(),
+    active: boolean('active').notNull().default(true),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('flash_deals_active_ends_idx').on(table.active, table.endsAt),
+    index('flash_deals_store_idx').on(table.storeId),
+  ]
+);
+
+export const userFavorites = pgTable(
+  'user_favorites',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    entityType: text('entity_type').$type<'product' | 'haraj' | 'real_estate' | 'store'>().notNull(),
+    entityId: text('entity_id').notNull(),
+    title: text('title').notNull(),
+    image: text('image'),
+    savedPrice: doublePrecision('saved_price'),
+    lastNotifiedPrice: doublePrecision('last_notified_price'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('user_favorites_unique_idx').on(table.userId, table.entityType, table.entityId),
+    index('user_favorites_entity_idx').on(table.entityType, table.entityId),
+  ]
+);
+
+export const entityFollows = pgTable(
+  'entity_follows',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    entityType: text('entity_type').$type<'store' | 'craftsman' | 'seller'>().notNull(),
+    entityId: text('entity_id').notNull(),
+    entityName: text('entity_name').notNull(),
+    notifyOnNewOffer: boolean('notify_on_new_offer').notNull().default(true),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('entity_follows_unique_idx').on(table.userId, table.entityType, table.entityId),
+    index('entity_follows_entity_idx').on(table.entityType, table.entityId),
+  ]
+);
+
+export const savedSearches = pgTable(
+  'saved_searches',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    query: text('query').notNull(),
+    section: text('section').$type<'storefront' | 'haraj' | 'real_estate'>().notNull().default('storefront'),
+    categoryFilter: text('category_filter'),
+    governorateFilter: text('governorate_filter'),
+    maxPrice: doublePrecision('max_price'),
+    alertEnabled: boolean('alert_enabled').notNull().default(true),
+    lastMatchedAt: text('last_matched_at'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('saved_searches_user_idx').on(table.userId),
+    index('saved_searches_alert_section_idx').on(table.alertEnabled, table.section),
+  ]
+);
+
+export const recentlyViewed = pgTable(
+  'recently_viewed',
+  {
+    id: text('id').primaryKey(),
+    actorKey: text('actor_key').notNull(),
+    userId: text('user_id'),
+    entityType: text('entity_type').$type<'product' | 'store' | 'haraj' | 'real_estate'>().notNull(),
+    entityId: text('entity_id').notNull(),
+    title: text('title').notNull(),
+    image: text('image'),
+    price: doublePrecision('price'),
+    category: text('category'),
+    viewedAt: text('viewed_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('recently_viewed_actor_entity_idx').on(table.actorKey, table.entityType, table.entityId),
+    index('recently_viewed_actor_time_idx').on(table.actorKey, table.viewedAt),
+    index('recently_viewed_user_time_idx').on(table.userId, table.viewedAt),
+  ]
+);
+
+export const engagementMissions = pgTable(
+  'engagement_missions',
+  {
+    id: text('id').primaryKey(),
+    code: text('code').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull(),
+    cadence: text('cadence').$type<'daily' | 'weekly'>().notNull().default('daily'),
+    actionType: text('action_type')
+      .$type<'check_in' | 'view_story' | 'save_favorite' | 'follow_store' | 'search' | 'complete_order'>()
+      .notNull(),
+    targetCount: integer('target_count').notNull().default(1),
+    rewardPoints: integer('reward_points').notNull().default(20),
+    badgeCode: text('badge_code'),
+    active: boolean('active').notNull().default(true),
+    sortOrder: integer('sort_order').notNull().default(1),
+  },
+  (table) => [
+    uniqueIndex('engagement_missions_code_idx').on(table.code),
+    index('engagement_missions_active_sort_idx').on(table.active, table.sortOrder),
+  ]
+);
+
+export const userMissionProgress = pgTable(
+  'user_mission_progress',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    missionCode: text('mission_code').notNull(),
+    periodKey: text('period_key').notNull(),
+    progressCount: integer('progress_count').notNull().default(0),
+    completed: boolean('completed').notNull().default(false),
+    claimed: boolean('claimed').notNull().default(false),
+    claimedAt: text('claimed_at'),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('user_mission_progress_unique_idx').on(table.userId, table.missionCode, table.periodKey),
+    index('user_mission_progress_user_period_idx').on(table.userId, table.periodKey),
+  ]
+);
+
+export const userEngagementStreaks = pgTable(
+  'user_engagement_streaks',
+  {
+    userId: text('user_id').primaryKey(),
+    currentStreak: integer('current_streak').notNull().default(0),
+    longestStreak: integer('longest_streak').notNull().default(0),
+    lastCheckInDate: text('last_check_in_date'),
+    badges: jsonb('badges').$type<string[]>().notNull(),
+    totalMissionsCompleted: integer('total_missions_completed').notNull().default(0),
+    updatedAt: text('updated_at').notNull(),
+  }
 );
 
 // Drizzle Relations

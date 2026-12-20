@@ -231,6 +231,7 @@ import { registerVsCodroidSyncRoutes } from './vscodroidSyncRoutes';
 import { registerGrowthRoutes } from './growthRoutes';
 import { registerReconciliationRoutes } from './reconciliationRoutes';
 import { registerAiIntelligenceRoutes } from './aiIntelligenceRoutes';
+import { registerEngagementRoutes, recordAnalyticsEventSql } from './engagementRoutes';
 import {
   isValidImagePayload,
   isValidVideoPayload,
@@ -1840,6 +1841,21 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       };
       fs.mkdirSync(path.dirname(storefrontAnalyticsFile), { recursive: true });
       fs.appendFileSync(storefrontAnalyticsFile, `${JSON.stringify(record)}\n`, 'utf8');
+      const actor = resolveActor(req);
+      void recordAnalyticsEventSql({
+        name: record.name,
+        sessionId: typeof req.body?.sessionId === 'string' ? req.body.sessionId : null,
+        userId: actor?.id || null,
+        storeId: record.properties.storeId || null,
+        productId: record.properties.productId || null,
+        categoryId: record.properties.categoryId || null,
+        searchQuery: record.properties.searchQuery || null,
+        resultCount: record.properties.resultCount ?? null,
+        qty: record.properties.qty ?? null,
+        value: record.properties.value ?? null,
+        reason: record.properties.reason || null,
+        occurredAt: record.occurredAt,
+      });
       res.status(202).json({ ok: true });
     } catch {
       res.status(500).json({ error: 'تعذر حفظ حدث التجربة.' });
@@ -4345,9 +4361,10 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       const pool = createPool();
       const client = await pool.connect();
       try {
-        await client.query({ text: 'BEGIN', query_timeout: 10_000 });
-        await client.query({ text: sqlText, query_timeout: 60_000 });
-        await client.query({ text: 'COMMIT', query_timeout: 10_000 });
+        await client.query('BEGIN');
+        await client.query("SET LOCAL statement_timeout = '60s'");
+        await client.query(sqlText);
+        await client.query('COMMIT');
 
         const restoredState = await loadPlatformStateFromSql();
         if (restoredState) {
@@ -11887,6 +11904,27 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     requireActiveActor,
     enforcePermission,
     checkRateLimit,
+  });
+
+  registerEngagementRoutes({
+    app,
+    db,
+    requireActiveActor,
+    getOptionalActor: resolveActor,
+    enforcePermission,
+    appendAudit,
+    dispatchNotification: (n) => {
+      dispatchPlatformNotification({
+        section: 'storefront',
+        eventType: n.type as any,
+        kind: 'system:alert',
+        title: n.title,
+        body: n.body,
+        storeId: n.storeId,
+        targetUserIds: [n.userId],
+        allowSelf: false,
+      });
+    },
   });
 
   return { app, db, sessionManager, saveDb, handleLiveAiUpgrade };

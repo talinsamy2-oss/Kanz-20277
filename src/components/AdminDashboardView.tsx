@@ -41,8 +41,10 @@ import {
   Cpu,
   GitBranch,
   CloudDownload,
+  BarChart3,
 } from 'lucide-react';
 import { AssortmentMediaControls } from './media/AssortmentMediaControls';
+import { EngagementAnalyticsPanel } from './admin/EngagementAnalyticsPanel';
 import type {
   ChatMessage,
   CommissionConfig,
@@ -169,7 +171,8 @@ type AdminTab =
   | 'payment_methods'
   | 'locations'
   | 'security'
-  | 'database';
+  | 'database'
+  | 'engagement';
 
 interface AdminDashboardViewProps {
   currentUser: PlatformUser | null;
@@ -429,7 +432,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   } | null>(null);
 
   useEffect(() => {
-    if (!hasPermission(currentUser, 'admin_dashboard') && currentUser.role !== 'admin') return;
+    if (!currentUser || (!hasPermission(currentUser, 'admin_dashboard') && currentUser.role !== 'admin')) return;
     let active = true;
     fetch('/api/admin/analytics/storefront', { credentials: 'include' })
       .then((res) => (res.ok ? res.json() : null))
@@ -542,6 +545,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         group: 'system',
         icon: <Scale className="w-4 h-4 shrink-0" />,
         allowed: canFinance || hasPermission(currentUser, 'admin_dashboard'),
+      },
+      {
+        id: 'engagement',
+        label: 'تحليلات التفاعل',
+        group: 'ops',
+        icon: <BarChart3 className="w-4 h-4 shrink-0" />,
+        allowed: hasPermission(currentUser, 'admin_dashboard'),
       },
       {
         id: 'disputes',
@@ -7556,6 +7566,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       {/* TAB: Financial Reconciliation & Escrow Settlement Batches */}
       {tab === 'reconciliation' && (canFinance || hasPermission(currentUser, 'admin_dashboard')) && (
         <FinancialReconciliationPanel />
+      )}
+
+      {/* TAB: Live Engagement Analytics & Conversion Funnel */}
+      {tab === 'engagement' && hasPermission(currentUser, 'admin_dashboard') && (
+        <EngagementAnalyticsPanel />
       )}
 
       {/* Full User & RBAC Permissions Editor Modal */}
