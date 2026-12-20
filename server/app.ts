@@ -37,6 +37,7 @@ import type {
   BusinessOffer,
   ChatMessage,
   CommissionConfig,
+  ContentReport,
   CraftQuote,
   CraftQuoteStatus,
   CustomerTrustScore,
@@ -232,6 +233,16 @@ import { registerGrowthRoutes } from './growthRoutes';
 import { registerReconciliationRoutes } from './reconciliationRoutes';
 import { registerAiIntelligenceRoutes } from './aiIntelligenceRoutes';
 import { registerEngagementRoutes, recordAnalyticsEventSql } from './engagementRoutes';
+import { registerModerationRoutes } from './moderationRoutes';
+import {
+  isUserPostingRestricted,
+  screenPublishedContent,
+} from './moderationService';
+import {
+  detectDuplicateTitleInList,
+  mergeModerationSettings,
+  type ContentModerationResult,
+} from '../src/utils/contentModerationEngine';
 import {
   isValidImagePayload,
   isValidVideoPayload,
@@ -331,6 +342,7 @@ export interface PlatformDatabase {
   harajListings: HarajListing[];
   harajMessages: HarajMessage[];
   harajReports: HarajReport[];
+  contentReports: ContentReport[];
   realEstateAds: RealEstateAd[];
   driverWallets: DriverWallet[];
   customerTrustScores: CustomerTrustScore[];
@@ -440,6 +452,7 @@ function createInitialDb(): PlatformDatabase {
     harajListings: structuredClone(INITIAL_HARAJ_LISTINGS),
     harajMessages: structuredClone(INITIAL_HARAJ_MESSAGES),
     harajReports: structuredClone(INITIAL_HARAJ_REPORTS),
+    contentReports: [],
     realEstateAds: structuredClone(INITIAL_REAL_ESTATE_ADS),
     driverWallets: INITIAL_USERS.filter((u) => u.role === 'driver').map((d) => ({
       driverId: d.id,
@@ -629,6 +642,9 @@ function migrateAndSanitizeDb(parsed: PlatformDatabase): PlatformDatabase {
   }
   if (!Array.isArray(parsed.harajReports)) {
     parsed.harajReports = structuredClone(INITIAL_HARAJ_REPORTS);
+  }
+  if (!Array.isArray(parsed.contentReports)) {
+    parsed.contentReports = [];
   }
   if (!Array.isArray(parsed.realEstateAds)) {
     parsed.realEstateAds = structuredClone(INITIAL_REAL_ESTATE_ADS);
@@ -1369,6 +1385,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       harajListings: source.harajListings,
       harajMessages: source.harajMessages,
       harajReports: source.harajReports,
+      contentReports: source.contentReports || [],
       realEstateAds: source.realEstateAds || [],
     };
   }
@@ -2144,11 +2161,18 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         };
       })
       .filter(
-        (o) =>
-          o.publishedToStorefront &&
-          o.status === 'active' &&
-          openStoreIds.has(o.storeId) &&
-          o.maxQuantity - o.soldQuantity > 0
+        (o) => {
+          const prod = db.products.find((p) => p.id === o.productId);
+          const isApprovedProd =
+            !prod?.moderationStatus || prod.moderationStatus === 'approved';
+          return (
+            isApprovedProd &&
+            o.publishedToStorefront &&
+            o.status === 'active' &&
+            openStoreIds.has(o.storeId) &&
+            o.maxQuantity - o.soldQuantity > 0
+          );
+        }
       );
   }
 
@@ -2195,11 +2219,18 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     const entry = responseCache.getOrCompute(cacheKey, stateRevision, () => {
       const apkInfo = getResolvedApkInfo();
       const rawStores = db.stores.filter((s) => s.isOpen).map(sanitizeStoreForPublic);
-      const rawProducts = db.products.map((p) => sanitizeProductForViewer(p, false));
-      const rawHaraj = db.harajListings.filter((l) => l.status !== 'suspended');
+      const rawProducts = db.products
+        .filter((p) => !p.moderationStatus || p.moderationStatus === 'approved')
+        .map((p) => sanitizeProductForViewer(p, false));
+      const rawHaraj = db.harajListings.filter(
+        (l) =>
+          l.status !== 'suspended' &&
+          (!l.moderationStatus || l.moderationStatus === 'approved')
+      );
       const rawRealEstate = (db.realEstateAds || []).filter(
         (a) =>
           a.status === 'active' &&
+          (!a.moderationStatus || a.moderationStatus === 'approved') &&
           (!a.expiresAt || new Date(a.expiresAt).getTime() > Date.now())
       );
 
@@ -2383,7 +2414,10 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       const scopedHarajListings = isAdminOrStaff
         ? db.harajListings
         : db.harajListings.filter(
-            (l) => l.status !== 'suspended' || l.sellerId === actor.id
+            (l) =>
+              l.sellerId === actor.id ||
+              (l.status !== 'suspended' &&
+                (!l.moderationStatus || l.moderationStatus === 'approved'))
           );
       const visibleHarajIds = new Set(scopedHarajListings.map((l) => l.id));
       const scopedHarajMessages = db.harajMessages.filter((m) =>
@@ -2399,6 +2433,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
             (a) =>
               a.publisherId === actor.id ||
               (a.status === 'active' &&
+                (!a.moderationStatus || a.moderationStatus === 'approved') &&
                 (!a.expiresAt || new Date(a.expiresAt).getTime() > Date.now()))
           );
 
@@ -2412,12 +2447,20 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           : db.stores.map((s) =>
               accessibleStoreIds.has(s.id) ? s : sanitizeStoreForPublic(s)
             ),
-        products: db.products.map((p) =>
-          sanitizeProductForViewer(
-            p,
-            isAdminOrStaff || accessibleStoreIds.has(p.storeId)
+        products: db.products
+          .filter(
+            (p) =>
+              isAdminOrStaff ||
+              accessibleStoreIds.has(p.storeId) ||
+              !p.moderationStatus ||
+              p.moderationStatus === 'approved'
           )
-        ),
+          .map((p) =>
+            sanitizeProductForViewer(
+              p,
+              isAdminOrStaff || accessibleStoreIds.has(p.storeId)
+            )
+          ),
         publishedOffers: getActivePublishedOffers(),
         reviews: (db.reviews || []).slice(0, 400).map((r) => ({
           id: r.id,
@@ -2453,6 +2496,12 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         harajListings: scopedHarajListings,
         harajMessages: scopedHarajMessages,
         harajReports: scopedHarajReports,
+        contentReports:
+          canViewAllCategories || canViewAuditLogs
+            ? db.contentReports || []
+            : (db.contentReports || []).filter(
+                (r) => r.reporterId === actor.id || r.ownerUserId === actor.id
+              ),
         realEstateAds: scopedRealEstateAds,
         driverWallet:
           actor.role === 'driver' ? getOrCreateDriverWallet(actor) : undefined,
@@ -8559,6 +8608,10 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
                 db.config.currencyConfig,
                 DEFAULT_CURRENCY_CONFIG
               ),
+        moderationSettings:
+          incoming.moderationSettings !== undefined
+            ? mergeModerationSettings(incoming.moderationSettings)
+            : mergeModerationSettings(db.config.moderationSettings),
       };
 
       appendAudit(
@@ -9638,6 +9691,82 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     const actor = requireActiveActor(req, res);
     if (!actor) return;
 
+    const isAdminPre =
+      actor.role === 'admin' || hasPermission(actor, 'manage_catalog');
+    if (!isAdminPre) {
+      const restriction = isUserPostingRestricted(actor);
+      if (restriction.restricted) {
+        res.status(403).json({ error: restriction.message });
+        return;
+      }
+    }
+
+    const preBody = req.body as Partial<ProductItem>;
+    const preStore = db.stores.find((s) => s.id === preBody.storeId);
+    if (!preStore) {
+      res.status(404).json({ error: 'المتجر غير موجود.' });
+      return;
+    }
+    const allowedPre =
+      preStore.ownerId === actor.id || hasPermission(actor, 'manage_catalog');
+    if (!allowedPre) {
+      res.status(403).json({ error: 'غير مصرح بإضافة منتجات لهذا المتجر.' });
+      return;
+    }
+    if (!preBody.title || !preBody.price || preBody.price <= 0) {
+      res.status(400).json({
+        error: 'يرجى إدخال اسم المنتج/الخدمة والسعر الصحيح.',
+      });
+      return;
+    }
+    if (
+      typeof preBody.image === 'string' &&
+      preBody.image.trim().length > 0 &&
+      !isValidImagePayload(preBody.image)
+    ) {
+      res.status(400).json({
+        error: 'صيغة أو حجم الصورة غير صالح. اختر صورة JPG/PNG/WebP أو رابطاً آمناً.',
+      });
+      return;
+    }
+    if (
+      typeof preBody.videoUrl === 'string' &&
+      preBody.videoUrl.trim().length > 0 &&
+      !isValidVideoPayload(preBody.videoUrl)
+    ) {
+      res.status(400).json({
+        error: 'صيغة أو رابط الفيديو غير صالح. ارفع فيديو MP4/WebM (حتى 12 ميجابايت) أو ألصق رابط https.',
+      });
+      return;
+    }
+
+    const screening = await screenPublishedContent({
+      targetType: 'product',
+      title: preBody.title || '',
+      description: preBody.description || '',
+      price: Number(preBody.price || 0),
+      category: preBody.category || preStore.category,
+      image: preBody.image,
+      settings: db.config.moderationSettings,
+      isVerifiedPublisher: Boolean(preStore.verified || actor.whatsappVerified),
+    });
+
+    if (screening.decision === 'reject') {
+      appendAudit(
+        actor.name,
+        actor.role,
+        `منع إضافة منتج مخالف: ${String(preBody.title || '').slice(0, 60)} (${screening.reason})`,
+        preStore.id,
+        'warning'
+      );
+      saveDb();
+      res.status(400).json({
+        error: screening.reason,
+        moderationFlags: screening.flags,
+      });
+      return;
+    }
+
     await withDbLock(() => {
       const {
         storeId,
@@ -9663,7 +9792,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         isService,
         estimatedDurationMinutes,
         warrantyIncluded,
-      } = req.body as Partial<ProductItem>;
+      } = preBody;
       const store = db.stores.find((s) => s.id === storeId);
       if (!store) {
         res.status(404).json({ error: 'المتجر غير موجود.' });
@@ -9681,15 +9810,14 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         });
         return;
       }
-      if (typeof image === 'string' && image.trim().length > 0 && !isValidImagePayload(image)) {
-        res.status(400).json({
-          error: 'صيغة أو حجم الصورة غير صالح. اختر صورة JPG/PNG/WebP أو رابطاً آمناً.',
-        });
-        return;
-      }
-      if (typeof videoUrl === 'string' && videoUrl.trim().length > 0 && !isValidVideoPayload(videoUrl)) {
-        res.status(400).json({
-          error: 'صيغة أو رابط الفيديو غير صالح. ارفع فيديو MP4/WebM (حتى 12 ميجابايت) أو ألصق رابط https.',
+      if (
+        detectDuplicateTitleInList(
+          title,
+          db.products.filter((p) => p.storeId === store.id).map((p) => p.title)
+        )
+      ) {
+        res.status(409).json({
+          error: 'يوجد منتج بنفس الاسم مسجل مسبقاً في هذا المتجر.',
         });
         return;
       }
@@ -9734,6 +9862,8 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         res.status(400).json({ error: priceCheck.error });
         return;
       }
+      const nowIso = new Date().toISOString();
+      const requiresReview = screening.decision === 'review';
       const product: ProductItem = {
         id: `prod-${Date.now()}`,
         storeId: store.id,
@@ -9770,6 +9900,12 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
             : undefined,
         warrantyIncluded:
           typeof warrantyIncluded === 'boolean' ? warrantyIncluded : undefined,
+        moderationStatus: screening.moderationStatus,
+        moderationReason: requiresReview ? screening.reason : undefined,
+        moderationFlags: screening.flags.length ? screening.flags : undefined,
+        reportsCount: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
       };
       db.products.unshift(product);
 
@@ -9790,7 +9926,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           reason: 'رصيد افتتاحي عند إضافة الصنف',
           createdByUserId: actor.id,
           createdByName: actor.name,
-          createdAt: new Date().toISOString(),
+          createdAt: nowIso,
         });
       }
 
@@ -9810,22 +9946,52 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         });
       }
 
-      dispatchPlatformNotification({
-        section: 'storefront',
-        eventType: 'new_product',
-        kind: 'product:created',
-        title: `منتج جديد من ${store.name}`,
-        body: `تمت إضافة "${product.title}" بسعر ${product.price.toLocaleString()} ر.ي.`,
-        entityType: 'product',
-        entityId: product.id,
-        storeId: store.id,
-        productId: product.id,
-        actorUserId: actor.id,
-        broadcastToSubscribers: true,
-      });
+      if (requiresReview) {
+        const adminIds = db.users
+          .filter(
+            (u) =>
+              u.accountStatus === 'active' &&
+              (u.role === 'admin' || hasPermission(u, 'manage_catalog'))
+          )
+          .map((u) => u.id);
+        if (adminIds.length > 0) {
+          dispatchPlatformNotification({
+            section: 'admin',
+            eventType: 'system_alert',
+            kind: 'system:alert',
+            title: `منتج بانتظار المراجعة: ${product.title}`,
+            body: `${store.name}: ${screening.reason}`,
+            entityType: 'product',
+            entityId: product.id,
+            storeId: store.id,
+            productId: product.id,
+            targetUserIds: adminIds,
+            allowSelf: false,
+          });
+        }
+      } else {
+        dispatchPlatformNotification({
+          section: 'storefront',
+          eventType: 'new_product',
+          kind: 'product:created',
+          title: `منتج جديد من ${store.name}`,
+          body: `تمت إضافة "${product.title}" بسعر ${product.price.toLocaleString()} ر.ي.`,
+          entityType: 'product',
+          entityId: product.id,
+          storeId: store.id,
+          productId: product.id,
+          actorUserId: actor.id,
+          broadcastToSubscribers: true,
+        });
+      }
 
       saveDb();
-      res.status(201).json({ product, barcodeCatalog: db.barcodeCatalog });
+      res.status(201).json({
+        product,
+        barcodeCatalog: db.barcodeCatalog,
+        requiresReview,
+        moderationMessage: requiresReview ? screening.reason : undefined,
+      });
     });
   });
 
@@ -9899,7 +10065,15 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     const actor = requireActiveActor(req, res);
     if (!actor) return;
 
-    await withDbLock(() => {
+    if (actor.role !== 'admin' && !hasPermission(actor, 'manage_catalog')) {
+      const restriction = isUserPostingRestricted(actor);
+      if (restriction.restricted) {
+        res.status(403).json({ error: restriction.message });
+        return;
+      }
+    }
+
+    await withDbLock(async () => {
       const store = db.stores.find((s) => s.id === req.params.storeId);
       if (!store) {
         res.status(404).json({ error: 'المتجر غير موجود.' });
@@ -9977,6 +10151,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
 
+      const preScreenings: ContentModerationResult[] = [];
       for (let i = 0; i < items.length; i += 1) {
         const raw = items[i];
         const cleanTitle = sanitizePlainText(raw.title || '', 140);
@@ -10010,6 +10185,39 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           });
           return;
         }
+
+        const itemScreen = await screenPublishedContent({
+          targetType: 'product',
+          title: cleanTitle,
+          description: sanitizePlainText(raw.description || cleanTitle, 3000) || cleanTitle,
+          price: priceCheck.value,
+          category: store.category,
+          image: raw.image,
+          settings: db.config.moderationSettings,
+          isVerifiedPublisher: Boolean(store.verified || actor.whatsappVerified),
+          useAiWhenAvailable: false,
+        });
+        if (itemScreen.decision === 'reject') {
+          res.status(400).json({
+            error: `تم رفض الصنف رقم ${i + 1} ("${cleanTitle}"): ${itemScreen.reason}`,
+            moderationFlags: itemScreen.flags,
+          });
+          return;
+        }
+        preScreenings.push(itemScreen);
+      }
+
+      for (let i = 0; i < items.length; i += 1) {
+        const raw = items[i];
+        const itemScreen = preScreenings[i];
+        const cleanTitle = sanitizePlainText(raw.title || '', 140);
+        const priceCheck = validateMoneyAmount(raw.price, {
+          min: 1,
+          max: 100_000_000,
+          integer: true,
+          label: `سعر الصنف #${i + 1}`,
+        });
+        if (!priceCheck.valid) continue;
 
         const isSvc = store.vendorType === 'craftsman';
         const cleanBaseUnit = sanitizePlainText(raw.unitLabel || (isSvc ? 'خدمة' : 'قطعة'), 40) || 'قطعة';
@@ -10048,6 +10256,13 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           videoUrl: raw.videoUrl?.trim() || undefined,
           inStock: isSvc ? true : desiredStock > 0,
           isService: isSvc,
+          moderationStatus: itemScreen.moderationStatus,
+          moderationReason:
+            itemScreen.decision === 'review' ? itemScreen.reason : undefined,
+          moderationFlags: itemScreen.flags.length ? itemScreen.flags : undefined,
+          reportsCount: 0,
+          createdAt: nowIso,
+          updatedAt: nowIso,
         };
         db.products.unshift(product);
         createdProducts.push(product);
@@ -10161,6 +10376,61 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     const actor = requireActiveActor(req, res);
     if (!actor) return;
 
+    const existingProd = db.products.find((p) => p.id === req.params.id);
+    if (!existingProd) {
+      res.status(404).json({ error: 'المنتج غير موجود.' });
+      return;
+    }
+    const existingStore = db.stores.find((s) => s.id === existingProd.storeId);
+    const isAdminOrCatalogPre = hasPermission(actor, 'manage_catalog');
+    const allowedPre =
+      existingStore?.ownerId === actor.id || isAdminOrCatalogPre;
+    if (!allowedPre) {
+      res.status(403).json({ error: 'غير مصرح بتعديل هذا الصنف.' });
+      return;
+    }
+    if (!isAdminOrCatalogPre) {
+      const restriction = isUserPostingRestricted(actor);
+      if (restriction.restricted) {
+        res.status(403).json({ error: restriction.message });
+        return;
+      }
+    }
+
+    const bodyRecordPre = req.body as Partial<ProductItem>;
+    const editTouchesContent =
+      typeof bodyRecordPre.title === 'string' ||
+      typeof bodyRecordPre.description === 'string' ||
+      typeof bodyRecordPre.price === 'number' ||
+      typeof bodyRecordPre.image === 'string';
+
+    const editScreening =
+      !isAdminOrCatalogPre && editTouchesContent
+        ? await screenPublishedContent({
+            targetType: 'product',
+            title: bodyRecordPre.title ?? existingProd.title,
+            description: bodyRecordPre.description ?? existingProd.description,
+            price:
+              typeof bodyRecordPre.price === 'number'
+                ? bodyRecordPre.price
+                : existingProd.price,
+            category: bodyRecordPre.category ?? existingProd.category,
+            image: bodyRecordPre.image ?? existingProd.image,
+            settings: db.config.moderationSettings,
+            isVerifiedPublisher: Boolean(
+              existingStore?.verified || actor.whatsappVerified
+            ),
+          })
+        : null;
+
+    if (editScreening && editScreening.decision === 'reject') {
+      res.status(400).json({
+        error: editScreening.reason,
+        moderationFlags: editScreening.flags,
+      });
+      return;
+    }
+
     await withDbLock(() => {
       const product = db.products.find((p) => p.id === req.params.id);
       if (!product) {
@@ -10174,7 +10444,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         res.status(403).json({ error: 'غير مصرح بتعديل هذا الصنف.' });
         return;
       }
-      const bodyRecord = req.body as Partial<ProductItem>;
+      const bodyRecord = bodyRecordPre;
       if (bodyRecord.stockQty !== undefined) {
         res.status(400).json({
           error: 'يُمنع تعديل رصيد المخزون مباشرة؛ استخدم حركات المخزون أو جلسة الجرد.',
@@ -10275,6 +10545,16 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         product.categoryId = hydrated.categoryId;
         product.subCategoryId = hydrated.subCategoryId;
       }
+
+      if (editScreening && !isAdminOrCatalogPre) {
+        product.moderationStatus = editScreening.moderationStatus;
+        product.moderationReason =
+          editScreening.decision === 'review' ? editScreening.reason : undefined;
+        product.moderationFlags = editScreening.flags.length
+          ? editScreening.flags
+          : undefined;
+      }
+      product.updatedAt = new Date().toISOString();
 
       if (product.barcode) {
         db.barcodeCatalog = upsertBarcodeCatalogItem(db.barcodeCatalog, {
@@ -11840,6 +12120,17 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     saveDb,
     requireActiveActor,
     enforcePermission,
+    appendAudit,
+    dispatchNotification: dispatchPlatformNotification,
+  });
+
+  registerModerationRoutes({
+    app,
+    db,
+    withDbLock,
+    saveDb,
+    requireActiveActor,
+    hasPermission,
     appendAudit,
     dispatchNotification: dispatchPlatformNotification,
   });

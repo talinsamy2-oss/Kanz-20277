@@ -15,6 +15,7 @@ import { hasPermission } from '../utils/permissions';
 import { mergeSiteContent, sanitizeSafeMediaUrl } from '../utils/siteContentEngine';
 import { ApkDownloadButton } from './PWAInstallButton';
 import { preloadSectionBundle } from '../utils/sectionLoader';
+import { PORTAL_LABELS } from '../utils/arabicTextHelper';
 
 export type AppSection =
   | 'storefront'
@@ -89,56 +90,56 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
     const items: { id: AppSection; label: string; allowed: boolean }[] = [
       {
         id: 'storefront',
-        label: 'المتاجر والخدمات',
+        label: PORTAL_LABELS.storefront.full,
         allowed: hasPermission(currentUser, 'view_storefront'),
       },
       {
         id: 'transport',
-        label: 'النقل والتوصيل',
+        label: PORTAL_LABELS.transport.full,
         allowed: hasPermission(currentUser, 'direct_transport'),
       },
       {
         id: 'haraj',
-        label: 'بيع وشراء',
+        label: PORTAL_LABELS.haraj.full,
         allowed: hasPermission(currentUser, 'haraj_market'),
       },
       {
         id: 'real_estate',
-        label: 'العقارات',
+        label: PORTAL_LABELS.realEstate.full,
         allowed: hasPermission(currentUser, 'real_estate_market'),
       },
       {
         id: 'tracking',
-        label: 'طلباتي',
+        label: PORTAL_LABELS.orders.full,
         allowed: hasPermission(currentUser, 'track_orders'),
       },
       {
         id: 'driver',
-        label: 'طلبات التوصيل',
+        label: PORTAL_LABELS.driver.full,
         allowed: hasPermission(currentUser, 'driver_portal'),
       },
       {
         id: 'merchant',
-        label: 'إدارة متجري',
+        label: PORTAL_LABELS.merchant.full,
         allowed:
           hasPermission(currentUser, 'merchant_portal') &&
           currentUser?.role !== 'craftsman',
       },
       {
         id: 'business',
-        label: 'إدارة الأعمال',
+        label: PORTAL_LABELS.business.full,
         allowed: hasBusinessAccess,
       },
       {
         id: 'craftsman',
-        label: 'إدارة مهنتي',
+        label: PORTAL_LABELS.craftsman.full,
         allowed:
           hasPermission(currentUser, 'craftsman_portal') ||
           currentUser?.role === 'craftsman',
       },
       {
         id: 'admin',
-        label: 'لوحة التحكم',
+        label: PORTAL_LABELS.admin.full,
         allowed: hasPermission(currentUser, 'admin_dashboard'),
       },
     ];
@@ -160,7 +161,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 bg-[#F7F6F2]/95 dark:bg-[#131920]/95 backdrop-blur-md border-b border-[#E2DFD7] dark:border-slate-800 transition-colors">
-      <div className="max-w-[1320px] mx-auto px-3 sm:px-6 h-[52px] md:h-16 flex items-center justify-between gap-2 sm:gap-3 lg:gap-4">
+      <div className="max-w-[1520px] mx-auto px-3 sm:px-6 h-[52px] md:h-16 flex items-center justify-between gap-2 sm:gap-3 lg:gap-4">
         {/* Zone 1: Sidebar Trigger + Brand Wordmark + Dedicated Role Interface Label */}
         <div className="flex items-center gap-2 min-w-0 shrink-0">
           {onOpenSidebarDrawer && (
@@ -259,7 +260,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
             >
               <Bell className="w-4 h-4 text-[#0E7C5B]" />
               {unreadNotificationsCount > 0 && (
-                <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold font-mono-num flex items-center justify-center shadow-xs">
+                <span className="absolute -top-1 -left-1 min-w-[19px] h-[19px] px-1 rounded-full bg-rose-600 text-white text-[11px] leading-none font-bold font-mono-num flex items-center justify-center shadow-xs">
                   {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
                 </span>
               )}
@@ -294,9 +295,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
               <span>خدمات ذكية</span>
             </button>
           )}
-          <div className="hidden sm:inline-flex shrink-0">
-            <ApkDownloadButton apkUrl={apkDownloadUrl} compactMobile />
-          </div>
+          <ApkDownloadButton apkUrl={apkDownloadUrl} compactMobile />
           <button
             type="button"
             onClick={onOpenAuth}

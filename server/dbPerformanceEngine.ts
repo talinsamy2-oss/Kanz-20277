@@ -171,6 +171,7 @@ export interface ScopedStatePayloadInput {
     harajListings: HarajListing[];
     harajMessages: any[];
     harajReports: any[];
+    contentReports?: any[];
     realEstateAds: RealEstateAd[];
     driverWallet?: any;
     driverWallets?: any[];
@@ -251,6 +252,7 @@ export function buildScopedStateResponse(input: ScopedStatePayloadInput): Record
     harajListings: harajList,
     harajMessages: includeHaraj ? data.harajMessages : [],
     harajReports: includeHaraj || fullMode ? data.harajReports : [],
+    contentReports: data.contentReports || [],
     realEstateAds: realEstateList,
     driverWallet: data.driverWallet,
     driverWallets: fullMode ? data.driverWallets : undefined,

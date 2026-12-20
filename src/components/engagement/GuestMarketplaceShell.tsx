@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BadgeCheck,
   Building2,
   ChevronLeft,
   ChevronRight,
+  Columns3,
+  LayoutGrid,
   LogIn,
   MapPin,
+  RotateCcw,
   Search,
   ShoppingBag,
   Store,
@@ -23,9 +27,19 @@ import type {
 } from '../../types/platform';
 import type { PendingGuestAction, ProtectedActionKind } from '../../utils/engagementEngine';
 import { trackEngagementEvent } from '../../utils/engagementClient';
-import { getMainCategories } from '../../utils/categoryEngine';
+import {
+  DEFAULT_CATEGORY_FALLBACK_IMAGE,
+  getMainCategories,
+  resolveCategoryLiveImage,
+} from '../../utils/categoryEngine';
 import { BentoEngagementHub } from './BentoEngagementHub';
 import { GuestAuthSheet } from './GuestAuthModal';
+import { AppUpdateButton } from '../PWAInstallButton';
+import {
+  formatCategoryLabel,
+  formatStoreName,
+  PORTAL_LABELS,
+} from '../../utils/arabicTextHelper';
 
 interface PublicCatalogPayload {
   categories?: PlatformCategory[];
@@ -50,6 +64,7 @@ interface GuestMarketplaceShellProps {
 }
 
 const FALLBACK_IMG = '/src/assets/images/store_mocha_coffee_1794956799801.jpg';
+const HERO_ALL_CATEGORIES_IMG = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
 
 const formatYer = (value: number) => `${Math.round(Number(value || 0)).toLocaleString('en-US')} ر.ي`;
 
@@ -65,11 +80,29 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
   const [section, setSection] = useState<'storefront' | 'haraj' | 'real_estate'>('storefront');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
+  const [gridColumns, setGridColumns] = useState<3 | 4>(() => {
+    try {
+      const saved = window.localStorage.getItem('kanz_grid_columns');
+      return saved === '3' ? 3 : 4;
+    } catch {
+      return 4;
+    }
+  });
   const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(null);
   const [authSheetOpen, setAuthSheetOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<PendingGuestAction | null>(null);
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const [carouselPaused, setCarouselPaused] = useState(false);
+
+  const handleSetGridColumns = (cols: 3 | 4) => {
+    setGridColumns(cols);
+    try {
+      window.localStorage.setItem('kanz_grid_columns', String(cols));
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const fetchCatalog = async () => {
     setLoading(true);
@@ -120,9 +153,28 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
 
   const storeById = useMemo(() => new Map(stores.map((s) => [s.id, s])), [stores]);
 
+  const filteredStores = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return stores.filter((s) => {
+      if (selectedCategory && s.category !== selectedCategory && s.categoryId !== selectedCategory) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.category.toLowerCase().includes(q) ||
+        (s.governorate || '').toLowerCase().includes(q) ||
+        (s.tagline || s.description || '').toLowerCase().includes(q)
+      );
+    });
+  }, [stores, searchQuery, selectedCategory]);
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return products.filter((p) => {
+      if (selectedStoreId && p.storeId !== selectedStoreId) {
+        return false;
+      }
       if (selectedCategory && p.category !== selectedCategory && p.categoryId !== selectedCategory) {
         return false;
       }
@@ -135,7 +187,9 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
         (store?.name || '').toLowerCase().includes(q)
       );
     });
-  }, [products, searchQuery, selectedCategory, storeById]);
+  }, [products, searchQuery, selectedCategory, selectedStoreId, storeById]);
+
+  const activeFilterStore = selectedStoreId ? storeById.get(selectedStoreId) || null : null;
 
   const filteredHaraj = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -191,12 +245,13 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
     >
       {/* Top 3-Zone Header Contract */}
       <header className="sticky top-0 z-40 bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border-b border-stone-200 dark:border-stone-800">
-        <div className="max-w-[1380px] mx-auto px-3.5 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
+        <div className="max-w-[1520px] mx-auto px-3.5 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
           <button
             type="button"
             onClick={() => {
               setSection('storefront');
               setSelectedCategory(null);
+              setSelectedStoreId(null);
               setSearchQuery('');
             }}
             className="text-lg font-extrabold tracking-tight text-amber-800 dark:text-amber-400 whitespace-nowrap shrink-0 cursor-pointer"
@@ -214,7 +269,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                   : 'border-transparent hover:text-stone-900 dark:hover:text-stone-100'
               }`}
             >
-              السوق والمتاجر
+              {PORTAL_LABELS.storefront.full}
             </button>
             <button
               type="button"
@@ -225,7 +280,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                   : 'border-transparent hover:text-stone-900 dark:hover:text-stone-100'
               }`}
             >
-              الحراج
+              {PORTAL_LABELS.haraj.full}
             </button>
             <button
               type="button"
@@ -236,120 +291,203 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                   : 'border-transparent hover:text-stone-900 dark:hover:text-stone-100'
               }`}
             >
-              العقارات
+              {PORTAL_LABELS.realEstate.full}
             </button>
           </nav>
 
-          <button
-            type="button"
-            onClick={() => openAuthPrompt()}
-            data-testid="guest-login-btn"
-            className="min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white px-4 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <LogIn className="w-4 h-4" />
-            <span>دخول / حسابي</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <AppUpdateButton compactMobile />
+            <button
+              type="button"
+              onClick={() => openAuthPrompt()}
+              data-testid="guest-login-btn"
+              className="min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white px-4 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>دخول / حسابي</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="max-w-[1380px] mx-auto px-3.5 sm:px-6 pt-4 space-y-5">
-        {/* Search Row */}
-        <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-stone-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={
-                section === 'storefront'
-                  ? 'ابحث عن منتج، متجر، عسل، بن يمني...'
-                  : section === 'haraj'
-                    ? 'ابحث في إعلانات الحراج...'
-                    : 'ابحث عن شقة، أرض، محل تجاري...'
-              }
-              aria-label="بحث في السوق"
-              className="w-full min-h-[46px] rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 pr-10 pl-4 text-sm text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-amber-600"
-            />
-          </div>
-          {searchQuery.trim() && (
+      <main className="max-w-[1520px] mx-auto px-3.5 sm:px-6 pt-4 space-y-5">
+        {/* Search Row + External Reset Sort Control */}
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+          <form onSubmit={handleSearchSubmit} className="flex items-center gap-2 flex-1 min-w-[240px]">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-stone-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  section === 'storefront'
+                    ? 'ابحث عن منتج، متجر، عسل، بن يمني...'
+                    : section === 'haraj'
+                      ? 'ابحث في إعلانات الحراج...'
+                      : 'ابحث عن شقة، أرض، محل تجاري...'
+                }
+                aria-label="بحث في السوق"
+                className="w-full min-h-[46px] rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 pr-10 pl-4 text-sm text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-amber-600"
+              />
+            </div>
+            {searchQuery.trim() && (
+              <button
+                type="button"
+                onClick={() => openAuthPrompt('save_search', `حفظ البحث "${searchQuery.trim()}" وتفعيل التنبيهات`)}
+                className="min-h-[46px] rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 px-3.5 text-xs font-semibold text-amber-800 dark:text-amber-400 hover:bg-stone-50 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                احفظ البحث
+              </button>
+            )}
+          </form>
+          {(Boolean(searchQuery.trim()) || Boolean(selectedCategory) || Boolean(selectedStoreId)) && (
             <button
               type="button"
-              onClick={() => openAuthPrompt('save_search', `حفظ البحث "${searchQuery.trim()}" وتفعيل التنبيهات`)}
-              className="min-h-[46px] rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 px-3.5 text-xs font-semibold text-amber-800 dark:text-amber-400 hover:bg-stone-50 cursor-pointer whitespace-nowrap shrink-0"
+              data-testid="guest-reset-filters-btn"
+              onClick={() => {
+                setSearchQuery('');
+                setSelectedCategory(null);
+                setSelectedStoreId(null);
+              }}
+              aria-label="إعادة ضبط الفرز"
+              className="min-h-[46px] inline-flex items-center justify-center gap-1.5 px-3.5 rounded-2xl border text-xs font-bold whitespace-nowrap transition-colors shrink-0 bg-amber-700 border-amber-700 text-white hover:bg-amber-800 cursor-pointer shadow-xs"
             >
-              احفظ البحث
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span>إعادة ضبط الفرز</span>
             </button>
           )}
-        </form>
+        </div>
 
-        {/* Top Auto-Scrolling Categories Carousel (Storefront) */}
+        {/* Top Auto-Scrolling Categories Photo Carousel (Storefront) */}
         {section === 'storefront' && categories.length > 0 && (
-          <div
-            className="relative"
+          <section
+            className="relative rounded-2xl bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 p-3 sm:p-4"
+            aria-label="شريط الأقسام والأنشطة الرئيسية"
             onMouseEnter={() => setCarouselPaused(true)}
             onMouseLeave={() => setCarouselPaused(false)}
             onTouchStart={() => setCarouselPaused(true)}
             onTouchEnd={() => setCarouselPaused(false)}
             data-testid="guest-categories-carousel"
           >
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold text-stone-600 dark:text-stone-400">
-                الأقسام والأنشطة الرئيسية
-              </span>
-              <div className="hidden sm:flex items-center gap-1.5">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="flex items-baseline gap-2 min-w-0">
+                <h2 className="text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100 truncate">
+                  الأقسام والأنشطة الرئيسية
+                </h2>
+                <span className="hidden sm:inline text-xs text-stone-500 dark:text-stone-400 tabular-nums whitespace-nowrap">
+                  ({categories.length} قسم)
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   aria-label="تمرير الأقسام لليمين"
-                  onClick={() => carouselRef.current?.scrollBy({ left: 240, behavior: 'smooth' })}
-                  className="w-9 h-9 rounded-full border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 flex items-center justify-center hover:bg-stone-100 cursor-pointer"
+                  onClick={() => carouselRef.current?.scrollBy({ left: 260, behavior: 'smooth' })}
+                  className="w-8 h-8 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-700 dark:text-stone-200 flex items-center justify-center hover:bg-stone-100 dark:hover:bg-stone-700 transition-colors cursor-pointer"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
                   aria-label="تمرير الأقسام لليسار"
-                  onClick={() => carouselRef.current?.scrollBy({ left: -240, behavior: 'smooth' })}
-                  className="w-9 h-9 rounded-full border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 flex items-center justify-center hover:bg-stone-100 cursor-pointer"
+                  onClick={() => carouselRef.current?.scrollBy({ left: -260, behavior: 'smooth' })}
+                  className="w-8 h-8 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-700 dark:text-stone-200 flex items-center justify-center hover:bg-stone-100 dark:hover:bg-stone-700 transition-colors cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
               </div>
             </div>
-            <div ref={carouselRef} className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-1">
+            <div
+              ref={carouselRef}
+              className="flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overscroll-x-contain snap-x snap-mandatory pb-1 no-scrollbar"
+            >
               <button
                 type="button"
                 onClick={() => setSelectedCategory(null)}
-                className={`min-h-[44px] px-4 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                aria-pressed={selectedCategory === null}
+                className={`group w-[112px] sm:w-[136px] lg:w-[148px] shrink-0 snap-start rounded-xl overflow-hidden border transition-all flex flex-col items-stretch text-center cursor-pointer ${
                   selectedCategory === null
-                    ? 'bg-stone-900 dark:bg-amber-700 text-white border-transparent'
-                    : 'bg-white dark:bg-stone-900 border-stone-200 dark:border-stone-800 text-stone-700 dark:text-stone-300'
+                    ? 'border-amber-700 ring-1 ring-amber-700 bg-amber-50/70 dark:bg-amber-950/30'
+                    : 'border-stone-200/90 dark:border-stone-800 bg-white dark:bg-stone-900 hover:border-amber-600/50'
                 }`}
               >
-                الكل
+                <div className="relative aspect-[16/10] w-full overflow-hidden bg-stone-100 dark:bg-stone-800 shrink-0">
+                  <img
+                    src={HERO_ALL_CATEGORIES_IMG}
+                    alt=""
+                    className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
+                    loading="eager"
+                  />
+                </div>
+                <div className="flex-1 min-h-[46px] px-2 py-2 flex items-center justify-center">
+                  <span
+                    className={`text-[12px] sm:text-[13px] font-bold leading-[1.35] line-clamp-2 ${
+                      selectedCategory === null
+                        ? 'text-amber-900 dark:text-amber-300'
+                        : 'text-stone-900 dark:text-stone-100'
+                    }`}
+                  >
+                    كافة الأقسام
+                  </span>
+                </div>
               </button>
               {categories.map((cat) => {
                 const active = selectedCategory === cat.name || selectedCategory === cat.id;
+                const formattedName = formatCategoryLabel(cat.name);
+                const liveImg =
+                  resolveCategoryLiveImage(
+                    cat,
+                    stores,
+                    products,
+                    catalog.categories || []
+                  ) || DEFAULT_CATEGORY_FALLBACK_IMAGE;
                 return (
                   <button
                     key={cat.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => {
                       setSelectedCategory(active ? null : cat.name);
                       trackEngagementEvent('category_view', { categoryId: cat.id });
                     }}
-                    className={`min-h-[44px] px-4 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    className={`group w-[112px] sm:w-[136px] lg:w-[148px] shrink-0 snap-start rounded-xl overflow-hidden border transition-all flex flex-col items-stretch text-center cursor-pointer ${
                       active
-                        ? 'bg-amber-700 text-white border-transparent'
-                        : 'bg-white dark:bg-stone-900 border-stone-200 dark:border-stone-800 text-stone-700 dark:text-stone-200 hover:border-amber-600/50'
+                        ? 'border-amber-700 ring-1 ring-amber-700 bg-amber-50/70 dark:bg-amber-950/30'
+                        : 'border-stone-200/90 dark:border-stone-800 bg-white dark:bg-stone-900 hover:border-amber-600/50'
                     }`}
                   >
-                    {cat.name}
+                    <div className="relative aspect-[16/10] w-full overflow-hidden bg-stone-100 dark:bg-stone-800 shrink-0">
+                      <img
+                        src={liveImg}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
+                        loading="eager"
+                        onError={(e) => {
+                          const target = e.currentTarget;
+                          if (target.src !== DEFAULT_CATEGORY_FALLBACK_IMAGE) {
+                            target.src = DEFAULT_CATEGORY_FALLBACK_IMAGE;
+                          }
+                        }}
+                      />
+                    </div>
+                    <div className="flex-1 min-h-[46px] px-2 py-2 flex items-center justify-center">
+                      <span
+                        className={`text-[12px] sm:text-[13px] font-bold leading-[1.35] line-clamp-2 ${
+                          active
+                            ? 'text-amber-900 dark:text-amber-300'
+                            : 'text-stone-900 dark:text-stone-100'
+                        }`}
+                      >
+                        {formattedName}
+                      </span>
+                    </div>
                   </button>
                 );
               })}
             </div>
-          </div>
+          </section>
         )}
 
         {error && (
@@ -370,6 +508,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
           <div className="space-y-7">
             <BentoEngagementHub
               isGuest
+              gridColumns={gridColumns}
               products={products}
               stores={stores}
               harajCount={harajListings.length}
@@ -378,25 +517,202 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                 const found = products.find((p) => p.id === pid);
                 if (found) setSelectedProduct(found);
               }}
+              onSelectStore={(sid) => {
+                setSelectedStoreId(sid);
+                document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
+              }}
               onNavigateSection={(sec) => setSection(sec)}
               onRequireAuth={(kind, labelAr) => openAuthPrompt(kind, labelAr)}
               formatPrice={formatYer}
             />
 
-            {/* Full Catalog Grid */}
-            <section className="space-y-3.5" aria-label="جميع المنتجات والعروض">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base sm:text-lg font-bold text-stone-900 dark:text-stone-100">
-                  {selectedCategory ? `منتجات قسم: ${selectedCategory}` : 'أحدث منتجات السوق'}
-                </h2>
+            {/* Featured Stores & Services Showcase (3 or 4 per row) */}
+            <section className="space-y-3.5 scroll-mt-20" aria-label="المتاجر والخدمات المعتمدة" data-testid="guest-stores-section">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base sm:text-lg font-bold text-stone-900 dark:text-stone-100">
+                    {selectedCategory
+                      ? `متاجر قسم: ${formatCategoryLabel(selectedCategory)}`
+                      : 'المتاجر والخدمات المعتمدة'}
+                  </h2>
+                  <p className="text-xs text-stone-500 tabular-nums mt-0.5">
+                    {filteredStores.length} متجر وخدمة · اضغط على أي متجر لتصفية منتجاته
+                  </p>
+                </div>
+
+                {/* Desktop 3 / 4 Columns Switcher */}
+                <div
+                  className="hidden lg:inline-flex items-center gap-1 p-1 rounded-xl bg-stone-100 dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700"
+                  role="group"
+                  aria-label="عدد البطاقات في الصف"
+                  data-testid="guest-grid-density-toggle"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleSetGridColumns(3)}
+                    aria-pressed={gridColumns === 3}
+                    className={`min-h-[34px] px-2.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      gridColumns === 3
+                        ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-xs'
+                        : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+                    }`}
+                  >
+                    <Columns3 className="w-3.5 h-3.5" />
+                    <span>3 في الصف</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetGridColumns(4)}
+                    aria-pressed={gridColumns === 4}
+                    className={`min-h-[34px] px-2.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      gridColumns === 4
+                        ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-xs'
+                        : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+                    }`}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>4 في الصف</span>
+                  </button>
+                </div>
+              </div>
+
+              {loading && stores.length === 0 ? (
+                <div
+                  className={`grid grid-cols-2 md:grid-cols-3 ${
+                    gridColumns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+                  } gap-2.5 sm:gap-3.5 lg:gap-4`}
+                >
+                  {Array.from({ length: gridColumns }).map((_, i) => (
+                    <div key={i} className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 h-60 animate-pulse" />
+                  ))}
+                </div>
+              ) : filteredStores.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-stone-300 dark:border-stone-700 p-6 text-center text-sm text-stone-500">
+                  لا توجد متاجر مطابقة لخيارات البحث الحالية.
+                </div>
+              ) : (
+                <div
+                  data-testid="guest-stores-grid"
+                  className={`grid grid-cols-2 md:grid-cols-3 ${
+                    gridColumns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+                  } gap-2.5 sm:gap-3.5 lg:gap-4`}
+                >
+                  {filteredStores.map((store) => {
+                    const isActiveStore = selectedStoreId === store.id;
+                    const roleLabel = store.vendorType === 'craftsman' ? 'خدمات مهنية' : 'متجر';
+                    return (
+                      <article
+                        key={store.id}
+                        className={`group rounded-2xl border bg-white dark:bg-stone-900 overflow-hidden flex flex-col transition-all duration-150 hover:-translate-y-0.5 ${
+                          isActiveStore
+                            ? 'border-amber-600 ring-1 ring-amber-600/30'
+                            : 'border-stone-200/80 dark:border-stone-800 hover:border-amber-600/50'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedStoreId(isActiveStore ? null : store.id);
+                            if (!isActiveStore) {
+                              document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
+                            }
+                          }}
+                          className="relative aspect-[4/3] w-full bg-stone-100 dark:bg-stone-800 overflow-hidden text-right cursor-pointer"
+                        >
+                          <img
+                            src={store.image || FALLBACK_IMG}
+                            alt={formatStoreName(store.name)}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                            onError={(e) => {
+                              (e.currentTarget as HTMLImageElement).src = FALLBACK_IMG;
+                            }}
+                          />
+                          <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/70 to-transparent pointer-events-none" />
+                          <span className="absolute bottom-2 right-2.5 text-[11px] font-semibold text-white pointer-events-none">
+                            {store.isOpen ? 'مفتوح الآن' : 'مغلق مؤقتاً'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedStoreId(isActiveStore ? null : store.id);
+                            if (!isActiveStore) {
+                              document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
+                            }
+                          }}
+                          className="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-between text-right gap-2 cursor-pointer"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="text-[11px] text-stone-500 dark:text-stone-400 flex items-center gap-1 truncate">
+                              {store.verified && (
+                                <BadgeCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                              )}
+                              <span className="truncate">
+                                {roleLabel} · {store.governorate}
+                              </span>
+                            </div>
+                            <h3 className="text-[13px] sm:text-sm font-bold text-stone-900 dark:text-stone-100 line-clamp-1 group-hover:text-amber-800 dark:group-hover:text-amber-400 transition-colors">
+                              {formatStoreName(store.name)}
+                            </h3>
+                            <p className="text-[11px] text-amber-800 dark:text-amber-400 font-medium truncate">
+                              {formatCategoryLabel(store.category)}
+                            </p>
+                          </div>
+                          <div className="pt-2 border-t border-stone-100 dark:border-stone-800 flex items-center justify-between gap-2 text-[11px] sm:text-xs">
+                            <span className="font-semibold tabular-nums text-stone-800 dark:text-stone-200">
+                              ★ {Number(store.rating || 0).toFixed(1)}
+                            </span>
+                            <span className="font-semibold text-amber-800 dark:text-amber-400 whitespace-nowrap">
+                              {isActiveStore ? 'عرض الكل' : 'المنتجات ←'}
+                            </span>
+                          </div>
+                        </button>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Full Catalog Grid (3 or 4 per row) */}
+            <section
+              id="guest-products-section"
+              className="space-y-3.5 scroll-mt-20"
+              aria-label="جميع المنتجات والعروض"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base sm:text-lg font-bold text-stone-900 dark:text-stone-100">
+                    {activeFilterStore
+                      ? `منتجات: ${formatStoreName(activeFilterStore.name)}`
+                      : selectedCategory
+                        ? `منتجات قسم: ${formatCategoryLabel(selectedCategory)}`
+                        : 'أحدث منتجات السوق'}
+                  </h2>
+                  {activeFilterStore && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedStoreId(null)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-100 dark:bg-stone-800 text-[11px] font-semibold text-stone-700 dark:text-stone-200 hover:bg-stone-200 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                      <span>عرض كل المتاجر</span>
+                    </button>
+                  )}
+                </div>
                 <span className="text-xs text-stone-500 tabular-nums">
                   {filteredProducts.length} منتج
                 </span>
               </div>
 
               {loading && products.length === 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  {Array.from({ length: 4 }).map((_, i) => (
+                <div
+                  className={`grid grid-cols-2 md:grid-cols-3 ${
+                    gridColumns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+                  } gap-2.5 sm:gap-3.5 lg:gap-4`}
+                >
+                  {Array.from({ length: gridColumns }).map((_, i) => (
                     <div key={i} className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 h-64 animate-pulse" />
                   ))}
                 </div>
@@ -405,7 +721,12 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                   لا توجد منتجات مطابقة لبحثك حالياً.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div
+                  data-testid="guest-products-grid"
+                  className={`grid grid-cols-2 md:grid-cols-3 ${
+                    gridColumns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+                  } gap-2.5 sm:gap-3.5 lg:gap-4`}
+                >
                   {filteredProducts.map((product) => {
                     const store = storeById.get(product.storeId);
                     return (
@@ -423,21 +744,23 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                             (e.currentTarget as HTMLImageElement).src = FALLBACK_IMG;
                           }}
                         />
-                        <div className="p-3.5 flex flex-col flex-1 justify-between gap-2.5">
-                          <div>
+                        <div className="p-2.5 sm:p-3.5 flex flex-col flex-1 justify-between gap-2">
+                          <div className="space-y-0.5">
                             <div className="text-[11px] text-stone-500 truncate">
-                              {store?.name || 'متجر كنز'} · {product.category}
+                              {store ? formatStoreName(store.name) : 'متجر كنز'} · {formatCategoryLabel(product.category)}
                             </div>
-                            <h3 className="mt-1 text-sm font-bold text-stone-900 dark:text-stone-100 line-clamp-1">
+                            <h3 className="text-[13px] sm:text-sm font-bold text-stone-900 dark:text-stone-100 line-clamp-2 sm:line-clamp-1 leading-snug">
                               {product.title}
                             </h3>
                           </div>
-                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
-                            <span className="text-sm font-bold tabular-nums">{formatYer(product.price)}</span>
+                          <div className="flex flex-col min-[460px]:flex-row min-[460px]:items-center min-[460px]:justify-between gap-1.5 pt-2 border-t border-stone-100 dark:border-stone-800">
+                            <span className="text-[13px] sm:text-sm font-bold tabular-nums whitespace-nowrap">
+                              {formatYer(product.price)}
+                            </span>
                             <button
                               type="button"
                               onClick={() => setSelectedProduct(product)}
-                              className="min-h-[38px] px-3 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-amber-700 hover:text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                              className="w-full min-[460px]:w-auto min-h-[36px] px-2.5 sm:px-3 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-amber-700 hover:text-white text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
                             >
                               اطلب الآن
                             </button>
@@ -474,7 +797,11 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                 <p className="text-sm text-stone-500">لا توجد إعلانات حراج نشطة حالياً.</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div
+                className={`grid grid-cols-2 md:grid-cols-3 ${
+                  gridColumns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+                } gap-2.5 sm:gap-3.5 lg:gap-4`}
+              >
                 {filteredHaraj.map((item) => (
                   <article
                     key={item.id}
@@ -539,7 +866,11 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                 <p className="text-sm text-stone-500">لا توجد إعلانات عقارية نشطة حالياً.</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div
+                className={`grid grid-cols-2 md:grid-cols-3 ${
+                  gridColumns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+                } gap-2.5 sm:gap-3.5 lg:gap-4`}
+              >
                 {filteredRealEstate.map((ad) => (
                   <article
                     key={ad.id}
@@ -591,37 +922,37 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
         <button
           type="button"
           onClick={() => setSection('storefront')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer ${
             section === 'storefront' ? 'text-amber-700 dark:text-amber-400' : 'text-stone-500'
           }`}
         >
           <Store className="w-5 h-5" />
-          <span>السوق</span>
+          <span>{PORTAL_LABELS.storefront.short}</span>
         </button>
         <button
           type="button"
           onClick={() => setSection('haraj')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer ${
             section === 'haraj' ? 'text-amber-700 dark:text-amber-400' : 'text-stone-500'
           }`}
         >
           <Tag className="w-5 h-5" />
-          <span>الحراج</span>
+          <span>{PORTAL_LABELS.haraj.short}</span>
         </button>
         <button
           type="button"
           onClick={() => setSection('real_estate')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer ${
             section === 'real_estate' ? 'text-amber-700 dark:text-amber-400' : 'text-stone-500'
           }`}
         >
           <Building2 className="w-5 h-5" />
-          <span>العقارات</span>
+          <span>{PORTAL_LABELS.realEstate.short}</span>
         </button>
         <button
           type="button"
           onClick={() => openAuthPrompt()}
-          className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-stone-500 hover:text-amber-700 cursor-pointer"
+          className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-stone-500 hover:text-amber-700 cursor-pointer"
         >
           <LogIn className="w-5 h-5" />
           <span>دخول</span>
@@ -661,7 +992,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             </div>
             <div className="p-5 space-y-3">
               <div className="text-xs text-stone-500">
-                {storeById.get(selectedProduct.storeId)?.name || 'متجر كنز'} · {selectedProduct.category}
+                {formatStoreName(storeById.get(selectedProduct.storeId)?.name || 'متجر كنز')} · {formatCategoryLabel(selectedProduct.category)}
               </div>
               <h3 className="text-lg font-bold">{selectedProduct.title}</h3>
               <p className="text-sm text-stone-600 dark:text-stone-400 leading-relaxed">

@@ -121,29 +121,42 @@ const ShellWireframe: React.FC<{ shellId: AppShellModeId; accent: string }> = ({
     return (
       <div className="w-full h-20 rounded-lg border border-[#E2DFD7] bg-[#F8FAFC] p-1.5 flex flex-col gap-1 overflow-hidden">
         <div className="h-3 rounded bg-white border border-[#E2DFD7] px-1.5 flex items-center justify-between">
-          <div className="w-10 h-1.5 rounded bg-[#0F172A]" />
-          <div className="w-6 h-1.5 rounded" style={{ backgroundColor: accent }} />
+          <div className="w-8 h-1.5 rounded bg-[#0F172A]" />
+          <div className="w-5 h-1.5 rounded" style={{ backgroundColor: accent }} />
         </div>
-        <div className="h-3 rounded bg-[#E2E8F0] px-1 flex items-center gap-1">
-          <div className="w-5 h-1.5 rounded bg-white" />
-          <div className="w-5 h-1.5 rounded bg-white/60" />
-          <div className="w-5 h-1.5 rounded bg-white/60" />
+        <div className="h-3 rounded bg-[#E2E8F0]/80 px-1.5 flex items-center gap-1.5 border-b border-[#CBD5E1]">
+          <div className="w-5 h-1.5 rounded-t border-b-2" style={{ borderColor: accent }} />
+          <div className="w-5 h-1 rounded bg-[#94A3B8]" />
+          <div className="w-5 h-1 rounded bg-[#94A3B8]" />
+          <div className="w-5 h-1 rounded bg-[#94A3B8]" />
         </div>
-        <div className="flex-1 rounded bg-white border border-[#E2DFD7]" />
+        <div className="flex-1 grid grid-cols-4 gap-1">
+          <div className="rounded bg-white border border-[#E2DFD7]" />
+          <div className="rounded bg-white border border-[#E2DFD7]" />
+          <div className="rounded bg-white border border-[#E2DFD7]" />
+          <div className="rounded bg-white border border-[#E2DFD7]" />
+        </div>
       </div>
     );
   }
   return (
     <div className="w-full h-20 rounded-lg border border-[#E2DFD7] bg-[#F8FAFC] p-1.5 flex flex-col gap-1.5 overflow-hidden">
       <div className="h-4 rounded bg-white border border-[#E2DFD7] px-1.5 flex items-center justify-between">
-        <div className="w-8 h-1.5 rounded bg-[#0F172A]" />
-        <div className="flex gap-1">
-          <div className="w-4 h-1 rounded bg-[#94A3B8]" />
-          <div className="w-4 h-1 rounded bg-[#94A3B8]" />
+        <div className="w-6 h-1.5 rounded bg-[#0F172A]" />
+        <div className="flex items-center gap-1">
+          <div className="w-4 h-1.5 rounded" style={{ backgroundColor: accent }} />
+          <div className="w-3.5 h-1 rounded bg-[#94A3B8]" />
+          <div className="w-3.5 h-1 rounded bg-[#94A3B8]" />
+          <div className="w-2.5 h-1 rounded bg-[#CBD5E1]" />
         </div>
         <div className="w-5 h-2 rounded" style={{ backgroundColor: accent }} />
       </div>
-      <div className="flex-1 rounded bg-white border border-[#E2DFD7]" />
+      <div className="flex-1 grid grid-cols-4 gap-1">
+        <div className="rounded bg-white border border-[#E2DFD7]" />
+        <div className="rounded bg-white border border-[#E2DFD7]" />
+        <div className="rounded bg-white border border-[#E2DFD7]" />
+        <div className="rounded bg-white border border-[#E2DFD7]" />
+      </div>
     </div>
   );
 };
@@ -416,25 +429,68 @@ export const MarketplaceLayoutStudio: React.FC<MarketplaceLayoutStudioProps> = (
               borderColor: activeSurface.borderColor,
             }}
           >
-            <div className="flex items-center gap-2 font-bold">
-              <Monitor className="w-3.5 h-3.5" style={{ color: activeSurface.accentColor }} />
-              <span>{draft.siteName}</span>
-              <span style={{ color: activeSurface.textMutedColor }}>
+            <div className="flex items-center gap-2 font-bold min-w-0">
+              <Monitor className="w-3.5 h-3.5 shrink-0" style={{ color: activeSurface.accentColor }} />
+              <span className="truncate">{draft.siteName}</span>
+              <span className="hidden sm:inline truncate" style={{ color: activeSurface.textMutedColor }}>
                 · {activeShell.shortAr}
               </span>
             </div>
+            {activeShell.id === 'top_bar' && (
+              <div className="hidden md:flex items-center gap-3 text-[11px] font-semibold">
+                <span
+                  className="border-b-2 pb-0.5"
+                  style={{ color: activeSurface.accentColor, borderColor: activeSurface.accentColor }}
+                >
+                  المتاجر
+                </span>
+                <span style={{ color: activeSurface.textMutedColor }}>النقل</span>
+                <span style={{ color: activeSurface.textMutedColor }}>بيع وشراء</span>
+                <span style={{ color: activeSurface.textMutedColor }}>العقارات</span>
+                <span style={{ color: activeSurface.textMutedColor }}>المزيد ▾</span>
+              </div>
+            )}
             <span
-              className="font-semibold"
+              className="font-semibold shrink-0"
               style={{ color: activeSurface.accentColor }}
             >
               {activeSurface.isDark ? 'وضع ليلي تنفيذي' : 'وضع نهاري سحابي'}
             </span>
           </div>
 
-          <div className={activeShell.id === 'sidebar_rail' ? 'flex items-stretch' : ''}>
+          {activeShell.id === 'command_bar' && (
+            <div
+              className="px-3.5 py-1.5 border-b flex items-center gap-4 text-[11px] font-semibold overflow-x-auto no-scrollbar"
+              style={{
+                backgroundColor: activeSurface.surfaceMutedBg,
+                borderColor: activeSurface.borderColor,
+              }}
+            >
+              <span
+                className="border-b-2 pb-0.5 whitespace-nowrap"
+                style={{ color: activeSurface.accentColor, borderColor: activeSurface.accentColor }}
+              >
+                المتاجر والخدمات
+              </span>
+              <span className="whitespace-nowrap" style={{ color: activeSurface.textMutedColor }}>
+                النقل والتوصيل
+              </span>
+              <span className="whitespace-nowrap" style={{ color: activeSurface.textMutedColor }}>
+                بيع وشراء
+              </span>
+              <span className="whitespace-nowrap" style={{ color: activeSurface.textMutedColor }}>
+                العقارات
+              </span>
+              <span className="whitespace-nowrap" style={{ color: activeSurface.textMutedColor }}>
+                طلباتي
+              </span>
+            </div>
+          )}
+
+          <div className={activeShell.id === 'sidebar_rail' ? 'flex items-stretch' : 'relative'}>
             {activeShell.id === 'sidebar_rail' && (
               <div
-                className="hidden sm:flex w-36 shrink-0 border-l p-2.5 flex-col gap-1.5 text-[10px]"
+                className="hidden sm:flex w-40 shrink-0 border-l p-2.5 flex-col gap-1.5 text-[11px]"
                 style={{
                   backgroundColor: activeSurface.surfaceBg,
                   borderColor: activeSurface.borderColor,
@@ -444,13 +500,13 @@ export const MarketplaceLayoutStudio: React.FC<MarketplaceLayoutStudioProps> = (
                   className="px-2 py-1 rounded text-white font-bold"
                   style={{ backgroundColor: activeSurface.accentColor }}
                 >
-                  المتاجر والمهن
+                  المتاجر والخدمات
                 </div>
                 <div className="px-2 py-1 rounded" style={{ color: activeSurface.textMutedColor }}>
-                  النقل والشحن
+                  النقل والتوصيل
                 </div>
                 <div className="px-2 py-1 rounded" style={{ color: activeSurface.textMutedColor }}>
-                  سوق الحراج ({activeHarajLayout.shortAr})
+                  بيع وشراء ({activeHarajLayout.shortAr})
                 </div>
                 <div className="px-2 py-1 rounded" style={{ color: activeSurface.textMutedColor }}>
                   العقارات ({activeRealEstateLayout.shortAr})
@@ -564,6 +620,25 @@ export const MarketplaceLayoutStudio: React.FC<MarketplaceLayoutStudioProps> = (
                     ))}
                   </div>
                 </div>
+                {activeShell.id === 'floating_dock' && (
+                  <div className="pt-2 flex justify-center">
+                    <div
+                      className="inline-flex items-center gap-2.5 px-3 py-1 rounded-full border shadow-sm text-[11px] font-semibold"
+                      style={{
+                        backgroundColor: activeSurface.headerBg,
+                        borderColor: activeSurface.borderColor,
+                      }}
+                    >
+                      <span style={{ color: activeSurface.accentColor }}>المتاجر</span>
+                      <span style={{ color: activeSurface.textMutedColor }}>النقل</span>
+                      <span style={{ color: activeSurface.textMutedColor }}>بيع وشراء</span>
+                      <span style={{ color: activeSurface.textMutedColor }}>العقارات</span>
+                      <span className="border-r pr-2" style={{ borderColor: activeSurface.borderColor, color: activeSurface.textMutedColor }}>
+                        إخفاء
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -659,15 +734,18 @@ export const MarketplaceLayoutStudio: React.FC<MarketplaceLayoutStudioProps> = (
                         shellId={shell.id}
                         accent={activeSurface.accentColor}
                       />
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-xs sm:text-sm font-bold text-[#121619]">
+                      <div className="flex items-start justify-between gap-1.5">
+                        <span className="text-xs sm:text-sm font-bold text-[#121619] leading-snug">
                           {shell.labelAr}
                         </span>
-                        {selected && <Check className="w-4 h-4 text-[#0E7C5B] shrink-0" />}
+                        {selected && <Check className="w-4 h-4 text-[#0E7C5B] shrink-0 mt-0.5" />}
                       </div>
                       <p className="text-[11px] text-[#4B5563] leading-relaxed">
                         {shell.descriptionAr}
                       </p>
+                    </div>
+                    <div className="pt-2 border-t border-[#E2DFD7]/70 text-[11px] font-semibold text-[#0E7C5B]">
+                      الأنسب لـ: {shell.bestForAr}
                     </div>
                   </button>
                 );

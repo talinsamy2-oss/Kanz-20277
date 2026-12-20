@@ -1,5 +1,6 @@
 import type express from 'express';
 import type {
+  ContentReport,
   DirectTransportRequest,
   HarajCategory,
   HarajCondition,
@@ -53,6 +54,15 @@ import {
   sanitizeCurrencyConfig,
 } from '../src/utils/currencyEngine';
 import { generateChallengeId } from './security';
+import {
+  detectDuplicateTitleInList,
+  mergeModerationSettings,
+  shouldAutoQuarantine,
+} from '../src/utils/contentModerationEngine';
+import {
+  isUserPostingRestricted,
+  screenPublishedContent,
+} from './moderationService';
 
 export interface TransportHarajRouteDeps {
   app: express.Express;
@@ -871,41 +881,84 @@ export function registerTransportHarajRoutes(
     const actor = enforcePermission(req, res, 'haraj_market');
     if (!actor) return;
 
+    const restriction = isUserPostingRestricted(actor);
+    if (restriction.restricted) {
+      res.status(403).json({ error: restriction.message });
+      return;
+    }
+
+    const body = req.body as {
+      title?: string;
+      description?: string;
+      category?: HarajCategory;
+      condition?: HarajCondition;
+      price?: number;
+      currencyCode?: SupportedCurrencyCode;
+      negotiable?: boolean;
+      governorate?: string;
+      district?: string;
+      address?: string;
+      images?: string[];
+      suggestedVehicle?: TransportVehicleType;
+    };
+
+    const currCfg = sanitizeCurrencyConfig(
+      db.config.currencyConfig,
+      DEFAULT_CURRENCY_CONFIG
+    );
+    const reqCurrency = normalizeCurrencyCode(body.currencyCode);
+    const resolvedCurrency: SupportedCurrencyCode =
+      currCfg.enabledCurrencies.includes(reqCurrency) ? reqCurrency : 'YER';
+    const rawPrice = Number(body.price || 0);
+    const priceYer =
+      resolvedCurrency === 'YER'
+        ? Math.round(rawPrice)
+        : convertToBaseYer(rawPrice, resolvedCurrency, currCfg);
+
+    const validation = validateHarajListingPayload(
+      { ...body, price: priceYer },
+      db.governorates
+    );
+    if (!validation.ok) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+
+    const screening = await screenPublishedContent({
+      targetType: 'haraj',
+      title: body.title || '',
+      description: body.description || '',
+      price: priceYer,
+      category: body.category,
+      image: validation.cleanImages[0],
+      settings: db.config.moderationSettings,
+      isVerifiedPublisher: actor.whatsappVerified,
+    });
+
+    if (screening.decision === 'reject') {
+      appendAudit(
+        actor.name,
+        actor.role,
+        `منع نشر إعلان حراج مخالف: ${(body.title || '').slice(0, 60)} (${screening.reason})`,
+        'حماية المحتوى — الحراج',
+        'warning'
+      );
+      saveDb();
+      res.status(400).json({
+        error: screening.reason,
+        moderationFlags: screening.flags,
+      });
+      return;
+    }
+
     await withDbLock(() => {
-      const body = req.body as {
-        title?: string;
-        description?: string;
-        category?: HarajCategory;
-        condition?: HarajCondition;
-        price?: number;
-        currencyCode?: SupportedCurrencyCode;
-        negotiable?: boolean;
-        governorate?: string;
-        district?: string;
-        address?: string;
-        images?: string[];
-        suggestedVehicle?: TransportVehicleType;
-      };
-
-      const currCfg = sanitizeCurrencyConfig(
-        db.config.currencyConfig,
-        DEFAULT_CURRENCY_CONFIG
-      );
-      const reqCurrency = normalizeCurrencyCode(body.currencyCode);
-      const resolvedCurrency: SupportedCurrencyCode =
-        currCfg.enabledCurrencies.includes(reqCurrency) ? reqCurrency : 'YER';
-      const rawPrice = Number(body.price || 0);
-      const priceYer =
-        resolvedCurrency === 'YER'
-          ? Math.round(rawPrice)
-          : convertToBaseYer(rawPrice, resolvedCurrency, currCfg);
-
-      const validation = validateHarajListingPayload(
-        { ...body, price: priceYer },
-        db.governorates
-      );
-      if (!validation.ok) {
-        res.status(400).json({ error: validation.error });
+      const sameSellerTitles = db.harajListings
+        .filter((l) => l.sellerId === actor.id && l.status !== 'sold')
+        .map((l) => l.title);
+      if (detectDuplicateTitleInList(body.title || '', sameSellerTitles)) {
+        res.status(409).json({
+          error: 'لديك إعلان حراج مطابق منشور مسبقاً بهذا العنوان.',
+        });
         return;
       }
 
@@ -922,6 +975,7 @@ export function registerTransportHarajRoutes(
               : 'sedan';
 
       const now = new Date().toISOString();
+      const requiresReview = screening.decision === 'review';
       const listing: HarajListing = {
         id: `hrj-${Date.now()}-${Math.floor(Math.random() * 900)}`,
         sellerId: actor.id,
@@ -941,9 +995,12 @@ export function registerTransportHarajRoutes(
         address: body.address?.trim().slice(0, 220) || undefined,
         images: validation.cleanImages,
         suggestedVehicle: vehicle,
-        status: 'active',
+        status: requiresReview ? 'suspended' : 'active',
         viewsCount: 0,
         reportsCount: 0,
+        moderationNote: requiresReview ? screening.reason : undefined,
+        moderationStatus: screening.moderationStatus,
+        moderationFlags: screening.flags.length ? screening.flags : undefined,
         createdAt: now,
         updatedAt: now,
       };
@@ -952,29 +1009,125 @@ export function registerTransportHarajRoutes(
       appendAudit(
         actor.name,
         actor.role,
-        `نشر إعلان في سوق الحراج: ${listing.title} (${listing.price.toLocaleString()} ر.ي)`,
+        requiresReview
+          ? `إحالة إعلان حراج للمراجعة: ${listing.title} (${screening.reason})`
+          : `نشر إعلان في سوق الحراج: ${listing.title} (${listing.price.toLocaleString()} ر.ي)`,
         listing.id,
-        'info'
+        requiresReview ? 'warning' : 'info'
       );
-      dispatchNotification?.({
-        section: 'haraj',
-        eventType: 'haraj_activity',
-        kind: 'haraj:created',
-        title: `إعلان حراج جديد: ${listing.title}`,
-        body: `${listing.governorate} · ${listing.district} بسعر ${listing.price.toLocaleString()} ر.ي.`,
-        entityType: 'haraj',
-        entityId: listing.id,
-        actorUserId: actor.id,
-        broadcastToSubscribers: true,
-      });
+      if (requiresReview) {
+        const adminIds = db.users
+          .filter(
+            (u) =>
+              u.accountStatus === 'active' &&
+              (u.role === 'admin' || hasPermission(u, 'manage_catalog'))
+          )
+          .map((u) => u.id);
+        if (adminIds.length > 0) {
+          dispatchNotification?.({
+            section: 'admin',
+            eventType: 'system_alert',
+            kind: 'system:alert',
+            title: `إعلان حراج بانتظار المراجعة: ${listing.title}`,
+            body: screening.reason,
+            entityType: 'haraj',
+            entityId: listing.id,
+            targetUserIds: adminIds,
+            allowSelf: false,
+          });
+        }
+      } else {
+        dispatchNotification?.({
+          section: 'haraj',
+          eventType: 'haraj_activity',
+          kind: 'haraj:created',
+          title: `إعلان حراج جديد: ${listing.title}`,
+          body: `${listing.governorate} · ${listing.district} بسعر ${listing.price.toLocaleString()} ر.ي.`,
+          entityType: 'haraj',
+          entityId: listing.id,
+          actorUserId: actor.id,
+          broadcastToSubscribers: true,
+        });
+      }
       saveDb();
-      res.status(201).json({ listing });
+      res.status(201).json({
+        listing,
+        requiresReview,
+        moderationMessage: requiresReview ? screening.reason : undefined,
+      });
     });
   });
 
   app.patch('/api/haraj/listings/:id', async (req, res) => {
     const actor = requireActiveActor(req, res);
     if (!actor) return;
+
+    const existing = db.harajListings.find((l) => l.id === req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'إعلان الحراج غير موجود.' });
+      return;
+    }
+
+    const isAdminOrStaffPre =
+      actor.role === 'admin' ||
+      actor.role === 'staff' ||
+      hasPermission(actor, 'manage_catalog') ||
+      hasPermission(actor, 'admin_dashboard');
+    if (existing.sellerId !== actor.id && !isAdminOrStaffPre) {
+      res.status(403).json({ error: 'غير مصرح بتعديل إعلان لا يخص حسابك.' });
+      return;
+    }
+    if (!isAdminOrStaffPre) {
+      const restriction = isUserPostingRestricted(actor);
+      if (restriction.restricted) {
+        res.status(403).json({ error: restriction.message });
+        return;
+      }
+    }
+
+    const preBody = req.body as Partial<{
+      title: string;
+      description: string;
+      category: HarajCategory;
+      condition: HarajCondition;
+      price: number;
+      negotiable: boolean;
+      governorate: string;
+      district: string;
+      address: string;
+      images: string[];
+      suggestedVehicle: TransportVehicleType;
+      status: HarajListing['status'];
+      moderationNote: string;
+    }>;
+
+    const screening = !isAdminOrStaffPre &&
+      (typeof preBody.title === 'string' ||
+        typeof preBody.description === 'string' ||
+        typeof preBody.price === 'number' ||
+        Array.isArray(preBody.images))
+      ? await screenPublishedContent({
+          targetType: 'haraj',
+          title: preBody.title ?? existing.title,
+          description: preBody.description ?? existing.description,
+          price:
+            typeof preBody.price === 'number' ? preBody.price : existing.price,
+          category: preBody.category ?? existing.category,
+          image: Array.isArray(preBody.images)
+            ? preBody.images[0]
+            : existing.images[0],
+          settings: db.config.moderationSettings,
+          isVerifiedPublisher: actor.whatsappVerified,
+        })
+      : null;
+
+    if (screening && screening.decision === 'reject') {
+      res.status(400).json({
+        error: screening.reason,
+        moderationFlags: screening.flags,
+      });
+      return;
+    }
 
     await withDbLock(() => {
       const listing = db.harajListings.find((l) => l.id === req.params.id);
@@ -997,21 +1150,7 @@ export function registerTransportHarajRoutes(
         return;
       }
 
-      const body = req.body as Partial<{
-        title: string;
-        description: string;
-        category: HarajCategory;
-        condition: HarajCondition;
-        price: number;
-        negotiable: boolean;
-        governorate: string;
-        district: string;
-        address: string;
-        images: string[];
-        suggestedVehicle: TransportVehicleType;
-        status: HarajListing['status'];
-        moderationNote: string;
-      }>;
+      const body = preBody;
 
       if (
         listing.status === 'reserved' &&
@@ -1076,9 +1215,24 @@ export function registerTransportHarajRoutes(
         } else if (
           isOwner &&
           (body.status === 'active' || body.status === 'sold') &&
-          listing.status !== 'suspended'
+          listing.status !== 'suspended' &&
+          listing.moderationStatus !== 'quarantined' &&
+          listing.moderationStatus !== 'rejected'
         ) {
           listing.status = body.status;
+        }
+      }
+
+      if (screening && !isAdminOrStaff) {
+        listing.moderationStatus = screening.moderationStatus;
+        listing.moderationFlags = screening.flags.length
+          ? screening.flags
+          : undefined;
+        if (screening.decision === 'review') {
+          listing.status = 'suspended';
+          listing.moderationNote = screening.reason;
+        } else if (listing.moderationStatus === 'approved' && listing.status === 'suspended') {
+          listing.moderationNote = undefined;
         }
       }
 
@@ -1233,6 +1387,7 @@ export function registerTransportHarajRoutes(
         return;
       }
 
+      const now = new Date().toISOString();
       const report: HarajReport = {
         id: `hrep-${Date.now()}-${Math.floor(Math.random() * 900)}`,
         listingId: listing.id,
@@ -1242,22 +1397,75 @@ export function registerTransportHarajRoutes(
         reason: reason.trim().slice(0, 200),
         details: details?.trim().slice(0, 600) || undefined,
         status: 'open',
-        createdAt: new Date().toISOString(),
+        createdAt: now,
       };
 
       db.harajReports.unshift(report);
       listing.reportsCount = (listing.reportsCount || 0) + 1;
-      listing.updatedAt = new Date().toISOString();
+      listing.updatedAt = now;
+
+      const unifiedReport: ContentReport = {
+        id: `crep-${Date.now()}-${Math.floor(Math.random() * 900)}`,
+        targetType: 'haraj',
+        targetId: listing.id,
+        targetTitle: listing.title,
+        ownerUserId: listing.sellerId,
+        ownerName: listing.sellerName,
+        reporterId: actor.id,
+        reporterName: actor.name,
+        reason: report.reason,
+        details: report.details,
+        status: 'open',
+        createdAt: now,
+      };
+      db.contentReports.unshift(unifiedReport);
+
+      const openCount = db.harajReports.filter(
+        (r) => r.listingId === listing.id && r.status === 'open'
+      ).length;
+      const modSettings = mergeModerationSettings(db.config.moderationSettings);
+      const quarantinedNow = shouldAutoQuarantine(openCount, modSettings);
+      if (quarantinedNow) {
+        listing.status = 'suspended';
+        listing.moderationStatus = 'quarantined';
+        listing.moderationNote =
+          'تم عزل الإعلان تلقائياً لتعدد البلاغات لحين المراجعة الإدارية.';
+      }
+
+      const adminIds = db.users
+        .filter(
+          (u) =>
+            u.accountStatus === 'active' &&
+            (u.role === 'admin' || hasPermission(u, 'manage_catalog'))
+        )
+        .map((u) => u.id);
+      if (adminIds.length > 0) {
+        dispatchNotification?.({
+          section: 'admin',
+          eventType: 'system_alert',
+          kind: 'system:alert',
+          title: quarantinedNow
+            ? `عزل تلقائي لإعلان حراج: ${listing.title}`
+            : `بلاغ جديد على إعلان حراج: ${listing.title}`,
+          body: `${report.reason} (عدد البلاغات المفتوحة: ${openCount})`,
+          entityType: 'haraj',
+          entityId: listing.id,
+          targetUserIds: adminIds,
+          allowSelf: false,
+        });
+      }
 
       appendAudit(
         actor.name,
         actor.role,
-        `إبلاغ عن إعلان حراج: ${listing.title} — ${report.reason}`,
+        quarantinedNow
+          ? `عزل تلقائي لإعلان حراج (${openCount} بلاغات): ${listing.title}`
+          : `إبلاغ عن إعلان حراج: ${listing.title} — ${report.reason}`,
         listing.id,
-        'warning'
+        quarantinedNow ? 'critical' : 'warning'
       );
       saveDb();
-      res.status(201).json({ report, listing });
+      res.status(201).json({ report, listing, quarantined: quarantinedNow });
     });
   });
 

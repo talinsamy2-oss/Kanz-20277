@@ -5,37 +5,55 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { SystemToastViewport } from './components/SystemToastViewport.tsx';
 import './index.css';
 
-interface EarlyInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
-
 declare global {
   interface Window {
-    __waslaDeferredInstallPrompt?: EarlyInstallPromptEvent | null;
     __waslaSwRegistration?: ServiceWorkerRegistration | null;
+    __waslaSwUpdateReady?: boolean;
+    __waslaUserRequestedUpdate?: boolean;
+    __waslaApplySwUpdate?: (reloadPage?: boolean) => Promise<void>;
   }
 }
 
-if (typeof window !== 'undefined') {
-  window.addEventListener('beforeinstallprompt', (e: Event) => {
-    e.preventDefault();
-    window.__waslaDeferredInstallPrompt = e as EarlyInstallPromptEvent;
-  });
-
-  window.addEventListener('appinstalled', () => {
-    window.__waslaDeferredInstallPrompt = null;
-  });
+function notifyAppUpdateAvailable(reason: 'sw' | 'build' | 'version' = 'sw') {
+  if (typeof window === 'undefined') return;
+  if (reason === 'sw') {
+    window.__waslaSwUpdateReady = true;
+  }
+  window.dispatchEvent(
+    new CustomEvent('kanz:app-update-available', {
+      detail: { reason },
+    })
+  );
 }
 
 if (typeof window !== 'undefined') {
   if (import.meta.env.PROD) {
     window.addEventListener('load', () => {
-      registerSW({
+      const updateSW = registerSW({
         immediate: true,
+        onNeedRefresh() {
+          notifyAppUpdateAvailable('sw');
+        },
         onRegisteredSW(_swUrl, registration) {
           if (!registration || typeof window === 'undefined') return;
           window.__waslaSwRegistration = registration;
+
+          if (registration.waiting) {
+            notifyAppUpdateAvailable('sw');
+          }
+
+          registration.addEventListener('updatefound', () => {
+            const installing = registration.installing;
+            if (!installing) return;
+            installing.addEventListener('statechange', () => {
+              if (
+                installing.state === 'installed' &&
+                navigator.serviceWorker.controller
+              ) {
+                notifyAppUpdateAvailable('sw');
+              }
+            });
+          });
 
           const checkForUpdates = () => {
             if (navigator.onLine) {
@@ -54,6 +72,10 @@ if (typeof window !== 'undefined') {
           });
         },
       });
+
+      window.__waslaApplySwUpdate = async (reloadPage = true) => {
+        await updateSW(reloadPage);
+      };
     });
   } else if ('serviceWorker' in navigator) {
     navigator.serviceWorker
@@ -69,40 +91,20 @@ if (typeof window !== 'undefined') {
   }
 }
 
-function isUserActivelyEditing(): boolean {
-  if (typeof document === 'undefined') return false;
-  if (document.querySelector('[role="dialog"]')) return true;
-  const active = document.activeElement;
-  if (!active) return false;
-  const tag = active.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-}
-
 if (typeof window !== 'undefined' && import.meta.env.PROD && 'serviceWorker' in navigator) {
   const hadControllerAtBoot = Boolean(navigator.serviceWorker.controller);
   let refreshingForSwUpdate = false;
-  let pendingSwReload = false;
-
-  const tryDeferredSwReload = () => {
-    if (!pendingSwReload || refreshingForSwUpdate || isUserActivelyEditing()) {
-      return;
-    }
-    refreshingForSwUpdate = true;
-    window.location.reload();
-  };
 
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadControllerAtBoot || refreshingForSwUpdate) return;
-    if (isUserActivelyEditing()) {
-      pendingSwReload = true;
-      return;
+    // Reload automatically only when the user explicitly tapped "تنزيل التحديثات".
+    // Otherwise let the conditional update button stay visible until the user chooses to update.
+    if (window.__waslaUserRequestedUpdate) {
+      refreshingForSwUpdate = true;
+      window.location.reload();
+    } else {
+      notifyAppUpdateAvailable('sw');
     }
-    refreshingForSwUpdate = true;
-    window.location.reload();
-  });
-
-  window.addEventListener('focusout', () => {
-    window.setTimeout(tryDeferredSwReload, 400);
   });
 }
 

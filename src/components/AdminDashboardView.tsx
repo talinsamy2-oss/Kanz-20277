@@ -42,12 +42,16 @@ import {
   GitBranch,
   CloudDownload,
   BarChart3,
+  ShieldAlert,
 } from 'lucide-react';
 import { AssortmentMediaControls } from './media/AssortmentMediaControls';
 import { EngagementAnalyticsPanel } from './admin/EngagementAnalyticsPanel';
+import { ContentModerationPanel } from './admin/ContentModerationPanel';
 import type {
   ChatMessage,
   CommissionConfig,
+  ContentReport,
+  ContentReportTargetType,
   CraftQuote,
   CustomerTrustScore,
   CustomPaymentMethod,
@@ -55,6 +59,7 @@ import type {
   DriverWallet,
   HarajListing,
   HarajReport,
+  ModerationSettings,
   OrderStatus,
   OtpGatewayAdminSummary,
   PendingWhatsappOtp,
@@ -172,7 +177,8 @@ type AdminTab =
   | 'locations'
   | 'security'
   | 'database'
-  | 'engagement';
+  | 'engagement'
+  | 'moderation';
 
 interface AdminDashboardViewProps {
   currentUser: PlatformUser | null;
@@ -341,6 +347,26 @@ interface AdminDashboardViewProps {
       reason?: string;
     }
   ) => Promise<ProductItem>;
+  contentReports?: ContentReport[];
+  onModerateContentItem?: (
+    targetType: ContentReportTargetType,
+    targetId: string,
+    payload: {
+      action: 'approve' | 'quarantine' | 'reject';
+      moderationNote?: string;
+      issueWarning?: boolean;
+      suspendOwner?: boolean;
+    }
+  ) => Promise<void>;
+  onResolveContentReport?: (
+    reportId: string,
+    payload: {
+      action: 'dismiss' | 'quarantine' | 'reject' | 'restore';
+      moderationNote?: string;
+      issueWarning?: boolean;
+    }
+  ) => Promise<void>;
+  onSaveModerationSettings?: (next: ModerationSettings) => Promise<void>;
 }
 
 const ROLE_LABELS: Record<UserRole, string> = {
@@ -412,6 +438,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onChangeCurrency,
   onCreateStorageRequest,
   onUpdateStorageRequest,
+  contentReports = [],
+  onModerateContentItem,
+  onResolveContentReport,
+  onSaveModerationSettings,
 }) => {
   const canCommissions = hasPermission(currentUser, 'manage_commissions');
   const canStaffRbac = hasPermission(currentUser, 'manage_staff_rbac');
@@ -475,6 +505,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         group: 'ops',
         icon: <Activity className="w-4 h-4 shrink-0" />,
         allowed: hasPermission(currentUser, 'admin_dashboard') || canCatalog,
+      },
+      {
+        id: 'moderation',
+        label: 'حماية المحتوى والرقابة',
+        group: 'ops',
+        icon: <ShieldAlert className="w-4 h-4 shrink-0" />,
+        allowed: hasPermission(currentUser, 'admin_dashboard') || canCatalog || canSecurity,
       },
       {
         id: 'vscodroid_sync',
@@ -1156,6 +1193,23 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const tabBadges = useMemo<Partial<Record<AdminTab, number>>>(() => {
     const unverifiedOtp = otpQueue.filter((q) => !q.verified).length;
     const openReports = harajReports.filter((r) => r.status === 'open').length;
+    const openContentReports = contentReports.filter((r) => r.status === 'open').length;
+    const flaggedQueueCount =
+      products.filter(
+        (p) =>
+          p.moderationStatus === 'pending_review' ||
+          p.moderationStatus === 'quarantined'
+      ).length +
+      harajListings.filter(
+        (h) =>
+          h.moderationStatus === 'pending_review' ||
+          h.moderationStatus === 'quarantined'
+      ).length +
+      realEstateAds.filter(
+        (r) =>
+          r.moderationStatus === 'pending_review' ||
+          r.moderationStatus === 'quarantined'
+      ).length;
     const pendingRe = realEstateAds.filter((a) => a.status === 'pending_payment_approval').length;
     return {
       accounts: pendingUsers.length,
@@ -1166,10 +1220,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       disputes: openDisputeOrders.length,
       security: unverifiedOtp,
       catalog: openReports + pendingRe,
+      moderation: flaggedQueueCount + openContentReports,
     };
   }, [
     otpQueue,
     harajReports,
+    contentReports,
+    products,
+    harajListings,
     realEstateAds,
     pendingUsers.length,
     pendingEscrowVerifications.length,
@@ -1192,6 +1250,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     const keywordsByTab: Partial<Record<AdminTab, string>> = {
       overview: 'إحصائيات مبيعات ملخص طلبات موافقات',
       live_ops: 'عمليات مباشرة مراقبة طوارئ',
+      moderation: 'حماية محتوى رقابة بلاغات حظر اخلاقية عبثية عزل انذار',
       vscodroid_sync: 'vscodroid github git مزامنة سحب تحديثات رابط سكربت',
       marketplace_styles: 'ثيم الوان واجهة شريط سفلي تكبير عرض',
       content: 'شعار بنرات نصوص محتوى ترويجي',
@@ -2572,7 +2631,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 className="w-full px-3.5 py-2.5 text-sm bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num text-left"
               />
               <p className="text-[11px] text-[#4B5563] mt-1">
-                عند إضافة رابط APK موقّع يبدأ بـ <span className="font-mono-num">https://</span> أو مسار محلي، يصبح زر «تحميل تطبيق APK» أعلى الصفحة الرئيسية رابط تنزيل مباشر للجميع.
+                يُحفظ الرابط لواجهة الخادم البرمجية <span className="font-mono-num">/api/app/apk-info</span> فقط. تم إلغاء زر «تحميل التطبيق» من الشريط العلوي، ويظهر للمستخدمين زر «تنزيل التحديثات» تلقائياً عند توفر تحديث جديد.
               </p>
             </div>
 
@@ -7571,6 +7630,34 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       {/* TAB: Live Engagement Analytics & Conversion Funnel */}
       {tab === 'engagement' && hasPermission(currentUser, 'admin_dashboard') && (
         <EngagementAnalyticsPanel />
+      )}
+
+      {/* TAB: Unified Content Safety & Anti-Spam Moderation */}
+      {tab === 'moderation' && (hasPermission(currentUser, 'admin_dashboard') || canCatalog || canSecurity) && (
+        <ContentModerationPanel
+          products={products}
+          harajListings={harajListings}
+          realEstateAds={realEstateAds}
+          contentReports={contentReports}
+          settings={config.moderationSettings}
+          onModerateItem={async (targetType, targetId, payload) => {
+            if (onModerateContentItem) {
+              await onModerateContentItem(targetType, targetId, payload);
+            }
+          }}
+          onResolveReport={async (reportId, payload) => {
+            if (onResolveContentReport) {
+              await onResolveContentReport(reportId, payload);
+            }
+          }}
+          onSaveSettings={async (next) => {
+            if (onSaveModerationSettings) {
+              await onSaveModerationSettings(next);
+            } else {
+              await onSaveConfig({ moderationSettings: next });
+            }
+          }}
+        />
       )}
 
       {/* Full User & RBAC Permissions Editor Modal */}

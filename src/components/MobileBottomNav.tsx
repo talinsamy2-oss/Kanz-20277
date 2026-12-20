@@ -25,6 +25,7 @@ import { hasPermission } from '../utils/permissions';
 import { mergeSiteContent } from '../utils/siteContentEngine';
 import { resolvePlatformSurfaceTheme } from '../utils/storefrontLayoutEngine';
 import { preloadSectionBundle } from '../utils/sectionLoader';
+import { PORTAL_LABELS } from '../utils/arabicTextHelper';
 import type { AppSection } from './TopNavbar';
 
 interface MobileBottomNavProps {
@@ -74,7 +75,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       if (currentUser && hasPermission(currentUser, 'admin_dashboard')) {
         return {
           section: 'admin',
-          label: 'الإدارة',
+          label: PORTAL_LABELS.admin.short,
           icon: <Shield className="w-4 h-4 shrink-0" />,
           allowed: true,
         };
@@ -86,7 +87,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       ) {
         return {
           section: 'merchant',
-          label: 'متجري',
+          label: PORTAL_LABELS.merchant.short,
           icon: <Briefcase className="w-4 h-4 shrink-0" />,
           allowed: true,
         };
@@ -98,7 +99,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       ) {
         return {
           section: 'craftsman',
-          label: 'مهنتي',
+          label: PORTAL_LABELS.craftsman.short,
           icon: <Wrench className="w-4 h-4 shrink-0" />,
           allowed: true,
         };
@@ -106,7 +107,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       if (currentUser && hasPermission(currentUser, 'driver_portal')) {
         return {
           section: 'driver',
-          label: 'توصيلي',
+          label: PORTAL_LABELS.driver.short,
           icon: <Compass className="w-4 h-4 shrink-0" />,
           allowed: true,
         };
@@ -114,7 +115,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       if (hasBusinessAccess) {
         return {
           section: 'business',
-          label: 'أعمالي',
+          label: PORTAL_LABELS.business.short,
           icon: <Briefcase className="w-4 h-4 shrink-0" />,
           allowed: true,
         };
@@ -138,35 +139,35 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       {
         id: 'storefront',
         section: 'storefront',
-        label: 'متاجر وخدمات',
+        label: PORTAL_LABELS.storefront.short,
         icon: <Store className="w-4 h-4 shrink-0" />,
         allowed: hasPermission(currentUser, 'view_storefront'),
       },
       {
         id: 'haraj',
         section: 'haraj',
-        label: 'بيع وشراء',
+        label: PORTAL_LABELS.haraj.short,
         icon: <Tag className="w-4 h-4 shrink-0" />,
         allowed: hasPermission(currentUser, 'haraj_market'),
       },
       {
         id: 'real_estate',
         section: 'real_estate',
-        label: 'عقارات',
+        label: PORTAL_LABELS.realEstate.short,
         icon: <Building2 className="w-4 h-4 shrink-0" />,
         allowed: hasPermission(currentUser, 'real_estate_market'),
       },
       {
         id: 'transport',
         section: 'transport',
-        label: 'النقل',
+        label: PORTAL_LABELS.transport.short,
         icon: <Truck className="w-4 h-4 shrink-0" />,
         allowed: hasPermission(currentUser, 'direct_transport'),
       },
       {
         id: 'tracking',
         section: 'tracking',
-        label: 'طلباتي',
+        label: PORTAL_LABELS.orders.short,
         icon: <PackageCheck className="w-4 h-4 shrink-0" />,
         allowed: hasPermission(currentUser, 'track_orders'),
         badge: activeOrdersCount > 0 ? activeOrdersCount : undefined,
@@ -242,7 +243,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               {item.icon}
               {item.badge !== undefined && (
                 <span
-                  className="absolute -top-1.5 -left-2.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold text-white flex items-center justify-center font-mono-num"
+                  className="absolute -top-1.5 -left-2.5 min-w-[17px] h-[17px] px-1 rounded-full text-[11px] leading-none font-bold text-white flex items-center justify-center font-mono-num"
                   style={{ backgroundColor: surfaceTheme.accentColor }}
                 >
                   {item.badge > 9 ? '9+' : item.badge}
@@ -250,8 +251,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               )}
             </div>
             <span
-              className={`text-[10px] leading-tight truncate ${
-                isActive ? 'font-extrabold' : 'font-semibold'
+              className={`text-[11px] leading-tight truncate ${
+                isActive ? 'font-bold' : 'font-semibold'
               }`}
             >
               {item.label}

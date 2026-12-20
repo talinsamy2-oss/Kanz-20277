@@ -354,6 +354,8 @@ export interface PlatformUser {
   craftEmergencyAvailable?: boolean;
   isVerified?: boolean;
   rating: number;
+  warningsCount?: number;
+  postingRestrictedUntil?: string;
   createdAt: string;
 }
 
@@ -478,6 +480,14 @@ export interface ProductItem {
   isService?: boolean;
   estimatedDurationMinutes?: number;
   warrantyIncluded?: boolean;
+  moderationStatus?: ModerationStatus;
+  moderationReason?: string;
+  moderationFlags?: string[];
+  reportsCount?: number;
+  moderatedAt?: string;
+  moderatedByName?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface BarcodeCatalogItem {
@@ -960,6 +970,7 @@ export interface CommissionConfig {
   privateAiConfig?: import('../lib/ai/privateModelCore').PrivateAiPublicConfig;
   vscodroidSync?: VsCodroidSyncConfig;
   currencyConfig?: CurrencyConfig;
+  moderationSettings?: ModerationSettings;
 }
 
 export type OtpDeliveryMode =
@@ -1554,7 +1565,11 @@ export interface HarajListing {
   escrowOrderId?: string;
   viewsCount: number;
   reportsCount: number;
+  moderationStatus?: ModerationStatus;
   moderationNote?: string;
+  moderationFlags?: string[];
+  moderatedAt?: string;
+  moderatedByName?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -1652,7 +1667,12 @@ export interface RealEstateAd {
   status: RealEstateAdStatus;
   verified?: boolean;
   rejectionReason?: string;
+  moderationStatus?: ModerationStatus;
   moderationNote?: string;
+  moderationFlags?: string[];
+  reportsCount?: number;
+  moderatedAt?: string;
+  moderatedByName?: string;
   approvedAt?: string;
   approvedByName?: string;
   expiresAt?: string;
@@ -1661,6 +1681,48 @@ export interface RealEstateAd {
   viewsCount: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export type ModerationStatus =
+  | 'approved'
+  | 'pending_review'
+  | 'quarantined'
+  | 'rejected';
+
+export type ContentReportTargetType = 'product' | 'haraj' | 'real_estate';
+
+export type ContentReportStatus = 'open' | 'dismissed' | 'action_taken';
+
+export interface ContentReport {
+  id: string;
+  targetType: ContentReportTargetType;
+  targetId: string;
+  targetTitle: string;
+  storeId?: string;
+  ownerUserId?: string;
+  ownerName?: string;
+  reporterId: string;
+  reporterName: string;
+  reason: string;
+  details?: string;
+  status: ContentReportStatus;
+  actionTaken?: 'none' | 'quarantined' | 'rejected' | 'restored';
+  moderationNote?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  createdAt: string;
+}
+
+export interface ModerationSettings {
+  enabled: boolean;
+  autoQuarantineReportThreshold: number;
+  requireReviewForUnverifiedMerchants: boolean;
+  aiVisionModerationEnabled: boolean;
+  maxPostsPerHourPerUser: number;
+  minTitleLength: number;
+  minDescriptionLength: number;
+  maxPriceYer: number;
+  customBannedKeywords: string[];
 }
 
 

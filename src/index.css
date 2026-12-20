@@ -18,11 +18,26 @@
   body {
     overflow-x: clip;
     max-width: 100vw;
+    line-height: 1.55;
+    text-rendering: optimizeLegibility;
   }
 
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
+    line-height: 1.32;
+    letter-spacing: -0.01em;
   }
+
+  button, input, select, textarea {
+    font-family: inherit;
+  }
+}
+
+/* Arabic legibility floor: prevent cramped sub-11px glyphs across badges and captions */
+.text-\[9px\],
+.text-\[10px\] {
+  font-size: 0.6875rem;
+  line-height: 1.35;
 }
 
 .tabular-nums {
@@ -266,13 +281,19 @@ html.kanz-lite-mode .kanz-lite-hide-media {
   color: #6ee7b7;
 }
 
-[data-app-shell="floating_dock"] .kanz-ai-launcher-anchor {
+[data-app-shell="floating_dock"] .kanz-ai-launcher-anchor,
+[data-app-shell="floating_dock"] .kanz-floating-cart-anchor {
   bottom: 5.25rem;
 }
 
 @media (min-width: 1024px) {
-  [data-app-shell="floating_dock"] .kanz-ai-launcher-anchor {
+  [data-app-shell="floating_dock"] .kanz-ai-launcher-anchor,
+  [data-app-shell="floating_dock"] .kanz-floating-cart-anchor {
     bottom: 0.9rem;
+  }
+
+  [data-app-shell="sidebar_rail"] .kanz-floating-cart-anchor {
+    right: 16.5rem;
   }
 }
 
@@ -334,18 +355,21 @@ html.kanz-easy-mode :focus-visible {
 
 /* Display Fit & Window Scaling Support */
 [data-display-fit="wide"] .max-w-\[1320px\],
-[data-display-fit="wide"] .max-w-\[1360px\] {
-  max-width: 1580px;
+[data-display-fit="wide"] .max-w-\[1360px\],
+[data-display-fit="wide"] .max-w-\[1520px\] {
+  max-width: 1640px;
 }
 
 [data-display-fit="full"] .max-w-\[1320px\],
-[data-display-fit="full"] .max-w-\[1360px\] {
+[data-display-fit="full"] .max-w-\[1360px\],
+[data-display-fit="full"] .max-w-\[1520px\] {
   max-width: 100%;
 }
 
 [data-display-fit="auto_fit"] .max-w-\[1320px\],
-[data-display-fit="auto_fit"] .max-w-\[1360px\] {
-  max-width: min(96vw, 1580px);
+[data-display-fit="auto_fit"] .max-w-\[1360px\],
+[data-display-fit="auto_fit"] .max-w-\[1520px\] {
+  max-width: min(96vw, 1640px);
 }
 
 /* Mobile-First Bottom Sheet & Skeleton Utilities (compositor-only, <=200ms) */

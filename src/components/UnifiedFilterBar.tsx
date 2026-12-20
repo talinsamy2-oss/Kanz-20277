@@ -52,9 +52,13 @@ export interface UnifiedFilterBarProps {
 }
 
 export function getStickyBarTopClass(shellMode?: AppShellModeId): string {
-  return shellMode === 'command_bar'
-    ? 'top-14 md:top-[105px]'
-    : 'top-14 md:top-16';
+  if (shellMode === 'command_bar') {
+    return 'top-12 md:top-[92px]';
+  }
+  if (shellMode === 'floating_dock') {
+    return 'top-12 md:top-14';
+  }
+  return 'top-14 md:top-16';
 }
 
 export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
@@ -198,7 +202,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
               <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
               <span>فرز</span>
               {activeFilterCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded bg-black/30 font-mono-num text-[10px] leading-none">
+                <span className="px-1.5 py-0.5 rounded bg-black/30 font-mono-num text-[11px] leading-none">
                   {activeFilterCount}
                 </span>
               )}
@@ -315,11 +319,11 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                   <div className="relative z-10 h-full p-2 flex flex-col justify-between text-white">
                     <div className="flex items-center justify-between gap-1">
                       {card.count !== undefined && (
-                        <span className="px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-xs text-[10px] font-bold font-mono-num">
+                        <span className="px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-xs text-[11px] font-bold font-mono-num">
                           {card.count} {card.countLabel || 'صنف'}
                         </span>
                       )}
-                      <span className="px-1.5 py-0.5 rounded bg-white/20 backdrop-blur-xs text-[10px] font-semibold">
+                      <span className="px-1.5 py-0.5 rounded bg-white/20 backdrop-blur-xs text-[11px] font-semibold">
                         {card.badgeText || 'تصفح'}
                       </span>
                     </div>
@@ -357,7 +361,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
               <button
                 type="button"
                 onClick={onResetFilters}
-                className="px-2 py-1 text-[10px] font-bold text-amber-300 hover:text-amber-200 underline whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-2 py-1 text-[11px] font-bold text-amber-300 hover:text-amber-200 underline whitespace-nowrap shrink-0 cursor-pointer"
               >
                 مسح الكل
               </button>

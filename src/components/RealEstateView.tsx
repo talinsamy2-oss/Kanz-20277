@@ -29,9 +29,11 @@ import {
   LayoutGrid,
   Columns,
   Table2,
+  Flag,
 } from 'lucide-react';
 import type {
   CommissionConfig,
+  ContentReportTargetType,
   PlatformUser,
   RealEstateAd,
   RealEstateCategory,
@@ -76,6 +78,7 @@ import {
   type UnifiedCategoryCard,
   type UnifiedFilterChip,
 } from './UnifiedFilterBar';
+import { ReportContentModal } from './ReportContentModal';
 import type { AppSection } from './TopNavbar';
 
 interface RealEstateViewProps {
@@ -130,6 +133,12 @@ interface RealEstateViewProps {
     sourceLabel: string;
   }) => void;
   onNavigateSection?: (section: AppSection) => void;
+  onReportContent?: (payload: {
+    targetType: ContentReportTargetType;
+    targetId: string;
+    reason: string;
+    details?: string;
+  }) => Promise<{ quarantined?: boolean } | void>;
   activeCurrency?: SupportedCurrencyCode;
   onChangeCurrency?: (currency: SupportedCurrencyCode) => void;
 }
@@ -147,6 +156,7 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
   onBookTransportForProperty,
   onRequestCraftsmanService,
   onNavigateSection,
+  onReportContent,
 }) => {
   const activeDigitalMethods = useMemo(
     () =>
@@ -201,6 +211,7 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
   const [selectedAdForDetail, setSelectedAdForDetail] =
     useState<RealEstateAd | null>(null);
   const [renewingAd, setRenewingAd] = useState<RealEstateAd | null>(null);
+  const [reportingAd, setReportingAd] = useState<RealEstateAd | null>(null);
 
   useEffect(() => {
     if (
@@ -1931,6 +1942,26 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                   >
                     <span>واتساب</span>
                   </a>
+                  {onReportContent && (
+                    <button
+                      type="button"
+                      data-testid="real-estate-report-btn"
+                      onClick={() => {
+                        if (!currentUser) {
+                          setSelectedAdForDetail(null);
+                          onOpenAuth();
+                          return;
+                        }
+                        const adToReport = selectedAdForDetail;
+                        setSelectedAdForDetail(null);
+                        setReportingAd(adToReport);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold px-3.5 py-3 rounded-xl transition-colors cursor-pointer"
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                      <span>إبلاغ</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -2741,6 +2772,16 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
             </form>
           </div>
         </div>
+      )}
+      {reportingAd && onReportContent && (
+        <ReportContentModal
+          isOpen={true}
+          targetType="real_estate"
+          targetId={reportingAd.id}
+          targetTitle={reportingAd.title}
+          onClose={() => setReportingAd(null)}
+          onSubmitReport={onReportContent}
+        />
       )}
     </div>
   );

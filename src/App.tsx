@@ -14,6 +14,8 @@ import type {
   BusinessOffer,
   ChatMessage,
   CommissionConfig,
+  ContentReport,
+  ContentReportTargetType,
   CraftQuote,
   CraftQuoteStatus,
   CustomerTrustScore,
@@ -26,6 +28,7 @@ import type {
   HarajListing,
   HarajMessage,
   HarajReport,
+  ModerationSettings,
   OrderStatus,
   PendingWhatsappOtp,
   PermissionKey,
@@ -186,6 +189,7 @@ interface PlatformState {
   harajListings: HarajListing[];
   harajMessages: HarajMessage[];
   harajReports: HarajReport[];
+  contentReports: ContentReport[];
   realEstateAds: RealEstateAd[];
   driverWallet?: DriverWallet;
   driverWallets?: DriverWallet[];
@@ -241,6 +245,7 @@ const EMPTY_PLATFORM_STATE: PlatformState = {
   harajListings: [],
   harajMessages: [],
   harajReports: [],
+  contentReports: [],
   realEstateAds: [],
   driverWallet: undefined,
   driverWallets: [],
@@ -2287,6 +2292,66 @@ export default function App() {
     await refreshState();
   };
 
+  const handleReportContent = async (payload: {
+    targetType: ContentReportTargetType;
+    targetId: string;
+    reason: string;
+    details?: string;
+  }) => {
+    const res = await apiFetch('/api/moderation/reports', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    await refreshState();
+    return res as { quarantined?: boolean };
+  };
+
+  const handleModerateContentItem = async (
+    targetType: ContentReportTargetType,
+    targetId: string,
+    payload: {
+      action: 'approve' | 'quarantine' | 'reject';
+      moderationNote?: string;
+      issueWarning?: boolean;
+      suspendOwner?: boolean;
+    }
+  ) => {
+    await apiFetch(
+      `/api/admin/moderation/items/${encodeURIComponent(targetType)}/${encodeURIComponent(targetId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+    await refreshState();
+  };
+
+  const handleResolveContentReport = async (
+    reportId: string,
+    payload: {
+      action: 'dismiss' | 'quarantine' | 'reject' | 'restore';
+      moderationNote?: string;
+      issueWarning?: boolean;
+    }
+  ) => {
+    await apiFetch(
+      `/api/admin/moderation/reports/${encodeURIComponent(reportId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+    await refreshState();
+  };
+
+  const handleSaveModerationSettings = async (next: ModerationSettings) => {
+    await apiFetch('/api/admin/moderation/settings', {
+      method: 'PUT',
+      body: JSON.stringify(next),
+    });
+    await refreshState();
+  };
+
   const handleLogout = async (forgetSavedCredentials?: boolean) => {
     try {
       await fetch('/api/auth/logout', {
@@ -2326,6 +2391,7 @@ export default function App() {
       transportBids: [],
       harajMessages: [],
       harajReports: [],
+      contentReports: [],
       driverWallet: undefined,
       driverWallets: [],
       customerTrustScore: undefined,
@@ -2655,6 +2721,7 @@ export default function App() {
                 activeCurrency={activeCurrency}
                 onChangeCurrency={handleChangeCurrency}
                 onSubmitQuickReview={handleSubmitQuickReview}
+                onReportContent={handleReportContent}
               />
             )}
 
@@ -2735,6 +2802,7 @@ export default function App() {
                   setActiveSection('storefront');
                 }}
                 onNavigateSection={setActiveSection}
+                onReportContent={handleReportContent}
                 activeCurrency={activeCurrency}
                 onChangeCurrency={handleChangeCurrency}
               />
@@ -2944,6 +3012,10 @@ export default function App() {
                 onCreateStorageRequest={handleCreateStorageRequest}
                 onUpdateStorageRequest={handleUpdateStorageRequest}
                 onAdjustProductStock={handleAdjustProductStock}
+                contentReports={state.contentReports || []}
+                onModerateContentItem={handleModerateContentItem}
+                onResolveContentReport={handleResolveContentReport}
+                onSaveModerationSettings={handleSaveModerationSettings}
               />
             )}
           </Suspense>

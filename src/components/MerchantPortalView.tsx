@@ -816,7 +816,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] text-xs font-bold border border-[#D1CEC5] bg-white text-[#4B5563] rounded-xl hover:text-[#121619] cursor-pointer"
             >
               <Briefcase className="w-4 h-4" />
-              <span>كنز أعمال</span>
+              <span>إدارة الأعمال</span>
             </button>
           )}
         </div>
@@ -1463,7 +1463,30 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
                                     فيديو
                                   </span>
                                 )}
+                                {p.moderationStatus && p.moderationStatus !== 'approved' && (
+                                  <span
+                                    data-testid={`merchant-product-mod-status-${p.id}`}
+                                    className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                                      p.moderationStatus === 'rejected'
+                                        ? 'bg-red-50 text-red-700 border border-red-200'
+                                        : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                    }`}
+                                  >
+                                    {p.moderationStatus === 'pending_review'
+                                      ? 'قيد مراجعة الرقابة'
+                                      : p.moderationStatus === 'quarantined'
+                                        ? 'معزول مؤقتاً'
+                                        : 'مرفوض من النشر'}
+                                  </span>
+                                )}
                               </div>
+                              {p.moderationStatus &&
+                                p.moderationStatus !== 'approved' &&
+                                p.moderationReason && (
+                                  <div className="text-[11px] text-amber-800 font-semibold mt-0.5">
+                                    سبب الرقابة: {p.moderationReason}
+                                  </div>
+                                )}
                               <div className="text-xs text-[#4B5563] mt-0.5">
                                 {resolveItemCategoryLabels(p, categories).mainName} · {p.unitLabel} ·{' '}
                                 <span className={p.inStock ? 'text-[#0E7C5B] font-bold' : 'text-red-600 font-bold'}>

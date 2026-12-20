@@ -8,9 +8,12 @@ import {
   ChevronRight,
   ChevronUp,
   Compass,
+  Eye,
+  EyeOff,
   HeartHandshake,
   LayoutGrid,
   Menu,
+  MoreHorizontal,
   PackageSearch,
   Shield,
   SlidersHorizontal,
@@ -43,7 +46,7 @@ import { mergeSiteContent, sanitizeSafeMediaUrl } from '../utils/siteContentEngi
 import { resolvePlatformSurfaceTheme } from '../utils/storefrontLayoutEngine';
 import { ApkDownloadButton } from './PWAInstallButton';
 import { SidebarDisplayControls } from './SidebarDisplayControls';
-import { TopNavbar, type AppSection } from './TopNavbar';
+import type { AppSection } from './TopNavbar';
 import { preloadSectionBundle } from '../utils/sectionLoader';
 
 export interface WorkspaceNavItem {
@@ -136,17 +139,20 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sidebarDrawerOpen, setSidebarDrawerOpen] = useState(false);
   const [drawerDisplaySettingsOpen, setDrawerDisplaySettingsOpen] = useState(false);
+  const [topMoreOpen, setTopMoreOpen] = useState(false);
+  const [focusBarHidden, setFocusBarHidden] = useState(false);
 
   useEffect(() => {
-    if (!sidebarDrawerOpen || typeof window === 'undefined') return;
+    if ((!sidebarDrawerOpen && !topMoreOpen) || typeof window === 'undefined') return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSidebarDrawerOpen(false);
+        setTopMoreOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [sidebarDrawerOpen]);
+  }, [sidebarDrawerOpen, topMoreOpen]);
 
   const effectiveDisplayPrefs = useMemo(
     () => rawDisplayPrefs || buildDefaultDisplayPreferences(siteContent),
@@ -209,7 +215,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
       },
       {
         id: 'business',
-        label: 'كنز أعمال',
+        label: 'إدارة الأعمال',
         group: 'portals',
         icon: <LayoutGrid className="w-4 h-4 shrink-0" />,
         allowed: hasBusinessAccess,
@@ -433,38 +439,6 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
     </div>
   );
 
-  if (shellMode === 'top_bar') {
-    return (
-      <>
-        {announcementBar}
-        <TopNavbar
-          activeSection={activeSection}
-          onSelectSection={selectAndClose}
-          onPrefetchSection={onPrefetchSection}
-          currentUser={currentUser}
-          hasBusinessAccess={hasBusinessAccess}
-          onOpenAuth={onOpenAuth}
-          onOpenAiAssistant={onOpenAiAssistant}
-          onOpenStoreNotifications={onOpenStoreNotifications}
-          unreadNotificationsCount={unreadNotificationsCount}
-          onOpenEnhancements={onOpenEnhancements}
-          liteMode={liteMode}
-          onToggleLiteMode={onToggleLiteMode}
-          easyMode={easyMode}
-          onToggleEasyMode={onToggleEasyMode}
-          apkDownloadUrl={apkDownloadUrl}
-          siteContent={siteContent}
-          onOpenSidebarDrawer={() => setSidebarDrawerOpen(true)}
-          currencyConfig={resolvedCurrencyCfg}
-          activeCurrency={currentCurrency}
-          onChangeCurrency={onChangeCurrency}
-        />
-        {children}
-        {universalSidebarDrawer}
-      </>
-    );
-  }
-
   const headerUtilityActions = (
     <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
       <button
@@ -493,7 +467,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         >
           <Bell className="w-4 h-4" style={{ color: surfaceTheme.accentColor }} />
           {unreadNotificationsCount > 0 && (
-            <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold font-mono-num flex items-center justify-center shadow-xs">
+            <span className="absolute -top-1 -left-1 min-w-[19px] h-[19px] px-1 rounded-full bg-rose-600 text-white text-[11px] leading-none font-bold font-mono-num flex items-center justify-center shadow-xs">
               {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
             </span>
           )}
@@ -516,9 +490,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
           <span>{easyMode ? 'الوضع الميسّر ✓' : 'الوضع الميسّر'}</span>
         </button>
       )}
-      <div className="hidden sm:inline-flex shrink-0">
-        <ApkDownloadButton apkUrl={apkDownloadUrl} compactMobile />
-      </div>
+      <ApkDownloadButton apkUrl={apkDownloadUrl} compactMobile />
       <button
         type="button"
         onClick={onOpenAuth}
@@ -530,7 +502,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
     </div>
   );
 
-  // MODE 1: Modern Collapsible Sidebar Rail
+  // MODE 1: Smart Collapsible Sidebar Rail (Compact 248px / 72px)
   if (shellMode === 'sidebar_rail') {
     return (
       <div className="min-h-screen flex flex-col">
@@ -541,7 +513,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
             data-testid="app-sidebar-rail"
             aria-label="شريط البوابات الجانبي"
             className={`hidden lg:flex flex-col shrink-0 border-l sticky top-0 h-screen transition-[width] duration-200 ${
-              sidebarCollapsed ? 'w-[78px]' : 'w-[272px]'
+              sidebarCollapsed ? 'w-[72px]' : 'w-[248px]'
             }`}
             style={{
               backgroundColor: surfaceTheme.surfaceBg,
@@ -776,7 +748,167 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
     );
   }
 
-  // MODE 2: Floating Glass Dock
+  // MODE 2: Clean Single Top Bar (Full-width 1520px Canvas + Overflow Menu)
+  if (shellMode === 'top_bar') {
+    const primaryTopItems = visibleNavItems.slice(0, 5);
+    const overflowTopItems = visibleNavItems.slice(5);
+    const activeInOverflow = overflowTopItems.some((item) => item.id === activeSection);
+    return (
+      <div className="min-h-screen flex flex-col">
+        {announcementBar}
+        <header
+          data-testid="app-top-bar"
+          className="sticky top-0 z-40 border-b backdrop-blur-md"
+          style={{
+            backgroundColor: surfaceTheme.headerBg,
+            borderColor: surfaceTheme.borderColor,
+            color: surfaceTheme.textColor,
+          }}
+        >
+          <div className="max-w-[1520px] mx-auto px-3 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-3 sm:gap-5">
+            {/* Zone 1: Brand + Mobile Drawer Trigger */}
+            <div className="flex items-center gap-2 min-w-0 shrink-0">
+              <button
+                type="button"
+                data-testid="open-sidebar-drawer-btn"
+                onClick={() => setSidebarDrawerOpen(true)}
+                aria-label="فتح القائمة الجانبية وتخصيص العرض"
+                title="القائمة الجانبية وتخصيص العرض"
+                className="lg:hidden p-2 rounded-xl border cursor-pointer shrink-0"
+                style={{ borderColor: surfaceTheme.borderColor }}
+              >
+                <Menu className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => selectAndClose(visibleNavItems[0]?.id || 'storefront')}
+                className="flex items-center gap-2 text-sm sm:text-base font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <img
+                  src={logoSrc}
+                  alt={siteContent.siteName}
+                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg border object-cover shrink-0"
+                  style={{ borderColor: surfaceTheme.borderColor }}
+                />
+                <span>{siteContent.siteName}</span>
+              </button>
+            </div>
+
+            {/* Zone 2: Clean Single-Row Primary Portals + "المزيد" Overflow */}
+            <nav
+              aria-label="البوابات الرئيسية"
+              className="hidden lg:flex items-center gap-1 min-w-0"
+            >
+              {primaryTopItems.map((item) => {
+                const isActive = item.id === activeSection;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => selectAndClose(item.id)}
+                    onMouseEnter={() => triggerPrefetch(item.id)}
+                    onFocus={() => triggerPrefetch(item.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`relative inline-flex items-center gap-1.5 px-3 min-h-[42px] text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer rounded-lg ${
+                      isActive ? 'font-bold' : 'hover:opacity-80'
+                    }`}
+                    style={{
+                      color: isActive ? surfaceTheme.accentColor : surfaceTheme.textMutedColor,
+                    }}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                    {isActive && (
+                      <span
+                        className="absolute bottom-0 inset-x-3 h-0.5 rounded-full"
+                        style={{ backgroundColor: surfaceTheme.accentColor }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+
+              {overflowTopItems.length > 0 && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setTopMoreOpen((o) => !o)}
+                    aria-expanded={topMoreOpen}
+                    aria-haspopup="menu"
+                    className="inline-flex items-center gap-1 px-2.5 min-h-[42px] text-[13px] font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    style={{
+                      color: activeInOverflow
+                        ? surfaceTheme.accentColor
+                        : surfaceTheme.textMutedColor,
+                      backgroundColor:
+                        topMoreOpen || activeInOverflow
+                          ? surfaceTheme.surfaceMutedBg
+                          : 'transparent',
+                    }}
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                    <span>المزيد</span>
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  </button>
+                  {topMoreOpen && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-40"
+                        onClick={() => setTopMoreOpen(false)}
+                      />
+                      <div
+                        role="menu"
+                        className="absolute left-0 mt-1.5 z-50 w-52 rounded-2xl border shadow-xl p-1.5 space-y-0.5"
+                        style={{
+                          backgroundColor: surfaceTheme.surfaceBg,
+                          borderColor: surfaceTheme.borderColor,
+                        }}
+                      >
+                        {overflowTopItems.map((item) => {
+                          const isActive = item.id === activeSection;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setTopMoreOpen(false);
+                                selectAndClose(item.id);
+                              }}
+                              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-right transition-colors cursor-pointer"
+                              style={
+                                isActive
+                                  ? {
+                                      backgroundColor: surfaceTheme.accentSoftBg,
+                                      color: surfaceTheme.accentColor,
+                                    }
+                                  : { color: surfaceTheme.textColor }
+                              }
+                            >
+                              {item.icon}
+                              <span className="truncate">{item.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </nav>
+
+            {/* Zone 3: Utilities & Account */}
+            {headerUtilityActions}
+          </div>
+        </header>
+
+        <div className="flex-1 min-w-0">{children}</div>
+        {universalSidebarDrawer}
+      </div>
+    );
+  }
+
+  // MODE 3: Focus Canvas + Collapsible Floating Bar (92%+ Viewport for Media & Listings)
   if (shellMode === 'floating_dock') {
     return (
       <div className="min-h-screen flex flex-col">
@@ -790,7 +922,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
             color: surfaceTheme.textColor,
           }}
         >
-          <div className="max-w-[1360px] mx-auto px-3 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="max-w-[1520px] mx-auto px-3 sm:px-6 h-12 md:h-14 flex items-center justify-between gap-2 sm:gap-4">
             <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
               <button
                 type="button"
@@ -806,7 +938,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
               <button
                 type="button"
                 onClick={() => selectAndClose(visibleNavItems[0]?.id || 'storefront')}
-                className="flex items-center gap-2 sm:gap-2.5 text-sm sm:text-lg font-bold whitespace-nowrap min-w-0 cursor-pointer"
+                className="flex items-center gap-2 text-sm sm:text-base font-extrabold whitespace-nowrap min-w-0 cursor-pointer"
               >
                 <img
                   src={logoSrc}
@@ -831,54 +963,91 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
           </div>
         </header>
 
-        <div className="flex-1 min-w-0">{children}</div>
+        {/* Safe bottom padding ensures the floating bar never covers card baselines */}
+        <div className={`flex-1 min-w-0 ${focusBarHidden ? 'pb-4' : 'md:pb-20'}`}>
+          {children}
+        </div>
 
-        {/* Floating Bottom Center Glass Dock (Desktop/Tablet) */}
-        <nav
+        {/* Collapsible Focus Floating Bar (Desktop/Tablet) */}
+        <div
           data-testid="app-floating-dock"
-          aria-label="رصيف التنقل العائم"
-          className="no-print hidden md:flex fixed bottom-3 left-1/2 -translate-x-1/2 z-40 max-w-[92vw] overflow-x-auto no-scrollbar items-center gap-0.5 px-2 py-1.5 rounded-2xl border shadow-xl backdrop-blur-xl"
-          style={{
-            backgroundColor: surfaceTheme.headerBg,
-            borderColor: surfaceTheme.borderColor,
-            color: surfaceTheme.textColor,
-          }}
+          className="no-print hidden md:flex fixed bottom-3 left-1/2 -translate-x-1/2 z-40 items-center gap-1.5"
         >
-          {visibleNavItems.map((item) => {
-            const isActive = item.id === activeSection;
-            return (
+          {focusBarHidden ? (
+            <button
+              type="button"
+              onClick={() => setFocusBarHidden(false)}
+              aria-label="إظهار شريط البوابات العائم"
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full border shadow-lg backdrop-blur-xl text-xs font-bold cursor-pointer"
+              style={{
+                backgroundColor: surfaceTheme.headerBg,
+                borderColor: surfaceTheme.borderColor,
+                color: surfaceTheme.textColor,
+              }}
+            >
+              <Eye className="w-3.5 h-3.5" style={{ color: surfaceTheme.accentColor }} />
+              <span>البوابات</span>
+            </button>
+          ) : (
+            <nav
+              aria-label="شريط التركيز العائم"
+              className="max-w-[92vw] overflow-x-auto no-scrollbar flex items-center gap-0.5 px-2 py-1.5 rounded-2xl border shadow-xl backdrop-blur-xl"
+              style={{
+                backgroundColor: surfaceTheme.headerBg,
+                borderColor: surfaceTheme.borderColor,
+                color: surfaceTheme.textColor,
+              }}
+            >
+              {visibleNavItems.map((item) => {
+                const isActive = item.id === activeSection;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => selectAndClose(item.id)}
+                    onMouseEnter={() => triggerPrefetch(item.id)}
+                    onFocus={() => triggerPrefetch(item.id)}
+                    onTouchStart={() => triggerPrefetch(item.id)}
+                    className="inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 min-h-[36px] rounded-xl text-[11px] lg:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                    style={
+                      isActive
+                        ? {
+                            backgroundColor: surfaceTheme.accentColor,
+                            color: '#FFFFFF',
+                          }
+                        : {
+                            color: surfaceTheme.textColor,
+                          }
+                    }
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
               <button
-                key={item.id}
                 type="button"
-                onClick={() => selectAndClose(item.id)}
-                onMouseEnter={() => triggerPrefetch(item.id)}
-                onFocus={() => triggerPrefetch(item.id)}
-                onTouchStart={() => triggerPrefetch(item.id)}
-                className="inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 min-h-[36px] rounded-xl text-[11px] lg:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                style={
-                  isActive
-                    ? {
-                        backgroundColor: surfaceTheme.accentColor,
-                        color: '#FFFFFF',
-                      }
-                    : {
-                        color: surfaceTheme.textColor,
-                      }
-                }
+                onClick={() => setFocusBarHidden(true)}
+                title="إخفاء الشريط العائم للتركيز الكامل"
+                aria-label="إخفاء الشريط العائم"
+                className="p-2 rounded-xl hover:opacity-75 cursor-pointer shrink-0 border-r mr-1 pr-2"
+                style={{
+                  borderColor: surfaceTheme.borderColor,
+                  color: surfaceTheme.textMutedColor,
+                }}
               >
-                {item.icon}
-                <span>{item.label}</span>
+                <EyeOff className="w-3.5 h-3.5" />
               </button>
-            );
-          })}
-        </nav>
+            </nav>
+          )}
+        </div>
 
         {universalSidebarDrawer}
       </div>
     );
   }
 
-  // MODE 3: Dual-Tier Command Workspace Bar
+  // MODE 4: Dual-Tier Operations Bar (Compact 48px + 44px = 92px total)
   return (
     <div className="min-h-screen flex flex-col">
       {announcementBar}
@@ -891,7 +1060,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
           color: surfaceTheme.textColor,
         }}
       >
-        <div className="max-w-[1360px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-4">
+        <div className="max-w-[1520px] mx-auto px-3 sm:px-6 h-12 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -899,7 +1068,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
               onClick={() => setSidebarDrawerOpen(true)}
               aria-label="فتح القائمة الجانبية وتخصيص العرض"
               title="القائمة الجانبية وتخصيص العرض والشريط السفلي"
-              className="p-2 rounded-xl border cursor-pointer shrink-0"
+              className="p-1.5 rounded-xl border cursor-pointer shrink-0"
               style={{ borderColor: surfaceTheme.borderColor }}
             >
               <SlidersHorizontal className="w-4 h-4" style={{ color: surfaceTheme.accentColor }} />
@@ -907,7 +1076,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
             <button
               type="button"
               onClick={() => selectAndClose(visibleNavItems[0]?.id || 'storefront')}
-              className="flex items-center gap-2.5 text-base sm:text-lg font-bold whitespace-nowrap shrink-0 cursor-pointer"
+              className="flex items-center gap-2 text-sm sm:text-base font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
             >
               <img
                 src={logoSrc}
@@ -931,16 +1100,16 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
           {headerUtilityActions}
         </div>
 
-        {/* Tier 2: Crisp Full-Width Segmented Portal Rail */}
+        {/* Tier 2: Crisp 44px Segmented Portal Rail */}
         <nav
           aria-label="شريط بوابات المنصة"
-          className="hidden md:block border-t"
+          className="hidden md:block border-t h-11"
           style={{
             borderColor: surfaceTheme.borderColor,
             backgroundColor: surfaceTheme.surfaceMutedBg,
           }}
         >
-          <div className="max-w-[1360px] mx-auto px-3 sm:px-6 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1.5">
+          <div className="max-w-[1520px] mx-auto px-3 sm:px-6 h-full flex items-center gap-1 overflow-x-auto no-scrollbar">
             {visibleNavItems.map((item) => {
               const isActive = item.id === activeSection;
               return (
@@ -951,13 +1120,12 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
                   onMouseEnter={() => triggerPrefetch(item.id)}
                   onFocus={() => triggerPrefetch(item.id)}
                   onTouchStart={() => triggerPrefetch(item.id)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                  className="relative inline-flex items-center gap-1.5 px-3 h-full text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                   style={
                     isActive
                       ? {
-                          backgroundColor: surfaceTheme.surfaceBg,
                           color: surfaceTheme.accentColor,
-                          boxShadow: '0 1px 2px rgba(0,0,0,0.06)',
+                          fontWeight: 700,
                         }
                       : {
                           color: surfaceTheme.textMutedColor,
@@ -966,6 +1134,12 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
                 >
                   {item.icon}
                   <span>{item.label}</span>
+                  {isActive && (
+                    <span
+                      className="absolute bottom-0 inset-x-2 h-0.5 rounded-full"
+                      style={{ backgroundColor: surfaceTheme.accentColor }}
+                    />
+                  )}
                 </button>
               );
             })}

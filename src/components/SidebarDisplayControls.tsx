@@ -101,7 +101,7 @@ export const SidebarDisplayControls: React.FC<SidebarDisplayControlsProps> = ({
           type="button"
           onClick={onResetPrefs}
           title="استعادة الإعدادات الافتراضية"
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-semibold hover:opacity-80 transition-opacity cursor-pointer"
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold hover:opacity-80 transition-opacity cursor-pointer"
           style={{ borderColor, color: mutedColor }}
         >
           <RotateCcw className="w-3 h-3" />
@@ -274,7 +274,7 @@ export const SidebarDisplayControls: React.FC<SidebarDisplayControlsProps> = ({
             </div>
 
             <div className="space-y-1">
-              <div className="text-[10px] font-semibold" style={{ color: mutedColor }}>
+              <div className="text-[11px] font-semibold" style={{ color: mutedColor }}>
                 عناصر الشريط السفلي (تفعيل / إيقاف)
               </div>
               <div className="space-y-1">
@@ -346,7 +346,7 @@ export const SidebarDisplayControls: React.FC<SidebarDisplayControlsProps> = ({
                 setVoiceSpeed(s.rate);
                 setStoredVoiceSpeed(s.rate);
               }}
-              className={`py-1 rounded-md text-[10px] font-bold border cursor-pointer transition-colors ${
+              className={`py-1 rounded-md text-[11px] font-bold border cursor-pointer transition-colors ${
                 Math.abs(voiceSpeed - s.rate) < 0.04
                   ? 'bg-white shadow-xs'
                   : 'bg-transparent hover:bg-white/60'

@@ -34,7 +34,11 @@ import {
   Layers,
   Sparkles,
   RotateCcw,
+  Columns3,
+  LayoutGrid,
+  Flag,
 } from 'lucide-react';
+import { formatCategoryLabel, formatStoreName } from '../utils/arabicTextHelper';
 const HERO_IMAGE_URL = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
 
 const normalizeSearchText = (value: string) =>
@@ -74,6 +78,7 @@ const isCloseSearchMatch = (query: string, text: string) => {
 import type {
   BusinessOffer,
   CommissionConfig,
+  ContentReportTargetType,
   CraftQuote,
   CustomerTrustScore,
   PlatformCategory,
@@ -141,6 +146,7 @@ import { DocumentExportModal } from './business/DocumentExportModal';
 import { InterfacePromoBanners } from './SiteChromeBanners';
 import { QuickReviewsModal } from './QuickReviewsModal';
 import { StorefrontHiddenOptionsDrawer } from './StorefrontHiddenOptionsDrawer';
+import { ReportContentModal } from './ReportContentModal';
 import type { AppSection } from './TopNavbar';
 import { notifySystem } from '../utils/systemNotifications';
 import { trackStorefrontEvent } from '../utils/storefrontAnalytics';
@@ -243,6 +249,12 @@ interface StorefrontViewProps {
     rating: number;
     comment: string;
   }) => Promise<QuickReview>;
+  onReportContent?: (payload: {
+    targetType: ContentReportTargetType;
+    targetId: string;
+    reason: string;
+    details?: string;
+  }) => Promise<{ quarantined?: boolean } | void>;
 }
 
 export const StorefrontView: React.FC<StorefrontViewProps> = ({
@@ -277,6 +289,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   activeCurrency = 'YER',
   onChangeCurrency,
   onSubmitQuickReview,
+  onReportContent,
 }) => {
   const siteContent = useMemo(
     () => mergeSiteContent(config.siteContent),
@@ -285,9 +298,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const heroImageUrl =
     sanitizeSafeMediaUrl(siteContent.storefrontHeroImage, HERO_IMAGE_URL) ||
     HERO_IMAGE_URL;
-  const [selectedGov, setSelectedGov] = useState<string>(
-    currentUser?.governorate || 'all'
-  );
+  const [selectedGov, setSelectedGov] = useState<string>('all');
   const [selectedDistrict, setSelectedDistrict] = useState<string>('all');
   const [vendorFilter, setVendorFilter] = useState<'all' | 'store' | 'craftsman'>(
     'all'
@@ -295,6 +306,21 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [onlyOpenNow, setOnlyOpenNow] = useState(false);
   const [sortMode, setSortMode] = useState<StoreSortMode>('default');
+  const [gridColumns, setGridColumns] = useState<3 | 4>(() => {
+    try {
+      return window.localStorage.getItem('kanz_grid_columns') === '3' ? 3 : 4;
+    } catch {
+      return 4;
+    }
+  });
+  const handleSetGridColumns = (cols: 3 | 4) => {
+    setGridColumns(cols);
+    try {
+      window.localStorage.setItem('kanz_grid_columns', String(cols));
+    } catch {
+      // Ignore storage errors
+    }
+  };
   const [productSortMode, setProductSortMode] = useState<'default' | 'priceAsc' | 'priceDesc' | 'inStock'>('default');
   const [optionsDrawerOpen, setOptionsDrawerOpen] = useState(false);
   const [storeMoreMenuOpen, setStoreMoreMenuOpen] = useState(false);
@@ -310,6 +336,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const [quickReviewBusy, setQuickReviewBusy] = useState<boolean>(false);
   const [quickReviewErr, setQuickReviewErr] = useState<string>('');
   const [quickReviewSuccess, setQuickReviewSuccess] = useState<string>('');
+  const [reportingProduct, setReportingProduct] = useState<ProductItem | null>(null);
   const [selectedMainCategoryId, setSelectedMainCategoryId] =
     useState<string>('all');
   const [selectedSubCategoryId, setSelectedSubCategoryId] =
@@ -698,18 +725,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   };
 
   const hydratedUserKeyRef = useRef<string>('');
-  const lastAutoUserGovRef = useRef<string>(currentUser?.governorate || '');
 
   useEffect(() => {
     if (!currentUser) return;
-    if (
-      currentUser.governorate &&
-      currentUser.governorate !== lastAutoUserGovRef.current
-    ) {
-      lastAutoUserGovRef.current = currentUser.governorate;
-      setSelectedGov(currentUser.governorate);
-      setSelectedDistrict('all');
-    }
     const nextKey = `${currentUser.id}:${currentUser.name}:${currentUser.phone}:${currentUser.governorate}:${currentUser.district}:${currentUser.savedAddress || ''}:${currentUser.preferredWallet}`;
     if (hydratedUserKeyRef.current === nextKey) return;
     hydratedUserKeyRef.current = nextKey;
@@ -989,6 +1007,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     setSelectedDistrict('all');
     setVendorFilter('all');
     setSortMode('default');
+    setProductSortMode('default');
     setOnlyOpenNow(false);
     setOnlyFavorites(false);
     setSelectedMainCategoryId('all');
@@ -1671,6 +1690,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     onlyFavorites ||
     onlyOpenNow ||
     sortMode !== 'default' ||
+    productSortMode !== 'default' ||
     selectedMainCategoryId !== 'all' ||
     selectedSubCategoryId !== 'all';
 
@@ -1679,35 +1699,42 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       id="categories-carousel-banner"
       data-testid="categories-carousel-banner"
       aria-label="شريط الأقسام والأنشطة الرئيسية"
-      className="relative overflow-hidden rounded-xl bg-white border border-slate-200 shadow-sm px-2 py-2 sm:px-3 sm:py-3"
+      className="relative overflow-hidden rounded-2xl bg-white border border-slate-200/90 shadow-xs p-3 sm:p-4"
     >
-      <div className="mb-1 flex items-center justify-between" dir="rtl">
-        <h3 className="text-xs font-bold text-slate-700">الأقسام والأنشطة الرئيسية</h3>
-        <div className="flex items-center gap-1">
+      <div className="mb-3 flex items-center justify-between gap-2" dir="rtl">
+        <div className="flex items-baseline gap-2 min-w-0">
+          <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+            الأقسام والأنشطة الرئيسية
+          </h3>
+          <span className="hidden sm:inline text-xs text-slate-500 tabular-nums whitespace-nowrap">
+            ({activeMainCategories.length} قسم)
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => scrollCategories('right')}
             aria-label="التمرير إلى السابق"
-            className="w-7 h-7 rounded-md border border-slate-200 bg-slate-50 text-slate-600 flex items-center justify-center hover:bg-slate-100 cursor-pointer"
+            className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 flex items-center justify-center hover:bg-slate-100 transition-colors cursor-pointer"
           >
-            <ChevronRight className="w-3.5 h-3.5" />
+            <ChevronRight className="w-4 h-4" />
           </button>
           <button
             type="button"
             onClick={() => scrollCategories('left')}
             aria-label="التمرير إلى التالي"
-            className="w-7 h-7 rounded-md border border-slate-200 bg-slate-50 text-slate-600 flex items-center justify-center hover:bg-slate-100 cursor-pointer"
+            className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 flex items-center justify-center hover:bg-slate-100 transition-colors cursor-pointer"
           >
-            <ChevronLeft className="w-3.5 h-3.5" />
+            <ChevronLeft className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* Categories and Main Activities Grid */}
+      {/* Categories and Main Activities Strip */}
       <div
         ref={categoriesScrollRef}
         dir="rtl"
-        className="grid grid-flow-col grid-rows-1 auto-cols-[20%] sm:auto-cols-[20%] lg:auto-cols-[20%] gap-x-1 overflow-x-auto overscroll-x-contain snap-x snap-mandatory pb-1 no-scrollbar"
+        className="flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overscroll-x-contain snap-x snap-mandatory pb-1 no-scrollbar"
       >
         {/* "All Categories" Card */}
         <button
@@ -1715,23 +1742,31 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           data-testid="carousel-cat-all"
           onClick={() => handleSelectMainCategory('all')}
           aria-pressed={selectedMainCategoryId === 'all'}
-          className={`group min-w-0 h-[92px] sm:h-[104px] rounded-md overflow-hidden snap-start cursor-pointer transition-colors select-none flex flex-col items-center justify-start pt-1 pb-1 ${
+          className={`group w-[112px] sm:w-[136px] lg:w-[148px] shrink-0 rounded-xl overflow-hidden snap-start cursor-pointer transition-all select-none flex flex-col items-stretch text-center border ${
             selectedMainCategoryId === 'all'
-              ? 'bg-emerald-50 ring-2 ring-emerald-500'
-              : 'bg-white hover:bg-slate-50 border border-transparent hover:border-slate-200'
+              ? 'border-[#0E7C5B] ring-1 ring-[#0E7C5B] bg-emerald-50'
+              : 'border-slate-200/90 bg-white hover:border-[#0E7C5B]/50 hover:shadow-xs'
           }`}
         >
-          <div className="h-[68px] sm:h-[80px] w-full flex items-center justify-center">
+          <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100 shrink-0">
             <img
               src={HERO_IMAGE_URL}
               alt=""
-              className="h-[64px] sm:h-[76px] w-[86%] max-w-[132px] object-contain drop-shadow-sm group-hover:scale-[1.04] transition-transform duration-300"
+              className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
               loading="eager"
             />
           </div>
-          <span className="w-full px-1 text-[12px] sm:text-[14px] font-bold text-slate-900 leading-tight truncate">
-            كافة الأقسام
-          </span>
+          <div className="flex-1 min-h-[46px] px-2 py-2 flex items-center justify-center">
+            <span
+              className={`text-[12px] sm:text-[13px] font-bold leading-[1.35] line-clamp-2 ${
+                selectedMainCategoryId === 'all'
+                  ? 'text-[#065F46]'
+                  : 'text-slate-900'
+              }`}
+            >
+              كافة الأقسام
+            </span>
+          </div>
         </button>
 
         {/* Active Main Categories Cards */}
@@ -1740,6 +1775,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           const storesCount = stats?.stores ?? 0;
           const prodsCount = stats?.products ?? 0;
           const isSelected = selectedMainCategoryId === cat.id;
+          const formattedName = formatCategoryLabel(cat.name);
           const liveImg =
             resolveCategoryLiveImage(
               cat,
@@ -1754,21 +1790,21 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               key={cat.id}
               data-testid={`carousel-cat-${cat.id}`}
               aria-pressed={isSelected}
-              title={`${cat.name} - ${storesCount} متجر و${prodsCount} منتج`}
-              className={`group min-w-0 h-[92px] sm:h-[104px] rounded-md overflow-hidden snap-start cursor-pointer transition-colors select-none flex flex-col items-center justify-start pt-1 pb-1 ${
+              title={`${formattedName} - ${storesCount} متجر و${prodsCount} منتج`}
+              className={`group w-[112px] sm:w-[136px] lg:w-[148px] shrink-0 rounded-xl overflow-hidden snap-start cursor-pointer transition-all select-none flex flex-col items-stretch text-center border ${
                 isSelected
-                  ? 'bg-emerald-50 ring-2 ring-emerald-500'
-                  : 'bg-white hover:bg-slate-50 border border-transparent hover:border-slate-200'
+                  ? 'border-[#0E7C5B] ring-1 ring-[#0E7C5B] bg-emerald-50'
+                  : 'border-slate-200/90 bg-white hover:border-[#0E7C5B]/50 hover:shadow-xs'
               }`}
               onClick={() =>
                 handleSelectMainCategory(isSelected ? 'all' : cat.id)
               }
             >
-              <div className="relative h-[68px] sm:h-[80px] w-full flex items-center justify-center">
+              <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100 shrink-0">
                 <img
                   src={liveImg}
                   alt=""
-                  className="h-[64px] sm:h-[76px] w-[86%] max-w-[132px] object-contain drop-shadow-sm group-hover:scale-[1.04] transition-transform duration-300"
+                  className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
                   loading="eager"
                   onError={(e) => {
                     const target = e.currentTarget;
@@ -1778,28 +1814,34 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   }}
                 />
               </div>
-              <span className="w-full px-1 text-[12px] sm:text-[14px] font-bold text-slate-900 leading-tight truncate">
-                {cat.name}
-              </span>
+              <div className="flex-1 min-h-[46px] px-2 py-2 flex items-center justify-center">
+                <span
+                  className={`text-[12px] sm:text-[13px] font-bold leading-[1.35] line-clamp-2 ${
+                    isSelected ? 'text-[#065F46]' : 'text-slate-900'
+                  }`}
+                >
+                  {formattedName}
+                </span>
+              </div>
             </button>
           );
         })}
       </div>
 
       {selectedMainCategoryId !== 'all' && activeSubCategories.length > 0 && (
-        <div className="mt-3 pt-3 border-t border-slate-700/70">
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        <div className="mt-3 pt-3 border-t border-slate-200">
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
             <button
               type="button"
               onClick={() => handleSelectSubCategory('all')}
               aria-pressed={selectedSubCategoryId === 'all'}
-              className={`h-9 px-3 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`min-h-[38px] px-3.5 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 selectedSubCategoryId === 'all'
-                  ? 'bg-amber-400 text-slate-950 border-amber-300'
-                  : 'bg-slate-800/80 text-slate-200 border-slate-600/70 hover:bg-slate-700'
+                  ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
               }`}
             >
-              كل تصنيفات {selectedMainCategoryObj?.name || 'القسم'}
+              كل تصنيفات {formatCategoryLabel(selectedMainCategoryObj?.name) || 'القسم'}
             </button>
             {activeSubCategories.map((subCategory) => {
               const isSelected = selectedSubCategoryId === subCategory.id;
@@ -1809,13 +1851,13 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   type="button"
                   onClick={() => handleSelectSubCategory(subCategory.id)}
                   aria-pressed={isSelected}
-                  className={`h-9 px-3 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`min-h-[38px] px-3.5 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     isSelected
-                      ? 'bg-amber-400 text-slate-950 border-amber-300'
-                      : 'bg-slate-800/80 text-slate-200 border-slate-600/70 hover:bg-slate-700'
+                      ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                   }`}
                 >
-                  {subCategory.name}
+                  {formatCategoryLabel(subCategory.name)}
                 </button>
               );
             })}
@@ -1836,22 +1878,57 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             {filteredStores.length} متجر وخدمة معتمدة · اضغط على صورة أي متجر لاستعراض أقسامه ومنتجاته
           </p>
         </div>
-        {onNavigateSection &&
-          currentUser &&
-          (currentUser.role === 'merchant' ||
-            currentUser.role === 'craftsman' ||
-            currentUser.role === 'admin' ||
-            currentUser.role === 'staff') && (
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div
+            className="hidden lg:inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC] border border-[#E2DFD7]"
+            role="group"
+            aria-label="عدد المتاجر في الصف"
+            data-testid="storefront-grid-density-toggle"
+          >
             <button
               type="button"
-              onClick={() => onNavigateSection('merchant')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-white text-xs font-bold rounded-lg whitespace-nowrap cursor-pointer"
-              style={{ backgroundColor: marketPalette.ctaBg }}
+              onClick={() => handleSetGridColumns(3)}
+              aria-pressed={gridColumns === 3}
+              className={`min-h-[34px] px-2.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                gridColumns === 3
+                  ? 'bg-white text-[#121619] shadow-xs'
+                  : 'text-[#4B5563] hover:text-[#121619]'
+              }`}
             >
-              <Store className="w-3.5 h-3.5" />
-              <span>بوابة متجري</span>
+              <Columns3 className="w-3.5 h-3.5" />
+              <span>3 في الصف</span>
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => handleSetGridColumns(4)}
+              aria-pressed={gridColumns === 4}
+              className={`min-h-[34px] px-2.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                gridColumns === 4
+                  ? 'bg-white text-[#121619] shadow-xs'
+                  : 'text-[#4B5563] hover:text-[#121619]'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>4 في الصف</span>
+            </button>
+          </div>
+          {onNavigateSection &&
+            currentUser &&
+            (currentUser.role === 'merchant' ||
+              currentUser.role === 'craftsman' ||
+              currentUser.role === 'admin' ||
+              currentUser.role === 'staff') && (
+              <button
+                type="button"
+                onClick={() => onNavigateSection('merchant')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-white text-xs font-bold rounded-lg whitespace-nowrap cursor-pointer"
+                style={{ backgroundColor: marketPalette.ctaBg }}
+              >
+                <Store className="w-3.5 h-3.5" />
+                <span>بوابة متجري</span>
+              </button>
+            )}
+        </div>
       </div>
 
       {filteredStores.length === 0 ? (
@@ -1871,7 +1948,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       ) : (
         <div
           data-testid="general-stores-grid"
-          className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4"
+          className={`grid grid-cols-2 md:grid-cols-3 ${
+            gridColumns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+          } gap-2.5 sm:gap-3.5 lg:gap-4`}
         >
           {filteredStores.map((store) => {
             const storeCats = resolveItemCategoryLabels(store, categories);
@@ -1892,13 +1971,13 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   type="button"
                   data-testid={`open-store-image-${store.id}`}
                   onClick={() => openDedicatedStore(store.id)}
-                  aria-label={`دخول متجر ${store.name}`}
+                  aria-label={`دخول ${formatStoreName(store.name)}`}
                   className="aspect-4/3 w-full bg-[#ECEAE3] overflow-hidden relative block text-right cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0E7C5B]"
                 >
                   {!brokenImages[store.id] ? (
                     <img
                       src={store.image}
-                      alt={store.name}
+                      alt={formatStoreName(store.name)}
                       referrerPolicy="no-referrer"
                       onError={() =>
                         setBrokenImages((prev) => ({
@@ -1910,10 +1989,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-xs text-[#4B5563]">
-                      {store.name}
+                      {formatStoreName(store.name)}
                     </div>
                   )}
-                  <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/55 to-transparent pointer-events-none" />
+                  <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/70 to-transparent pointer-events-none" />
                   <div className="absolute bottom-2 right-2.5 left-2.5 flex items-center justify-between gap-2 text-[11px] font-semibold text-white pointer-events-none">
                     <span className="truncate opacity-95">
                       {store.isOpen ? 'مفتوح الآن' : 'مغلق مؤقتاً'}
@@ -1929,7 +2008,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 <button
                   type="button"
                   onClick={() => openDedicatedStore(store.id)}
-                  className="p-3 sm:p-4 flex-1 flex flex-col justify-between text-right space-y-2.5 cursor-pointer"
+                  className="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-between text-right gap-2 cursor-pointer"
                 >
                   <div className="space-y-1">
                     <div className="text-[11px] text-[#4B5563] flex items-center gap-1 truncate">
@@ -1940,12 +2019,12 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                         {roleLabel} · {store.governorate}
                       </span>
                     </div>
-                    <h3 className="text-sm sm:text-[15px] font-bold text-[#121619] line-clamp-1 group-hover:text-[#0E7C5B] transition-colors">
-                      {store.name}
+                    <h3 className="text-[13px] sm:text-sm font-bold text-[#121619] line-clamp-1 group-hover:text-[#0E7C5B] transition-colors">
+                      {formatStoreName(store.name)}
                     </h3>
                     <div className="text-[11px] text-[#0E7C5B] font-medium truncate">
-                      {storeCats.mainName}
-                      {storeCats.subName ? ` · ${storeCats.subName}` : ''}
+                      {formatCategoryLabel(storeCats.mainName)}
+                      {storeCats.subName ? ` · ${formatCategoryLabel(storeCats.subName)}` : ''}
                     </div>
                     <p className="hidden sm:line-clamp-2 text-xs text-[#4B5563] leading-relaxed">
                       {store.tagline || store.description}
@@ -1953,11 +2032,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   </div>
 
                   <div className="pt-2 border-t border-[#E2DFD7] flex items-center justify-between gap-2 text-[11px] sm:text-xs font-mono-num text-[#4B5563]">
-                    <span className="font-semibold text-[#121619]">
+                    <span className="font-semibold text-[#121619] whitespace-nowrap">
                       ★ {Number(effectiveRating ?? 0).toFixed(1)}
                       {reviewsCount > 0 ? ` (${reviewsCount})` : ''}
                     </span>
-                    <span className="text-[#0E7C5B] font-semibold">
+                    <span className="text-[#0E7C5B] font-semibold whitespace-nowrap">
                       تصفح المتجر ←
                     </span>
                   </div>
@@ -1972,15 +2051,17 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
   const stripStickyTopClass =
     siteContent.appShellMode === 'command_bar'
-      ? 'top-14 md:top-[105px]'
-      : 'top-14 md:top-16';
+      ? 'top-12 md:top-[92px]'
+      : siteContent.appShellMode === 'floating_dock'
+        ? 'top-12 md:top-14'
+        : 'top-14 md:top-16';
 
   return (
     <div className="pb-16">
       {orderConfirmation && (
         <section
           aria-label="تأكيد إنشاء الطلب"
-          className="mx-3 sm:mx-6 mt-3 sm:mt-4 max-w-[1320px] xl:mx-auto bg-emerald-50 border border-emerald-300 rounded-2xl p-4 sm:p-5 text-[#121619]"
+          className="mx-3 sm:mx-6 mt-3 sm:mt-4 max-w-[1520px] xl:mx-auto bg-emerald-50 border border-emerald-300 rounded-2xl p-4 sm:p-5 text-[#121619]"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 space-y-2">
@@ -2043,7 +2124,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             borderColor: marketPalette.borderColor,
           }}
         >
-          <div className="max-w-[1320px] mx-auto px-3 sm:px-6 pt-3 sm:pt-4 pb-3 sm:pb-4">
+          <div className="max-w-[1520px] mx-auto px-3 sm:px-6 pt-3 sm:pt-4 pb-3 sm:pb-4">
             {categoriesCarouselBanner}
           </div>
         </div>
@@ -2059,7 +2140,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           borderColor: marketPalette.borderColor,
         }}
       >
-        <div className="max-w-[1320px] mx-auto px-3 sm:px-6 flex flex-wrap sm:flex-nowrap items-center gap-2">
+        <div className="max-w-[1520px] mx-auto px-3 sm:px-6 flex flex-wrap sm:flex-nowrap items-center gap-2">
           <div className="relative basis-full sm:basis-auto sm:flex-1 min-w-0 sm:min-w-[220px]">
             <Search
               className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -2113,117 +2194,121 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             )}
           </div>
 
-          <div className="shrink-0 flex-1 sm:flex-none">
-            <label htmlFor="product-sort" className="sr-only">
-              ترتيب نتائج المنتجات
-            </label>
-            <select
-              id="product-sort"
-              aria-label="ترتيب نتائج المنتجات"
-              value={productSortMode}
-              onChange={(e) => setProductSortMode(e.target.value as 'default' | 'priceAsc' | 'priceDesc' | 'inStock')}
-              className="h-9 w-full sm:w-auto px-2.5 text-xs font-bold rounded-lg border cursor-pointer"
-              style={{
-                backgroundColor: marketPalette.secondaryBtnBg,
-                color: marketPalette.heroText,
-                borderColor: marketPalette.secondaryBtnBorder,
-              }}
-            >
-              <option value="default" className="text-[#121619] bg-white">ترتيب افتراضي</option>
-              <option value="priceAsc" className="text-[#121619] bg-white">السعر: الأقل أولاً</option>
-              <option value="priceDesc" className="text-[#121619] bg-white">السعر: الأعلى أولاً</option>
-              <option value="inStock" className="text-[#121619] bg-white">المتوفر أولاً</option>
-            </select>
-          </div>
-
-          <div className="shrink-0 flex-1 sm:flex-none">
-            <label htmlFor="currency-switcher" className="sr-only">
-              اختيار العملة
-            </label>
-            <div className="relative flex items-center">
-              <Coins
-                className="w-3.5 h-3.5 absolute right-2.5 pointer-events-none opacity-80"
-                style={{ color: marketPalette.heroSubtext }}
-              />
+          <div className="basis-full lg:basis-auto flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+            <div className="shrink-0 flex-1 sm:flex-none min-w-[115px]">
+              <label htmlFor="product-sort" className="sr-only">
+                ترتيب نتائج المنتجات
+              </label>
               <select
-                id="currency-switcher"
-                data-testid="currency-switcher"
-                aria-label="تبديل العملة"
-                value={currentCurrency}
-                onChange={(e) =>
-                  onChangeCurrency?.(e.target.value as SupportedCurrencyCode)
-                }
-                className="h-9 pr-7 pl-2 text-xs font-bold rounded-lg border cursor-pointer"
+                id="product-sort"
+                aria-label="ترتيب نتائج المنتجات"
+                value={productSortMode}
+                onChange={(e) => setProductSortMode(e.target.value as 'default' | 'priceAsc' | 'priceDesc' | 'inStock')}
+                className="h-9 w-full sm:w-auto px-2.5 text-xs font-bold rounded-lg border cursor-pointer"
                 style={{
                   backgroundColor: marketPalette.secondaryBtnBg,
                   color: marketPalette.heroText,
                   borderColor: marketPalette.secondaryBtnBorder,
                 }}
               >
-                {enabledCurrencies.map((code) => (
-                  <option
-                    key={code}
-                    value={code}
-                    className="text-[#121619] bg-white"
-                  >
-                    {CURRENCY_META[code]?.shortAr || code} ({code})
-                  </option>
-                ))}
+                <option value="default" className="text-[#121619] bg-white">ترتيب افتراضي</option>
+                <option value="priceAsc" className="text-[#121619] bg-white">السعر: الأقل أولاً</option>
+                <option value="priceDesc" className="text-[#121619] bg-white">السعر: الأعلى أولاً</option>
+                <option value="inStock" className="text-[#121619] bg-white">المتوفر أولاً</option>
               </select>
             </div>
-          </div>
 
-          {sortMode !== 'default' && (
+            <div className="shrink-0">
+              <label htmlFor="currency-switcher" className="sr-only">
+                اختيار العملة
+              </label>
+              <div className="relative flex items-center">
+                <Coins
+                  className="w-3.5 h-3.5 absolute right-2.5 pointer-events-none opacity-80"
+                  style={{ color: marketPalette.heroSubtext }}
+                />
+                <select
+                  id="currency-switcher"
+                  data-testid="currency-switcher"
+                  aria-label="تبديل العملة"
+                  value={currentCurrency}
+                  onChange={(e) =>
+                    onChangeCurrency?.(e.target.value as SupportedCurrencyCode)
+                  }
+                  className="h-9 pr-7 pl-2 text-xs font-bold rounded-lg border cursor-pointer"
+                  style={{
+                    backgroundColor: marketPalette.secondaryBtnBg,
+                    color: marketPalette.heroText,
+                    borderColor: marketPalette.secondaryBtnBorder,
+                  }}
+                >
+                  {enabledCurrencies.map((code) => (
+                    <option
+                      key={code}
+                      value={code}
+                      className="text-[#121619] bg-white"
+                    >
+                      {CURRENCY_META[code]?.shortAr || code} ({code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
             <button
               type="button"
-              data-testid="reset-active-sort"
-              onClick={() => setSortMode('default')}
-              aria-label="إعادة ضبط الفرز"
-              className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-lg border text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
-              style={{
-                backgroundColor: marketPalette.secondaryBtnBg,
-                color: marketPalette.ctaBg,
-                borderColor: marketPalette.ctaBg,
-              }}
+              data-testid="hidden-options-toggle"
+              onClick={() => setOptionsDrawerOpen(true)}
+              aria-label="القائمة والخيارات المخفية"
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 h-9 rounded-lg border text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
+              style={
+                activeStoreFilterCount > 0
+                  ? {
+                      backgroundColor: marketPalette.ctaBg,
+                      color: marketPalette.ctaText,
+                      borderColor: marketPalette.ctaBg,
+                    }
+                  : {
+                      backgroundColor: marketPalette.secondaryBtnBg,
+                      color: marketPalette.secondaryBtnText,
+                      borderColor: marketPalette.secondaryBtnBorder,
+                    }
+              }
             >
-              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">إعادة ضبط الفرز</span>
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">خيارات</span>
+              <span className="hidden sm:inline">القائمة والخيارات</span>
+              {activeStoreFilterCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-black/25 font-mono-num text-[11px] leading-none">
+                  {activeStoreFilterCount}
+                </span>
+              )}
             </button>
-          )}
 
-          <button
-            type="button"
-            data-testid="hidden-options-toggle"
-            onClick={() => setOptionsDrawerOpen(true)}
-            aria-label="القائمة والخيارات المخفية"
-            className="inline-flex items-center justify-center gap-1.5 px-3 h-9 flex-1 sm:flex-none rounded-lg border text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
-            style={
-              activeStoreFilterCount > 0
-                ? {
-                    backgroundColor: marketPalette.ctaBg,
-                    color: marketPalette.ctaText,
-                    borderColor: marketPalette.ctaBg,
-                  }
-                : {
-                    backgroundColor: marketPalette.secondaryBtnBg,
-                    color: marketPalette.secondaryBtnText,
-                    borderColor: marketPalette.secondaryBtnBorder,
-                  }
-            }
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">القائمة والخيارات</span>
-            {activeStoreFilterCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded bg-black/25 font-mono-num text-[10px] leading-none">
-                {activeStoreFilterCount}
-              </span>
+            {hasActiveStoreFilters && (
+              <button
+                type="button"
+                data-testid="reset-active-sort"
+                onClick={handleResetStorefrontFilters}
+                aria-label="إعادة ضبط الفرز"
+                title="إعادة ضبط الفرز والفلاتر وإرجاع الترتيب الافتراضي"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer shadow-xs"
+                style={{
+                  backgroundColor: marketPalette.ctaBg,
+                  color: marketPalette.ctaText,
+                  borderColor: marketPalette.ctaBg,
+                }}
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <span>إعادة ضبط الفرز</span>
+              </button>
             )}
-          </button>
+          </div>
 
         </div>
 
         {sortMode !== 'default' && (
-          <div className="max-w-[1320px] mx-auto px-3 sm:px-6 pt-2 flex items-center gap-2 justify-start">
+          <div className="max-w-[1520px] mx-auto px-3 sm:px-6 pt-2 flex items-center gap-2 justify-start">
             <button
               type="button"
               data-testid="active-sort-filter"
@@ -2253,9 +2338,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
       {/* Modern Bento Engagement Hub: Live Stories, Flash Deals, Missions & Personalized Picks */}
       {!activeStoreId && (
-        <div className="max-w-[1320px] mx-auto px-3 sm:px-6 pt-4 pb-2">
+        <div className="max-w-[1520px] mx-auto px-3 sm:px-6 pt-4 pb-2">
           <BentoEngagementHub
             isGuest={!currentUser}
+            gridColumns={gridColumns}
             products={products.map((p) => ({
               id: p.id,
               storeId: p.storeId,
@@ -2306,7 +2392,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           }}
         >
           {marketStyle.id === 'executive_minimal' ? (
-            <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-5 lg:py-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            <div className="max-w-[1520px] mx-auto px-4 sm:px-6 py-5 lg:py-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
               <div className="space-y-1.5 min-w-0 flex-1 text-right">
                 <p
                   className="text-xs font-bold leading-snug"
@@ -2364,7 +2450,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             </div>
           ) : (
             <div
-              className={`max-w-[1320px] mx-auto px-4 sm:px-6 ${
+              className={`max-w-[1520px] mx-auto px-4 sm:px-6 ${
                 marketStyle.id === 'sidebar_catalog' ||
                 marketStyle.id === 'directory_compact'
                   ? 'py-5 sm:py-6 lg:py-7'
@@ -2517,7 +2603,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         <section
           id="catalog-section"
           data-market-layout={marketStyle.id}
-          className="max-w-[1320px] mx-auto px-4 sm:px-6 space-y-6"
+          className="max-w-[1520px] mx-auto px-4 sm:px-6 space-y-6"
         >
           {/* Cross-section Draft Banner from Real Estate / Haraj */}
           {craftsmanServiceDraft && (
@@ -2811,7 +2897,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       </span>
                     </h2>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div
+                    className={`grid grid-cols-1 sm:grid-cols-2 ${
+                      gridColumns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-3 xl:grid-cols-4'
+                    } gap-3 sm:gap-4`}
+                  >
                     {visiblePublishedOffers.map((offer) => {
                       const offerProduct = productById.get(offer.productId);
                       if (!offerProduct) return null;
@@ -2951,13 +3041,47 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
               {/* Refined Store Product Catalog Grid */}
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-lg sm:text-xl font-bold text-[#121619]">
-                    أصناف ومنتجات {activeSelectedStore.name}
-                  </h2>
-                  <span className="text-xs text-[#4B5563] font-mono-num">
-                    {displayedProducts.length} صنف
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-3">
+                    <h2 className="text-lg sm:text-xl font-bold text-[#121619]">
+                      أصناف ومنتجات {activeSelectedStore.name}
+                    </h2>
+                    <span className="text-xs text-[#4B5563] font-mono-num">
+                      {displayedProducts.length} صنف
+                    </span>
+                  </div>
+                  <div
+                    className="hidden lg:inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC] border border-[#E2DFD7]"
+                    role="group"
+                    aria-label="عدد المنتجات في الصف"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleSetGridColumns(3)}
+                      aria-pressed={gridColumns === 3}
+                      className={`min-h-[32px] px-2.5 inline-flex items-center gap-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        gridColumns === 3
+                          ? 'bg-white text-[#121619] shadow-xs'
+                          : 'text-[#4B5563] hover:text-[#121619]'
+                      }`}
+                    >
+                      <Columns3 className="w-3.5 h-3.5" />
+                      <span>3 في الصف</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSetGridColumns(4)}
+                      aria-pressed={gridColumns === 4}
+                      className={`min-h-[32px] px-2.5 inline-flex items-center gap-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        gridColumns === 4
+                          ? 'bg-white text-[#121619] shadow-xs'
+                          : 'text-[#4B5563] hover:text-[#121619]'
+                      }`}
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      <span>4 في الصف</span>
+                    </button>
+                  </div>
                 </div>
 
                 {displayedProducts.length === 0 ? (
@@ -2982,7 +3106,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 ) : (
                   <div
                     data-testid="store-products-grid"
-                    className="grid grid-cols-1 min-[380px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4"
+                    className={`grid grid-cols-2 md:grid-cols-3 ${
+                      gridColumns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+                    } gap-2.5 sm:gap-3.5 lg:gap-4`}
                   >
                     {displayedProducts.map((product) => {
                       const storeClosed = !activeSelectedStore.isOpen;
@@ -3063,7 +3189,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                               )}
                             </div>
 
-                            <div className="p-3.5 sm:p-4 space-y-1.5">
+                            <div className="p-2.5 sm:p-3.5 space-y-1">
                               <div className="flex items-center justify-between gap-2 text-[11px] text-[#4B5563]">
                                 <span className="truncate font-semibold text-[#0E7C5B]">
                                   {prodCats.subName || prodCats.mainName} · {product.unitLabel}
@@ -3074,7 +3200,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                                   </span>
                                 )}
                               </div>
-                              <h3 className="text-sm sm:text-[15px] font-bold text-[#121619] line-clamp-1">
+                              <h3 className="text-[13px] sm:text-sm font-bold text-[#121619] line-clamp-2 sm:line-clamp-1 leading-snug">
                                 {product.title}
                               </h3>
                               <p className="hidden sm:line-clamp-2 text-xs text-[#4B5563] leading-relaxed">
@@ -3083,9 +3209,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                             </div>
                           </div>
 
-                          <div className="px-3.5 sm:px-4 pb-3.5 sm:pb-4 pt-2.5 border-t border-[#E2DFD7] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                          <div className="px-2.5 sm:px-3.5 pb-2.5 sm:pb-3.5 pt-2 border-t border-[#E2DFD7] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                             <div className="font-mono-num whitespace-nowrap">
-                              <div className="text-sm sm:text-base font-extrabold text-[#121619]">
+                              <div className="text-[13px] sm:text-[15px] font-extrabold text-[#121619]">
                                 {fmtPrice(effectivePrice)}
                               </div>
                               {activeOffer && (
@@ -3096,7 +3222,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                             </div>
                             {renderProductCartControl(product, storeClosed, ctaBg, {
                               closedLabel: 'المتجر مغلق',
-                              sizeClass: 'px-3.5 py-2 min-h-[44px]',
+                              sizeClass: 'px-3 py-1.5 min-h-[40px]',
                               fullWidthOnMobile: true,
                             })}
                           </div>
@@ -4989,6 +5115,26 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                           صفحة المتجر
                         </button>
                       )}
+                      {onReportContent && (
+                        <button
+                          type="button"
+                          data-testid="quickview-report-product-btn"
+                          onClick={() => {
+                            if (!currentUser) {
+                              setQuickViewProduct(null);
+                              _onOpenAuth();
+                              return;
+                            }
+                            const target = quickViewProduct;
+                            setQuickViewProduct(null);
+                            setReportingProduct(target);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-bold rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 whitespace-nowrap cursor-pointer"
+                        >
+                          <Flag className="w-3.5 h-3.5" />
+                          <span>إبلاغ</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -5067,25 +5213,40 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         }}
         onClose={() => setQuickReviewTarget(null)}
       />
-      {/* Floating Cart Button anchored inside the main viewport (never covers right sidebar) */}
-      <div className="fixed bottom-[78px] lg:bottom-5 right-3 sm:right-5 lg:right-[276px] z-30 flex items-center">
+
+      {/* Community Content Report Modal */}
+      {reportingProduct && onReportContent && (
+        <ReportContentModal
+          isOpen={true}
+          targetType="product"
+          targetId={reportingProduct.id}
+          targetTitle={reportingProduct.title}
+          onClose={() => setReportingProduct(null)}
+          onSubmitReport={onReportContent}
+        />
+      )}
+      {/* Floating Cart Button symmetrically aligned across from the Live Assistant launcher */}
+      <div className="kanz-floating-cart-anchor fixed bottom-[66px] md:bottom-5 right-3 sm:right-5 z-[45] flex items-center">
         <button
           type="button"
           onClick={() => setCartOpen(true)}
           aria-label="سلة الطلبات العائمة"
           data-testid="floating-cart-btn"
-          className="group relative inline-flex items-center gap-2 px-4 min-h-[44px] bg-[#121619] hover:bg-[#1E252A] text-white rounded-2xl shadow-xl border border-amber-300/60 transition-transform duration-150 active:scale-[0.98] cursor-pointer"
-          style={{ backgroundColor: marketPalette.ctaBg || '#0E7C5B' }}
+          className="group relative inline-flex items-center gap-2 px-3.5 sm:px-4 h-11 bg-gradient-to-l from-[#0E7C5B] to-[#044732] hover:from-[#0B6449] hover:to-[#033726] text-white rounded-full sm:rounded-2xl shadow-2xl border border-emerald-300/40 text-xs font-bold transition-all hover:scale-105 active:scale-[0.98] cursor-pointer backdrop-blur-md"
+          style={
+            marketPalette.ctaBg && marketPalette.ctaBg.toUpperCase() !== '#0E7C5B'
+              ? {
+                  background: marketPalette.ctaBg,
+                  color: marketPalette.ctaText || '#FFFFFF',
+                }
+              : undefined
+          }
         >
-          <ShoppingBag className="w-4 h-4 shrink-0" />
-          <span className="text-xs font-bold font-mono-num whitespace-nowrap">
-            السلة ({totalItemsInCart})
+          <ShoppingBag className="w-4 h-4 shrink-0 text-amber-300" />
+          <span className="font-black whitespace-nowrap">السلة</span>
+          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-amber-400 text-black text-[11px] font-black font-mono-num flex items-center justify-center shadow-xs">
+            {totalItemsInCart}
           </span>
-          {totalItemsInCart > 0 && (
-            <span className="min-w-[20px] h-5 px-1 rounded-full bg-amber-400 text-black text-[11px] font-black font-mono-num flex items-center justify-center shadow-xs">
-              {totalItemsInCart}
-            </span>
-          )}
         </button>
       </div>
     </div>

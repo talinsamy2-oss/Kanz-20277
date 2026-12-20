@@ -9,6 +9,7 @@ import type {
   BusinessOffer,
   ChatMessage,
   CommissionConfig,
+  ContentReport,
   CraftQuote,
   DirectTransportRequest,
   FavoriteStore,
@@ -107,6 +108,7 @@ export interface SqlPlatformSnapshot {
   harajListings?: HarajListing[];
   harajMessages?: HarajMessage[];
   harajReports?: HarajReport[];
+  contentReports?: ContentReport[];
   realEstateAds?: RealEstateAd[];
 }
 
@@ -242,6 +244,14 @@ export async function loadPlatformStateFromSql(): Promise<SqlPlatformSnapshot | 
 
     const configRow = settingsRows.find((r) => r.key === 'commission_config');
     const otpRow = settingsRows.find((r) => r.key === 'otp_gateway_settings');
+    const contentReportsRow = settingsRows.find((r) => r.key === 'content_reports_v1');
+    const moderationMetaRow = settingsRows.find((r) => r.key === 'moderation_meta_v1');
+    const moderationMeta = (moderationMetaRow?.value || {}) as {
+      products?: Record<string, Partial<ProductItem>>;
+      harajListings?: Record<string, Partial<HarajListing>>;
+      realEstateAds?: Record<string, Partial<RealEstateAd>>;
+      users?: Record<string, Partial<PlatformUser>>;
+    };
 
     return {
       users: userRows.map((u) => ({
@@ -276,6 +286,7 @@ export async function loadPlatformStateFromSql(): Promise<SqlPlatformSnapshot | 
         craftWorkingHours: u.craftWorkingHours ?? undefined,
         craftEmergencyAvailable: u.craftEmergencyAvailable ?? undefined,
         rating: u.rating,
+        ...(moderationMeta.users?.[u.id] || {}),
         createdAt: u.createdAt,
       })),
       categories: catRows.map((c) => ({
@@ -344,6 +355,7 @@ export async function loadPlatformStateFromSql(): Promise<SqlPlatformSnapshot | 
         isService: p.isService ?? undefined,
         estimatedDurationMinutes: p.estimatedDurationMinutes ?? undefined,
         warrantyIncluded: p.warrantyIncluded ?? undefined,
+        ...(moderationMeta.products?.[p.id] || {}),
       })),
       barcodeCatalog: barcodeRows.map((b) => ({
         barcode: b.barcode,
@@ -797,6 +809,7 @@ export async function loadPlatformStateFromSql(): Promise<SqlPlatformSnapshot | 
         viewsCount: h.viewsCount,
         reportsCount: h.reportsCount,
         moderationNote: h.moderationNote ?? undefined,
+        ...(moderationMeta.harajListings?.[h.id] || {}),
         createdAt: h.createdAt,
         updatedAt: h.updatedAt,
       })),
@@ -823,6 +836,9 @@ export async function loadPlatformStateFromSql(): Promise<SqlPlatformSnapshot | 
         reviewedAt: r.reviewedAt ?? undefined,
         createdAt: r.createdAt,
       })),
+      contentReports: Array.isArray(contentReportsRow?.value)
+        ? (contentReportsRow.value as unknown as ContentReport[])
+        : [],
       realEstateAds: realEstateRows.map((re) => ({
         id: re.id,
         trackingCode: re.trackingCode,
@@ -864,6 +880,7 @@ export async function loadPlatformStateFromSql(): Promise<SqlPlatformSnapshot | 
         renewedCount: re.renewedCount,
         lastRenewedAt: re.lastRenewedAt ?? undefined,
         viewsCount: re.viewsCount,
+        ...(moderationMeta.realEstateAds?.[re.id] || {}),
         createdAt: re.createdAt,
         updatedAt: re.updatedAt,
       })),
@@ -874,6 +891,88 @@ export async function loadPlatformStateFromSql(): Promise<SqlPlatformSnapshot | 
       cause: error,
     });
   }
+}
+
+function extractModerationMeta(snapshot: SqlPlatformSnapshot) {
+  const productsMeta: Record<string, Partial<ProductItem>> = {};
+  for (const p of snapshot.products) {
+    if (
+      (p.moderationStatus && p.moderationStatus !== 'approved') ||
+      p.moderationReason ||
+      (p.moderationFlags && p.moderationFlags.length > 0) ||
+      (p.reportsCount && p.reportsCount > 0) ||
+      p.moderatedAt ||
+      p.moderatedByName ||
+      p.createdAt ||
+      p.updatedAt
+    ) {
+      productsMeta[p.id] = {
+        ...(p.moderationStatus ? { moderationStatus: p.moderationStatus } : {}),
+        ...(p.moderationReason ? { moderationReason: p.moderationReason } : {}),
+        ...(p.moderationFlags?.length ? { moderationFlags: p.moderationFlags } : {}),
+        ...(p.reportsCount ? { reportsCount: p.reportsCount } : {}),
+        ...(p.moderatedAt ? { moderatedAt: p.moderatedAt } : {}),
+        ...(p.moderatedByName ? { moderatedByName: p.moderatedByName } : {}),
+        ...(p.createdAt ? { createdAt: p.createdAt } : {}),
+        ...(p.updatedAt ? { updatedAt: p.updatedAt } : {}),
+      };
+    }
+  }
+
+  const harajMeta: Record<string, Partial<HarajListing>> = {};
+  for (const h of snapshot.harajListings || []) {
+    if (
+      (h.moderationStatus && h.moderationStatus !== 'approved') ||
+      (h.moderationFlags && h.moderationFlags.length > 0) ||
+      h.moderatedAt ||
+      h.moderatedByName
+    ) {
+      harajMeta[h.id] = {
+        ...(h.moderationStatus ? { moderationStatus: h.moderationStatus } : {}),
+        ...(h.moderationFlags?.length ? { moderationFlags: h.moderationFlags } : {}),
+        ...(h.moderatedAt ? { moderatedAt: h.moderatedAt } : {}),
+        ...(h.moderatedByName ? { moderatedByName: h.moderatedByName } : {}),
+      };
+    }
+  }
+
+  const realEstateMeta: Record<string, Partial<RealEstateAd>> = {};
+  for (const re of snapshot.realEstateAds || []) {
+    if (
+      (re.moderationStatus && re.moderationStatus !== 'approved') ||
+      (re.moderationFlags && re.moderationFlags.length > 0) ||
+      (re.reportsCount && re.reportsCount > 0) ||
+      re.moderatedAt ||
+      re.moderatedByName
+    ) {
+      realEstateMeta[re.id] = {
+        ...(re.moderationStatus ? { moderationStatus: re.moderationStatus } : {}),
+        ...(re.moderationFlags?.length ? { moderationFlags: re.moderationFlags } : {}),
+        ...(re.reportsCount ? { reportsCount: re.reportsCount } : {}),
+        ...(re.moderatedAt ? { moderatedAt: re.moderatedAt } : {}),
+        ...(re.moderatedByName ? { moderatedByName: re.moderatedByName } : {}),
+      };
+    }
+  }
+
+  const usersMeta: Record<string, Partial<PlatformUser>> = {};
+  for (const u of snapshot.users) {
+    if ((u.warningsCount && u.warningsCount > 0) || u.postingRestrictedUntil) {
+      usersMeta[u.id] = {
+        ...(u.warningsCount ? { warningsCount: u.warningsCount } : {}),
+        ...(u.postingRestrictedUntil
+          ? { postingRestrictedUntil: u.postingRestrictedUntil }
+          : {}),
+      };
+    }
+  }
+
+  return {
+    products: productsMeta,
+    harajListings: harajMeta,
+    realEstateAds: realEstateMeta,
+    users: usersMeta,
+  };
 }
 
 export class SqlStateSyncTracker {
@@ -914,6 +1013,8 @@ export class SqlStateSyncTracker {
       harajListings: hashSegment(snapshot.harajListings || []),
       harajMessages: hashSegment(snapshot.harajMessages || []),
       harajReports: hashSegment(snapshot.harajReports || []),
+      contentReports: hashSegment(snapshot.contentReports || []),
+      moderationMeta: hashSegment(extractModerationMeta(snapshot)),
       realEstateAds: hashSegment(snapshot.realEstateAds || []),
     };
   }
@@ -1560,6 +1661,47 @@ export class SqlStateSyncTracker {
                   string,
                   unknown
                 >,
+                updatedAt: now,
+              },
+            });
+        }
+
+        if (changed('contentReports')) {
+          await tx
+            .insert(platformSettings)
+            .values({
+              key: 'content_reports_v1',
+              value: (snapshot.contentReports || []) as unknown as Record<
+                string,
+                unknown
+              >,
+              updatedAt: now,
+            })
+            .onConflictDoUpdate({
+              target: platformSettings.key,
+              set: {
+                value: (snapshot.contentReports || []) as unknown as Record<
+                  string,
+                  unknown
+                >,
+                updatedAt: now,
+              },
+            });
+        }
+
+        if (changed('moderationMeta')) {
+          const metaPayload = extractModerationMeta(snapshot);
+          await tx
+            .insert(platformSettings)
+            .values({
+              key: 'moderation_meta_v1',
+              value: metaPayload as unknown as Record<string, unknown>,
+              updatedAt: now,
+            })
+            .onConflictDoUpdate({
+              target: platformSettings.key,
+              set: {
+                value: metaPayload as unknown as Record<string, unknown>,
                 updatedAt: now,
               },
             });

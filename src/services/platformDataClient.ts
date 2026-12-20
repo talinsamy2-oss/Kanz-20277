@@ -279,6 +279,9 @@ export function mergeScopedPlatformState<T extends Record<string, any>>(
       includeHaraj || fullMode
         ? incoming.harajReports || []
         : prev.harajReports,
+    contentReports: Array.isArray(incoming.contentReports)
+      ? incoming.contentReports
+      : prev.contentReports || [],
     realEstateAds: includeRealEstate
       ? incoming.realEstateAds || []
       : prev.realEstateAds,

@@ -11,7 +11,7 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
           id: '/',
@@ -54,7 +54,7 @@ export default defineConfig(() => {
           globIgnores: ['**/assets/aistudio/**', '**/src/assets/**'],
           navigateFallbackDenylist: [/^\/api\//, /^\/__cookie_check/, /^\/_aistudio-/, /^\/ws/],
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
-          skipWaiting: true,
+          skipWaiting: false,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
           runtimeCaching: [

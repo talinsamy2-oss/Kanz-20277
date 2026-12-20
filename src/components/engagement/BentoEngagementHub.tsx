@@ -30,6 +30,7 @@ import {
   type ProtectedActionKind,
 } from '../../utils/engagementEngine';
 import { notifySystem } from '../../utils/systemNotifications';
+import { formatCategoryLabel, formatStoreName } from '../../utils/arabicTextHelper';
 
 export interface BentoProductLite {
   id: string;
@@ -63,6 +64,7 @@ interface BentoEngagementHubProps {
   onNavigateSection?: (section: 'storefront' | 'haraj' | 'real_estate') => void;
   onRequireAuth?: (kind: ProtectedActionKind, labelAr: string, retry?: () => void) => void;
   formatPrice?: (amountYer: number) => string;
+  gridColumns?: 3 | 4;
 }
 
 interface MissionItem {
@@ -131,6 +133,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
   onNavigateSection,
   onRequireAuth,
   formatPrice = defaultFormatPrice,
+  gridColumns = 4,
 }) => {
   const [feed, setFeed] = useState<EngagementFeedResponse | null>(null);
   const [feedLoading, setFeedLoading] = useState(true);
@@ -467,15 +470,17 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
   const productById = new Map(products.map((p) => [p.id, p]));
   const storeById = new Map(stores.map((s) => [s.id, s]));
 
+  const maxDiscoveryItems = gridColumns === 3 ? 6 : 8;
+
   const displayedProducts: BentoProductLite[] = (() => {
     if (activeTab === 'recommended') {
       const ids = feed?.recommendedProductIds || [];
       const ordered = ids.map((id) => productById.get(id)).filter((p): p is BentoProductLite => Boolean(p));
-      return ordered.length > 0 ? ordered.slice(0, 6) : products.slice(0, 6);
+      return ordered.length > 0 ? ordered.slice(0, maxDiscoveryItems) : products.slice(0, maxDiscoveryItems);
     }
     if (activeTab === 'following') {
       const ids = feed?.followedProductIds || [];
-      return ids.map((id) => productById.get(id)).filter((p): p is BentoProductLite => Boolean(p)).slice(0, 6);
+      return ids.map((id) => productById.get(id)).filter((p): p is BentoProductLite => Boolean(p)).slice(0, maxDiscoveryItems);
     }
     if (activeTab === 'deals') {
       return deals
@@ -487,7 +492,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
           price: d.dealPrice,
           image: d.image,
         })
-        .slice(0, 6);
+        .slice(0, maxDiscoveryItems);
     }
     return (feed?.recentlyViewed || [])
       .filter((r) => r.entityType === 'product')
@@ -499,7 +504,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
         price: r.price || 0,
         image: r.image || FALLBACK_STORY_IMG,
       })
-      .slice(0, 6);
+      .slice(0, maxDiscoveryItems);
   })();
 
   const dealCountdown = primaryDeal
@@ -519,7 +524,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
     >
       {/* 1. Stories & Reels Ring Strip */}
       <div
-        className="rounded-2xl border border-stone-200/80 dark:border-stone-800 bg-white/95 dark:bg-stone-900/90 p-3.5 sm:p-4"
+        className="rounded-2xl border border-stone-200/80 dark:border-stone-800 bg-white/95 dark:bg-stone-900/90 p-3 sm:p-3.5"
         data-testid="stories-strip"
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 mb-3">
@@ -616,7 +621,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
                   )}
                 </span>
                 <span className="w-full text-center text-[11px] font-semibold text-stone-800 dark:text-stone-200 line-clamp-2 leading-tight">
-                  {story.authorName}
+                  {formatStoreName(story.authorName)}
                 </span>
               </button>
             ))
@@ -630,7 +635,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
         data-testid="bento-showcase"
       >
         {/* Primary Focal Anchor (7 cols desktop) */}
-        <div className="lg:col-span-7 relative overflow-hidden rounded-2xl border border-stone-200/80 dark:border-stone-800 min-h-[260px] sm:min-h-[300px] flex flex-col justify-end">
+        <div className="lg:col-span-7 relative overflow-hidden rounded-2xl border border-stone-200/80 dark:border-stone-800 min-h-[215px] sm:min-h-[245px] flex flex-col justify-end">
           <img
             src={featuredProduct?.image || heroImage}
             alt={featuredProduct?.title || 'كنز اليمن — السوق التفاعلي'}
@@ -681,7 +686,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
                 >
                   <Store className="w-4 h-4" />
                   <span>
-                    {followedStoreIds.has(featuredStore.id) ? 'تتابع المتجر' : `متابعة ${featuredStore.name}`}
+                    {followedStoreIds.has(featuredStore.id) ? 'تتابع المتجر' : `متابعة ${formatStoreName(featuredStore.name)}`}
                   </span>
                 </button>
               )}
@@ -701,7 +706,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
                   {primaryDeal && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="truncate">{primaryDeal.storeName}</span>
+                      <span className="truncate">{formatStoreName(primaryDeal.storeName)}</span>
                     </>
                   )}
                 </div>
@@ -886,7 +891,12 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div
+            data-testid="bento-discovery-grid"
+            className={`grid grid-cols-2 md:grid-cols-3 ${
+              gridColumns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+            } gap-2.5 sm:gap-3.5 lg:gap-4`}
+          >
             {displayedProducts.map((product) => {
               const store = storeById.get(product.storeId);
               const isFav = favoriteIds.has(`product:${product.id}`);
@@ -910,7 +920,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
                       type="button"
                       onClick={() => void handleToggleFavorite(product)}
                       aria-label={isFav ? `إزالة ${product.title} من المفضلة` : `حفظ ${product.title} في المفضلة`}
-                      className={`absolute top-2.5 left-2.5 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center backdrop-blur-sm border transition-colors cursor-pointer ${
+                      className={`absolute top-2 left-2 w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center backdrop-blur-sm border transition-colors cursor-pointer ${
                         isFav
                           ? 'bg-rose-600 text-white border-rose-500'
                           : 'bg-white/90 dark:bg-stone-900/90 text-stone-700 dark:text-stone-200 border-stone-200/80 dark:border-stone-700 hover:text-rose-600'
@@ -919,27 +929,27 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
                       <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
                     </button>
                   </div>
-                  <div className="p-3.5 flex flex-col flex-1 justify-between gap-2">
-                    <div>
+                  <div className="p-2.5 sm:p-3.5 flex flex-col flex-1 justify-between gap-2">
+                    <div className="space-y-0.5">
                       <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
-                        {store ? `${product.category} · ${store.name}` : product.category}
+                        {store ? `${formatCategoryLabel(product.category)} · ${formatStoreName(store.name)}` : formatCategoryLabel(product.category)}
                       </div>
                       <button
                         type="button"
                         onClick={() => handleOpenProduct(product)}
-                        className="mt-1 text-right text-sm font-bold text-stone-900 dark:text-stone-100 hover:text-amber-800 dark:hover:text-amber-400 line-clamp-1 cursor-pointer"
+                        className="text-right text-[13px] sm:text-sm font-bold text-stone-900 dark:text-stone-100 hover:text-amber-800 dark:hover:text-amber-400 line-clamp-2 sm:line-clamp-1 leading-snug cursor-pointer"
                       >
                         {product.title}
                       </button>
                     </div>
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-stone-100 dark:border-stone-800">
-                      <span className="text-sm font-bold text-stone-900 dark:text-stone-100 tabular-nums">
+                    <div className="flex flex-col min-[460px]:flex-row min-[460px]:items-center min-[460px]:justify-between gap-1 pt-2 border-t border-stone-100 dark:border-stone-800">
+                      <span className="text-[13px] sm:text-sm font-bold text-stone-900 dark:text-stone-100 tabular-nums whitespace-nowrap">
                         {formatPrice(product.price)}
                       </span>
                       <button
                         type="button"
                         onClick={() => handleOpenProduct(product)}
-                        className="min-h-[36px] text-xs font-semibold text-amber-800 dark:text-amber-400 hover:underline cursor-pointer whitespace-nowrap"
+                        className="self-start min-[460px]:self-auto text-[11px] sm:text-xs font-semibold text-amber-800 dark:text-amber-400 hover:underline cursor-pointer whitespace-nowrap"
                       >
                         التفاصيل ←
                       </button>
@@ -1006,7 +1016,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
                     />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-sm font-bold truncate">{activeStory.authorName}</div>
+                    <div className="text-sm font-bold truncate">{formatStoreName(activeStory.authorName)}</div>
                     <div className="text-[11px] text-white/75 flex items-center gap-1 tabular-nums">
                       <Eye className="w-3 h-3" />
                       <span>{activeStory.viewsCount} مشاهدة</span>

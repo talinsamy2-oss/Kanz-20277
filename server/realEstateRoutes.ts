@@ -30,6 +30,10 @@ import {
   normalizeCurrencyCode,
   sanitizeCurrencyConfig,
 } from '../src/utils/currencyEngine';
+import {
+  isUserPostingRestricted,
+  screenPublishedContent,
+} from './moderationService';
 
 export interface RealEstateRouteDeps {
   app: express.Express;
@@ -71,6 +75,57 @@ export function registerRealEstateRoutes(deps: RealEstateRouteDeps): void {
   app.post('/api/real-estate', async (req, res) => {
     const actor = enforcePermission(req, res, 'real_estate_market');
     if (!actor) return;
+
+    const restriction = isUserPostingRestricted(actor);
+    if (restriction.restricted) {
+      res.status(403).json({ error: restriction.message });
+      return;
+    }
+
+    const preBody = req.body as {
+      title?: string;
+      description?: string;
+      price?: number;
+      currency?: SupportedCurrencyCode;
+      currencyCode?: SupportedCurrencyCode;
+      category?: RealEstateCategory;
+      images?: string[];
+    };
+    const currCfgPre = sanitizeCurrencyConfig(
+      db.config.currencyConfig,
+      DEFAULT_CURRENCY_CONFIG
+    );
+    const reqCurrPre = normalizeCurrencyCode(preBody.currencyCode || preBody.currency);
+    const resolvedCurrPre: SupportedCurrencyCode =
+      currCfgPre.enabledCurrencies.includes(reqCurrPre) ? reqCurrPre : 'YER';
+    const rawPricePre = Number(preBody.price || 0);
+    const priceYerPre =
+      resolvedCurrPre === 'YER'
+        ? Math.round(rawPricePre)
+        : convertToBaseYer(rawPricePre, resolvedCurrPre, currCfgPre);
+
+    const safety = await screenPublishedContent({
+      targetType: 'real_estate',
+      title: preBody.title || '',
+      description: preBody.description || '',
+      price: priceYerPre,
+      category: preBody.category,
+      image: Array.isArray(preBody.images) ? preBody.images[0] : undefined,
+      settings: db.config.moderationSettings,
+      isVerifiedPublisher: Boolean(actor.isVerified || actor.role === 'admin'),
+    });
+    if (safety.decision === 'reject') {
+      appendAudit(
+        actor.name,
+        actor.role,
+        `منع نشر إعلان عقاري مخالف/عبثي: ${(preBody.title || '').slice(0, 60)} (${safety.reason})`,
+        'حماية المحتوى',
+        'warning'
+      );
+      saveDb();
+      res.status(400).json({ error: safety.reason, flags: safety.flags });
+      return;
+    }
 
     await withDbLock(() => {
       const body = req.body as {
@@ -238,6 +293,10 @@ export function registerRealEstateRoutes(deps: RealEstateRouteDeps): void {
           body.paymentReceiptPhoto?.trim().slice(0, 500000) || undefined,
         durationDays,
         status: initialStatus,
+        moderationStatus: safety.moderationStatus,
+        moderationNote: safety.decision === 'review' ? safety.reason : undefined,
+        moderationFlags: safety.flags.length > 0 ? safety.flags : undefined,
+        reportsCount: 0,
         verified: isAdmin,
         approvedAt: isAdmin ? now : undefined,
         approvedByName: isAdmin ? actor.name : undefined,
@@ -292,6 +351,24 @@ export function registerRealEstateRoutes(deps: RealEstateRouteDeps): void {
   app.patch('/api/real-estate/:id', async (req, res) => {
     const actor = requireActiveActor(req, res);
     if (!actor) return;
+
+    const existingAdForMod = db.realEstateAds.find((a) => a.id === req.params.id);
+    if (existingAdForMod) {
+      const preEdit = req.body as Partial<{ title: string; description: string; price: number; category: RealEstateCategory }>;
+      const editSafety = await screenPublishedContent({
+        targetType: 'real_estate',
+        title: preEdit.title ?? existingAdForMod.title,
+        description: preEdit.description ?? existingAdForMod.description,
+        price: typeof preEdit.price === 'number' ? preEdit.price : existingAdForMod.price,
+        category: preEdit.category ?? existingAdForMod.category,
+        settings: db.config.moderationSettings,
+        isVerifiedPublisher: Boolean(actor.isVerified || actor.role === 'admin'),
+      });
+      if (editSafety.decision === 'reject') {
+        res.status(400).json({ error: editSafety.reason, flags: editSafety.flags });
+        return;
+      }
+    }
 
     await withDbLock(() => {
       const ad = db.realEstateAds.find((a) => a.id === req.params.id);
