@@ -37,6 +37,23 @@ import { getActivePaymentMethods } from '../utils/paymentMethodsEngine';
 import { compressImageToDataUrl } from '../utils/imageHelpers';
 import { validateDriverRegistrationDocs } from '../utils/catalogBarcode';
 import {
+  MEDICAL_ROLE_DESCRIPTIONS,
+  MEDICAL_ROLE_SHORT_LABELS,
+  MEDICAL_ROLES,
+  getMedicalDocRequirements,
+  isMedicalRole,
+  validateMedicalRegistrationDocs,
+  type MedicalDocumentKey,
+  type MedicalLegalDocuments,
+} from '../utils/medicalSubscriptionEngine';
+import {
+  ALL_PERMISSION_LABELS,
+  DEFAULT_ROLE_PERMISSIONS,
+  ROLE_CATALOG,
+  SECTION_CATALOG,
+} from '../utils/roleArchitecture';
+import { sanitizePermissionList } from '../utils/roleArchitecture';
+import {
   clearSavedLogin,
   loadSavedLogin,
   saveSavedLogin,
@@ -52,6 +69,7 @@ import { GlobalAnnouncementBar, InterfacePromoBanners } from './SiteChromeBanner
 interface AuthGatewayViewProps {
   governorates: YemenGovernorate[];
   config: CommissionConfig;
+  embedded?: boolean;
   onLoginSuccess: (
     user: PlatformUser,
     updatedConfig?: CommissionConfig,
@@ -79,11 +97,11 @@ const SHOWCASE_SLIDES = [
   },
 ];
 
-const ROLE_OPTIONS: { id: UserRole; label: string; desc: string }[] = [
-  { id: 'customer', label: 'عميل', desc: 'تصفح المتاجر والطلب مع تتبع حي' },
-  { id: 'driver', label: 'سائق توصيل', desc: 'قبول الطلبات وكسب رسوم التوصيل' },
-  { id: 'merchant', label: 'تاجر / متجر', desc: 'عرض المنتجات وإدارة الطلبات' },
-  { id: 'craftsman', label: 'صاحب مهنة', desc: 'تقديم خدمات الصيانة والأعمال' },
+const GENERAL_SIGNUP_ROLES: UserRole[] = [
+  'customer',
+  'driver',
+  'merchant',
+  'craftsman',
 ];
 
 type AuthMode = 'login' | 'register' | 'forgot';
@@ -91,6 +109,7 @@ type AuthMode = 'login' | 'register' | 'forgot';
 export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
   governorates,
   config,
+  embedded = false,
   onLoginSuccess,
   onRegisterSuccess,
 }) => {
@@ -135,6 +154,7 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
     () => Boolean(loadSavedLogin()?.rememberMe)
   );
   const [showLoginPass, setShowLoginPass] = useState(false);
+  const [showRegPass, setShowRegPass] = useState(false);
 
   // First-run admin bootstrap status
   const [needsAdminBootstrap, setNeedsAdminBootstrap] = useState(false);
@@ -221,6 +241,12 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
     null
   );
   const [craftSpecialty, setCraftSpecialty] = useState('صيانة كهرباء وطاقة شمسية');
+  const [medicalEntityName, setMedicalEntityName] = useState('');
+  const [medicalLicenseNumber, setMedicalLicenseNumber] = useState('');
+  const [medicalDirectorName, setMedicalDirectorName] = useState('');
+  const [medicalLicenseExpiry, setMedicalLicenseExpiry] = useState('');
+  const [medicalDocs, setMedicalDocs] = useState<MedicalLegalDocuments>({});
+  const [medicalDocBusyKey, setMedicalDocBusyKey] = useState<MedicalDocumentKey | null>(null);
 
   const [otpRequested, setOtpRequested] = useState(false);
   const [whatsappUrl, setWhatsappUrl] = useState('');
@@ -785,6 +811,39 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
     }
   };
 
+  const handleMedicalDocUpload = async (
+    key: MedicalDocumentKey,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg('');
+    setMedicalDocBusyKey(key);
+    try {
+      if (file.type === 'application/pdf') {
+        if (file.size > 2_500_000) {
+          setErrorMsg('حجم ملف PDF يجب ألا يتجاوز 2.5 ميجابايت.');
+          return;
+        }
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('read_failed'));
+          reader.readAsDataURL(file);
+        });
+        setMedicalDocs((prev) => ({ ...prev, [key]: dataUrl }));
+      } else {
+        const compressed = await compressImageToDataUrl(file, 1100, 0.78);
+        setMedicalDocs((prev) => ({ ...prev, [key]: compressed }));
+      }
+    } catch {
+      setErrorMsg('تعذر تجهيز الوثيقة المرفقة، تأكد من اختيار صورة أو ملف PDF صالح.');
+    } finally {
+      setMedicalDocBusyKey(null);
+      e.target.value = '';
+    }
+  };
+
   const handleSubmitRegistration = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -804,12 +863,27 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
       );
       return;
     }
+    const medValidation = validateMedicalRegistrationDocs({
+      role,
+      medicalEntityName,
+      medicalLicenseNumber,
+      medicalDirectorName,
+      medicalDocs,
+    });
+    if (!medValidation.valid) {
+      setErrorMsg(
+        medValidation.error ||
+          'يرجى استكمال بيانات الترخيص والوثائق القانونية للجهة الطبية.'
+      );
+      return;
+    }
     if (config.requireWhatsappOtp && !otpVerified) {
       setErrorMsg('يرجى إتمام التحقق عبر كود الواتساب أولاً لحماية حسابك.');
       return;
     }
     setLoading(true);
     try {
+      const isMed = isMedicalRole(role);
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         credentials: 'include',
@@ -829,6 +903,11 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
           nationalIdPhoto: role === 'driver' ? nationalIdPhoto : undefined,
           vehicleDocsPhoto: role === 'driver' ? vehicleDocsPhoto : undefined,
           craftSpecialty: role === 'craftsman' ? craftSpecialty : undefined,
+          medicalEntityName: isMed ? medicalEntityName.trim() : undefined,
+          medicalLicenseNumber: isMed ? medicalLicenseNumber.trim() : undefined,
+          medicalDirectorName: isMed ? medicalDirectorName.trim() : undefined,
+          medicalLicenseExpiry: isMed ? medicalLicenseExpiry.trim() || undefined : undefined,
+          medicalDocs: isMed ? medicalDocs : undefined,
           otpCode: otpInput,
           challengeId: otpChallengeId || undefined,
         }),
@@ -909,56 +988,94 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
   return (
     <div
       dir="rtl"
-      className="min-h-screen bg-[#0F1419] text-[#121619] flex flex-col"
+      className={
+        embedded
+          ? 'bg-[#0F1419] text-[#121619] flex flex-col'
+          : 'min-h-screen bg-[#0F1419] text-[#121619] flex flex-col'
+      }
     >
-      <GlobalAnnouncementBar config={config} />
-      <header className="sticky top-0 z-30 bg-[#0F1419]/95 backdrop-blur-md border-b border-white/10">
-        <div className="max-w-[1100px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-white whitespace-nowrap shrink-0">
-            <img
-              src={logoSrc}
-              alt={siteContent.siteName}
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg border border-white/15 shrink-0 object-cover"
-            />
-            <span className="text-sm sm:text-base font-bold tracking-tight">
-              {siteContent.siteName}
-            </span>
-          </div>
+      {!embedded && (
+        <>
+          <GlobalAnnouncementBar config={config} />
+          <header className="sticky top-0 z-30 bg-[#0F1419]/95 backdrop-blur-md border-b border-white/10">
+            <div className="max-w-[1100px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-white whitespace-nowrap shrink-0">
+                <img
+                  src={logoSrc}
+                  alt={siteContent.siteName}
+                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg border border-white/15 shrink-0 object-cover"
+                />
+                <span className="text-sm sm:text-base font-bold tracking-tight">
+                  {siteContent.siteName}
+                </span>
+              </div>
 
-          <ApkDownloadButton variant="dark" apkUrl={config.apkDownloadUrl} />
-        </div>
-      </header>
+              <ApkDownloadButton variant="dark" apkUrl={config.apkDownloadUrl} />
+            </div>
+          </header>
+        </>
+      )}
 
-      <div className="flex-1 flex flex-col justify-center py-6 sm:py-10 px-4 sm:px-6">
-        <div className="max-w-[1100px] w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
+      <div
+        className={
+          embedded
+            ? 'pt-2 pb-5 sm:pt-2 sm:pb-6 px-3.5 sm:px-6'
+            : 'flex-1 flex flex-col justify-center py-6 sm:py-10 px-4 sm:px-6'
+        }
+      >
+        <div
+          className={`max-w-[1100px] w-full mx-auto grid grid-cols-1 lg:grid-cols-12 ${
+            embedded
+              ? mode !== 'login'
+                ? 'gap-4 lg:gap-6 items-start'
+                : 'gap-4 lg:gap-6 items-start lg:items-center'
+              : mode !== 'login'
+                ? 'gap-6 lg:gap-8 items-start'
+                : 'gap-6 lg:gap-8 items-center'
+          }`}
+        >
         {/* Column 1: Logo + Animated Image + Auth Interface Banners */}
-        <div className="lg:col-span-6 text-white space-y-4">
+        <div
+          className={`lg:col-span-6 text-white ${embedded ? 'space-y-3' : 'space-y-4'} ${
+            mode !== 'login' ? 'lg:sticky lg:top-16' : ''
+          }`}
+        >
           {/* Brand Logo */}
-          <div className="flex items-center gap-3.5">
+          <div className={`flex items-center ${embedded ? 'gap-3' : 'gap-3.5'}`}>
             <img
               src={logoSrc}
               alt={`شعار ${siteContent.siteName}`}
-              className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl border border-white/15 shrink-0 object-cover"
+              className={`${
+                embedded ? 'w-10 h-10 sm:w-12 sm:h-12' : 'w-12 h-12 sm:w-14 sm:h-14'
+              } rounded-2xl border border-white/15 shrink-0 object-cover`}
             />
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+            <div className="min-w-0">
+              <h1
+                className={`${
+                  embedded ? 'text-lg sm:text-2xl' : 'text-2xl sm:text-3xl'
+                } font-bold tracking-tight text-white truncate`}
+              >
                 {siteContent.authHeadline}
               </h1>
-              <p className="text-xs sm:text-sm text-gray-300">
+              <p className="text-xs sm:text-sm text-gray-300 line-clamp-2">
                 {siteContent.authSubtitle}
               </p>
             </div>
           </div>
 
-          {/* Animated Showcase Image (visible on both mobile and desktop) */}
-          {renderAnimatedShowcase('h-44 sm:h-64 lg:h-80')}
+          {/* Animated Showcase Image (hidden on mobile during register/forgot so form stays above the fold) */}
+          <div className={mode !== 'login' ? 'hidden lg:block' : embedded ? 'hidden sm:block' : 'block'}>
+            {renderAnimatedShowcase(embedded ? 'h-40 sm:h-48 lg:h-72' : 'h-44 sm:h-64 lg:h-80')}
+          </div>
 
-          <InterfacePromoBanners config={config} placement="auth" compact />
+          <div className={embedded && mode !== 'login' ? 'hidden lg:block' : 'block'}>
+            <InterfacePromoBanners config={config} placement="auth" compact />
+          </div>
         </div>
 
         {/* Column 2: Focused Auth Card (Login / Create Account / Forgot Password ONLY) */}
         <div className="lg:col-span-6 bg-[#F7F6F2] rounded-2xl border border-[#E2DFD7] shadow-2xl overflow-hidden">
-          <div className="p-5 sm:p-7 space-y-5">
+          <div className="p-4 sm:p-6 space-y-4 sm:space-y-5">
             {successMsg && (
               <div
                 role="status"
@@ -1219,33 +1336,153 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
                   </button>
                 </div>
 
-                <div>
-                  <span className="block text-xs font-semibold text-[#121619] mb-2">
-                    نوع الحساب
-                  </span>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {ROLE_OPTIONS.map((r) => (
-                      <button
-                        key={r.id}
-                        type="button"
-                        onClick={() => setRole(r.id)}
-                        className={`p-2.5 min-h-[54px] rounded-xl border text-right cursor-pointer transition-colors ${
-                          role === r.id
-                            ? 'bg-[#121619] text-white border-[#121619]'
-                            : 'bg-white text-[#121619] border-[#E2DFD7]'
-                        }`}
-                      >
-                        <div className="text-xs font-bold">{r.label}</div>
-                        <div
-                          className={`text-[11px] mt-0.5 leading-snug ${
-                            role === r.id ? 'text-gray-300' : 'text-[#4B5563]'
+                <div className="space-y-3">
+                  <div>
+                    <span className="block text-xs font-semibold text-[#121619] mb-2">
+                      1. اختر دورك في المنصة (عام أو تجاري أو توصيل)
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {GENERAL_SIGNUP_ROLES.map((rId) => {
+                        const rDef = ROLE_CATALOG[rId];
+                        return (
+                          <button
+                            key={rId}
+                            type="button"
+                            data-testid={`reg-role-${rId}`}
+                            onClick={() => setRole(rId)}
+                            className={`p-2.5 min-h-[54px] rounded-xl border text-right cursor-pointer transition-colors ${
+                              role === rId
+                                ? 'bg-[#121619] text-white border-[#121619]'
+                                : 'bg-white text-[#121619] border-[#E2DFD7] hover:border-[#0E7C5B]'
+                            }`}
+                          >
+                            <div className="text-xs font-bold">{rDef.shortLabelAr}</div>
+                            <div
+                              className={`text-[11px] mt-0.5 leading-snug line-clamp-2 ${
+                                role === rId ? 'text-gray-300' : 'text-[#4B5563]'
+                              }`}
+                            >
+                              {rDef.workspaceLabelAr}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-[#0E7C5B]/30 bg-[#0E7C5B]/5 p-2.5 space-y-2">
+                    <div className="text-[11px] font-bold text-[#0B6449]">
+                      اشتراكات القطاع الطبي والأدوية (تتطلب وثائق قانونية)
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {MEDICAL_ROLES.map((medRole) => (
+                        <button
+                          key={medRole}
+                          type="button"
+                          data-testid={`reg-role-${medRole}`}
+                          onClick={() => setRole(medRole)}
+                          className={`p-2 min-h-[52px] rounded-xl border text-right cursor-pointer transition-colors ${
+                            role === medRole
+                              ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
+                              : 'bg-white text-[#121619] border-[#0E7C5B]/25 hover:border-[#0E7C5B]'
                           }`}
                         >
-                          {r.desc}
-                        </div>
-                      </button>
-                    ))}
+                          <div className="text-xs font-bold leading-snug">
+                            {MEDICAL_ROLE_SHORT_LABELS[medRole]}
+                          </div>
+                          <div
+                            className={`text-[10px] mt-0.5 leading-snug line-clamp-2 ${
+                              role === medRole ? 'text-emerald-50' : 'text-[#4B5563]'
+                            }`}
+                          >
+                            {MEDICAL_ROLE_DESCRIPTIONS[medRole]}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
                   </div>
+
+                  {/* Interactive Role Blueprint Preview */}
+                  {(() => {
+                    const activeRoleDef = ROLE_CATALOG[role];
+                    const configuredPerms = sanitizePermissionList(
+                      config.roleEntryPermissions?.[role]
+                    );
+                    const entryPerms =
+                      configuredPerms.length > 0
+                        ? configuredPerms
+                        : DEFAULT_ROLE_PERMISSIONS[role];
+                    const homeSecObj = SECTION_CATALOG.find(
+                      (s) => s.id === activeRoleDef.homeSection
+                    );
+                    return (
+                      <div
+                        data-testid="reg-role-blueprint"
+                        className="bg-white border border-[#E2DFD7] rounded-xl p-3.5 space-y-2.5 text-right"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD7] pb-2">
+                          <div>
+                            <div className="text-xs font-bold text-[#121619]">
+                              ملخص صلاحيات ومهام: {activeRoleDef.labelAr}
+                            </div>
+                            <div className="text-[11px] text-[#0E7C5B] font-semibold">
+                              البوابة الافتراضية: {activeRoleDef.workspaceLabelAr} (
+                              {homeSecObj?.labelAr || activeRoleDef.homeSection})
+                            </div>
+                          </div>
+                          <span className="text-[11px] font-mono-num font-bold text-[#0B6449] bg-[#0E7C5B]/10 border border-[#0E7C5B]/20 px-2 py-0.5 rounded-lg">
+                            {entryPerms.length} صلاحية تلقائية
+                          </span>
+                        </div>
+
+                        <p className="text-[11px] text-[#4B5563] leading-relaxed">
+                          {activeRoleDef.descriptionAr}
+                        </p>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+                          <div className="bg-[#F7F6F2] rounded-lg p-2.5 space-y-1">
+                            <div className="font-bold text-[#121619]">
+                              المهام الرئيسية بعد التفعيل:
+                            </div>
+                            <ul className="space-y-0.5 text-[#374151]">
+                              {activeRoleDef.tasksAr.map((task) => (
+                                <li key={task} className="flex items-start gap-1">
+                                  <span className="text-[#0E7C5B] font-bold">•</span>
+                                  <span>{task}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+
+                          <div className="bg-[#F7F6F2] rounded-lg p-2.5 space-y-1">
+                            <div className="font-bold text-[#121619]">
+                              شروط التسجيل والاعتماد:
+                            </div>
+                            <div className="text-[#0B6449] font-semibold">
+                              {activeRoleDef.approvalBadgeAr}
+                            </div>
+                            <div className="text-[#4B5563] pt-0.5">
+                              المطلوب:{' '}
+                              {activeRoleDef.requiredDocsSummaryAr.join(' + ')}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-[10px] text-[#4B5563] leading-relaxed">
+                          <span className="font-semibold text-[#121619]">
+                            الصلاحيات الممنوحة عند الاشتراك:{' '}
+                          </span>
+                          {entryPerms
+                            .slice(0, 6)
+                            .map((p) => ALL_PERMISSION_LABELS[p] || p)
+                            .join(' · ')}
+                          {entryPerms.length > 6
+                            ? ` (+${entryPerms.length - 6} صلاحية أخرى)`
+                            : ''}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="pt-2 border-t border-[#E2DFD7] space-y-4">
@@ -1315,16 +1552,33 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
                       >
                         كلمة المرور
                       </label>
-                      <input
-                        id="gw-reg-password"
-                        type="password"
-                        required
-                        minLength={8}
-                        value={regPassword}
-                        onChange={(e) => setRegPassword(e.target.value)}
-                        placeholder="8 أحرف على الأقل"
-                        className="w-full px-3.5 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
-                      />
+                      <div className="relative">
+                        <input
+                          id="gw-reg-password"
+                          type={showRegPass ? 'text' : 'password'}
+                          required
+                          minLength={8}
+                          autoComplete="new-password"
+                          value={regPassword}
+                          onChange={(e) => setRegPassword(e.target.value)}
+                          placeholder="8 أحرف على الأقل"
+                          className="w-full pr-3.5 pl-11 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowRegPass((v) => !v)}
+                          aria-label={
+                            showRegPass ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'
+                          }
+                          className="absolute left-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#6B7280] hover:text-[#121619] cursor-pointer"
+                        >
+                          {showRegPass ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1561,6 +1815,158 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
                           />
                         </div>
                       </div>
+                    </div>
+                  </div>
+                )}
+
+                {isMedicalRole(role) && (
+                  <div className="pt-3 border-t border-[#0E7C5B]/25 space-y-3.5 bg-[#0E7C5B]/5 p-3.5 rounded-2xl">
+                    <div>
+                      <div className="text-xs font-bold text-[#0B6449]">
+                        بيانات الاشتراك والوثائق القانونية ({MEDICAL_ROLE_SHORT_LABELS[role]})
+                      </div>
+                      <p className="text-[11px] text-[#374151] mt-0.5">
+                        يتم مراجعة الوثائق الرسمية من الإدارة قبل تفعيل البوابة والظهور في السوق العام.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="gw-med-entity-name"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          الاسم الرسمي للمنشأة / الشركة *
+                        </label>
+                        <input
+                          id="gw-med-entity-name"
+                          type="text"
+                          required
+                          value={medicalEntityName}
+                          onChange={(e) => setMedicalEntityName(e.target.value)}
+                          placeholder="مثال: مستشفى الأمل التخصصي"
+                          className="w-full px-3 py-2 min-h-[42px] text-xs bg-white border border-[#D1CEC5] rounded-xl"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-med-license-num"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          رقم الترخيص الرسمي *
+                        </label>
+                        <input
+                          id="gw-med-license-num"
+                          type="text"
+                          required
+                          value={medicalLicenseNumber}
+                          onChange={(e) => setMedicalLicenseNumber(e.target.value)}
+                          placeholder="رقم ترخيص الوزارة / الهيئة"
+                          className="w-full px-3 py-2 min-h-[42px] text-xs bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-med-director"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          المدير الطبي / الصيدلي المسؤول *
+                        </label>
+                        <input
+                          id="gw-med-director"
+                          type="text"
+                          required
+                          value={medicalDirectorName}
+                          onChange={(e) => setMedicalDirectorName(e.target.value)}
+                          placeholder="الاسم الثلاثي"
+                          className="w-full px-3 py-2 min-h-[42px] text-xs bg-white border border-[#D1CEC5] rounded-xl"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-med-expiry"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          تاريخ انتهاء الترخيص (اختياري)
+                        </label>
+                        <input
+                          id="gw-med-expiry"
+                          type="date"
+                          value={medicalLicenseExpiry}
+                          onChange={(e) => setMedicalLicenseExpiry(e.target.value)}
+                          className="w-full px-3 py-2 min-h-[42px] text-xs bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {getMedicalDocRequirements(role).map((docReq) => {
+                        const val = medicalDocs[docReq.key] || '';
+                        const isPdf = val.startsWith('data:application/pdf');
+                        const busy = medicalDocBusyKey === docReq.key;
+                        return (
+                          <div
+                            key={docReq.key}
+                            className="bg-white border border-[#E2DFD7] rounded-xl p-2.5 space-y-1.5"
+                          >
+                            <div className="text-[11px] font-bold text-[#121619]">
+                              {docReq.label} {docReq.required ? '*' : ''}
+                            </div>
+                            <p className="text-[10px] text-[#6B7280] leading-snug">
+                              {docReq.hint}
+                            </p>
+                            {val ? (
+                              <div className="space-y-1.5">
+                                {!isPdf ? (
+                                  <img
+                                    src={val}
+                                    alt={docReq.label}
+                                    className="w-full h-20 object-cover rounded-lg border border-[#D1CEC5]"
+                                  />
+                                ) : (
+                                  <div className="h-14 rounded-lg bg-[#F7F6F2] border border-[#D1CEC5] flex items-center justify-center text-[11px] font-semibold text-[#0B6449]">
+                                    ملف PDF مرفق جاهز للمراجعة
+                                  </div>
+                                )}
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#0E7C5B]">
+                                    <FileCheck2 className="w-3.5 h-3.5" />
+                                    تم الإرفاق
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setMedicalDocs((prev) => ({
+                                        ...prev,
+                                        [docReq.key]: undefined,
+                                      }))
+                                    }
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-semibold text-red-700 bg-white border border-red-200 rounded-lg cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    إزالة
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <label
+                                htmlFor={`gw-med-doc-${docReq.key}`}
+                                className="flex items-center justify-center gap-1.5 w-full min-h-[40px] px-2.5 py-1.5 bg-[#F7F6F2] border border-dashed border-[#0E7C5B] text-[#0E7C5B] text-[11px] font-semibold rounded-lg cursor-pointer hover:bg-[#0E7C5B]/5"
+                              >
+                                <ImagePlus className="w-3.5 h-3.5 shrink-0" />
+                                <span>{busy ? 'جاري التجهيز...' : 'إرفاق صورة أو PDF'}</span>
+                              </label>
+                            )}
+                            <input
+                              id={`gw-med-doc-${docReq.key}`}
+                              type="file"
+                              accept="image/*,application/pdf"
+                              onChange={(e) => handleMedicalDocUpload(docReq.key, e)}
+                              className="sr-only"
+                            />
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}

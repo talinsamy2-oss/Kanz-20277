@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Bell, Compass, HeartHandshake, SlidersHorizontal, Sparkles, Zap } from 'lucide-react';
 import type {
   CurrencyConfig,
+  PlatformSectionId,
   PlatformUser,
   SiteContentConfig,
   SupportedCurrencyCode,
@@ -11,23 +12,17 @@ import {
   DEFAULT_CURRENCY_CONFIG,
   sanitizeCurrencyConfig,
 } from '../utils/currencyEngine';
-import { hasPermission } from '../utils/permissions';
+import {
+  ROLE_CATALOG,
+  canUserAccessSection,
+  resolveDefaultSectionForUser,
+} from '../utils/roleArchitecture';
 import { mergeSiteContent, sanitizeSafeMediaUrl } from '../utils/siteContentEngine';
 import { ApkDownloadButton } from './PWAInstallButton';
 import { preloadSectionBundle } from '../utils/sectionLoader';
 import { PORTAL_LABELS } from '../utils/arabicTextHelper';
 
-export type AppSection =
-  | 'storefront'
-  | 'transport'
-  | 'haraj'
-  | 'real_estate'
-  | 'tracking'
-  | 'driver'
-  | 'merchant'
-  | 'business'
-  | 'craftsman'
-  | 'admin';
+export type AppSection = PlatformSectionId;
 
 interface TopNavbarProps {
   activeSection: AppSection;
@@ -87,77 +82,35 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   );
   const logoSrc = sanitizeSafeMediaUrl(siteContent.siteLogoUrl, '/icon.svg') || '/icon.svg';
   const visibleNavItems = useMemo(() => {
-    const items: { id: AppSection; label: string; allowed: boolean }[] = [
-      {
-        id: 'storefront',
-        label: PORTAL_LABELS.storefront.full,
-        allowed: hasPermission(currentUser, 'view_storefront'),
-      },
-      {
-        id: 'transport',
-        label: PORTAL_LABELS.transport.full,
-        allowed: hasPermission(currentUser, 'direct_transport'),
-      },
-      {
-        id: 'haraj',
-        label: PORTAL_LABELS.haraj.full,
-        allowed: hasPermission(currentUser, 'haraj_market'),
-      },
-      {
-        id: 'real_estate',
-        label: PORTAL_LABELS.realEstate.full,
-        allowed: hasPermission(currentUser, 'real_estate_market'),
-      },
-      {
-        id: 'tracking',
-        label: PORTAL_LABELS.orders.full,
-        allowed: hasPermission(currentUser, 'track_orders'),
-      },
-      {
-        id: 'driver',
-        label: PORTAL_LABELS.driver.full,
-        allowed: hasPermission(currentUser, 'driver_portal'),
-      },
-      {
-        id: 'merchant',
-        label: PORTAL_LABELS.merchant.full,
-        allowed:
-          hasPermission(currentUser, 'merchant_portal') &&
-          currentUser?.role !== 'craftsman',
-      },
-      {
-        id: 'business',
-        label: PORTAL_LABELS.business.full,
-        allowed: hasBusinessAccess,
-      },
-      {
-        id: 'craftsman',
-        label: PORTAL_LABELS.craftsman.full,
-        allowed:
-          hasPermission(currentUser, 'craftsman_portal') ||
-          currentUser?.role === 'craftsman',
-      },
-      {
-        id: 'admin',
-        label: PORTAL_LABELS.admin.full,
-        allowed: hasPermission(currentUser, 'admin_dashboard'),
-      },
+    const candidates: { id: AppSection; label: string }[] = [
+      { id: 'storefront', label: PORTAL_LABELS.storefront.full },
+      { id: 'transport', label: PORTAL_LABELS.transport.full },
+      { id: 'haraj', label: PORTAL_LABELS.haraj.full },
+      { id: 'real_estate', label: PORTAL_LABELS.realEstate.full },
+      { id: 'healthcare', label: PORTAL_LABELS.healthcare.full },
+      { id: 'jobs', label: PORTAL_LABELS.jobs.full },
+      { id: 'tracking', label: PORTAL_LABELS.orders.full },
+      { id: 'driver', label: PORTAL_LABELS.driver.full },
+      { id: 'merchant', label: PORTAL_LABELS.merchant.full },
+      { id: 'business', label: PORTAL_LABELS.business.full },
+      { id: 'craftsman', label: PORTAL_LABELS.craftsman.full },
+      { id: 'medical', label: PORTAL_LABELS.medical.full },
+      { id: 'admin', label: PORTAL_LABELS.admin.full },
     ];
-    return items.filter((item) => item.allowed);
+    return candidates.filter((item) => {
+      if (item.id === 'merchant' && currentUser?.role === 'craftsman') {
+        return false;
+      }
+      return canUserAccessSection(currentUser, item.id, hasBusinessAccess);
+    });
   }, [currentUser, hasBusinessAccess]);
 
   const roleWorkspaceLabel = useMemo(() => {
     if (!currentUser) return '';
-    if (currentUser.role === 'admin' || currentUser.role === 'staff') {
-      return 'لوحة الإدارة';
-    }
-    if (currentUser.role === 'driver') return 'واجهة السائق';
-    if (currentUser.role === 'craftsman') return 'واجهة أصحاب المهن';
-    if (currentUser.role === 'merchant') return 'واجهة التاجر';
-    return 'واجهة العميل';
+    return currentUser.staffTitle || ROLE_CATALOG[currentUser.role]?.workspaceLabelAr || 'واجهة العميل';
   }, [currentUser]);
 
-  const homeSection = visibleNavItems[0]?.id || 'storefront';
+  const homeSection = resolveDefaultSectionForUser(currentUser, hasBusinessAccess);
 
   return (
     <header className="sticky top-0 z-40 bg-[#F7F6F2]/95 dark:bg-[#131920]/95 backdrop-blur-md border-b border-[#E2DFD7] dark:border-slate-800 transition-colors">
@@ -231,7 +184,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
         </nav>
 
         {/* Zone 3: Quick Utilities (AI Assistant, Lite Mode, APK, Account) */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           {onToggleLiteMode && (
             <button
               type="button"
@@ -273,14 +226,15 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
               aria-pressed={easyMode}
               title="الوضع الميسّر لكبار السن وذوي التعليم المحدود"
               aria-label="الوضع الميسّر"
-              className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] text-xs font-extrabold border rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0E7C5B] ${
+              className={`inline-flex items-center gap-1 px-2 sm:px-3 py-2 min-h-[42px] sm:min-h-[44px] text-[11px] sm:text-xs font-extrabold border rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0E7C5B] ${
                 easyMode
                   ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
                   : 'bg-[#ECFDF5] text-[#065F46] border-[#0E7C5B]/40 hover:bg-[#D1FAE5]'
               }`}
             >
               <HeartHandshake className="w-4 h-4 shrink-0" />
-              <span>{easyMode ? 'الوضع الميسّر ✓' : 'الوضع الميسّر'}</span>
+              <span className="sm:hidden">{easyMode ? 'ميسّر ✓' : 'ميسّر'}</span>
+              <span className="hidden sm:inline">{easyMode ? 'الوضع الميسّر ✓' : 'الوضع الميسّر'}</span>
             </button>
           )}
           {onOpenEnhancements && (

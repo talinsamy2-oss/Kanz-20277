@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft,
   Clock,
@@ -16,6 +16,7 @@ import {
   Eye,
   Compass,
 } from 'lucide-react';
+import type { TodayPickConfig } from '../../types/platform';
 import type {
   EngagementFeedResponse,
   EngagementStoryItem,
@@ -65,6 +66,7 @@ interface BentoEngagementHubProps {
   onRequireAuth?: (kind: ProtectedActionKind, labelAr: string, retry?: () => void) => void;
   formatPrice?: (amountYer: number) => string;
   gridColumns?: 3 | 4;
+  todayPick?: TodayPickConfig;
 }
 
 interface MissionItem {
@@ -134,6 +136,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
   onRequireAuth,
   formatPrice = defaultFormatPrice,
   gridColumns = 4,
+  todayPick,
 }) => {
   const [feed, setFeed] = useState<EngagementFeedResponse | null>(null);
   const [feedLoading, setFeedLoading] = useState(true);
@@ -511,9 +514,46 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
     ? evaluateFlashDealCountdown(primaryDeal.endsAt, primaryDeal.allocatedQty, primaryDeal.claimedQty, nowMs)
     : null;
 
-  const featuredProduct = products[0] || null;
-  const featuredStore =
-    (featuredProduct && storeById.get(featuredProduct.storeId)) || stores[0] || null;
+  const resolvedFeaturedProduct = useMemo(() => {
+    if (todayPick?.enabled && todayPick.productId) {
+      const match = products.find((p) => p.id === todayPick.productId);
+      if (match) return match;
+    }
+    return products[0] || null;
+  }, [todayPick, products]);
+
+  const featuredProduct = resolvedFeaturedProduct;
+
+  const featuredStore = useMemo(() => {
+    if (todayPick?.enabled && todayPick.storeId) {
+      const match =
+        storeById.get(todayPick.storeId) ||
+        stores.find((s) => s.id === todayPick.storeId);
+      if (match) return match;
+    }
+    return (
+      (featuredProduct && storeById.get(featuredProduct.storeId)) ||
+      stores[0] ||
+      null
+    );
+  }, [todayPick, featuredProduct, storeById, stores]);
+
+  const showcaseBadge =
+    (todayPick?.enabled && todayPick.badgeText) || 'مختارات كنز اليوم';
+  const showcaseTitle =
+    (todayPick?.enabled && todayPick.customTitle) ||
+    featuredProduct?.title ||
+    'سوق يمني حي يجمع المتاجر والحراج والعقار والمهن في مكان واحد';
+  const showcaseDescription =
+    (todayPick?.enabled && todayPick.customDescription) ||
+    'تصفّح القصص والعروض اليومية، احفظ ما يعجبك لتصلك تنبيهات هبوط السعر، واطلب بثقة مع الضمان المالي.';
+  const showcaseImage =
+    (todayPick?.enabled && todayPick.customImage) ||
+    featuredProduct?.image ||
+    heroImage;
+  const showcaseCtaLabel =
+    (todayPick?.enabled && todayPick.ctaLabel) ||
+    (featuredProduct ? 'استعرض العرض' : 'تصفح السوق');
 
   return (
     <section
@@ -637,8 +677,8 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
         {/* Primary Focal Anchor (7 cols desktop) */}
         <div className="lg:col-span-7 relative overflow-hidden rounded-2xl border border-stone-200/80 dark:border-stone-800 min-h-[215px] sm:min-h-[245px] flex flex-col justify-end">
           <img
-            src={featuredProduct?.image || heroImage}
-            alt={featuredProduct?.title || 'كنز اليمن — السوق التفاعلي'}
+            src={showcaseImage}
+            alt={showcaseTitle}
             referrerPolicy="no-referrer"
             className="absolute inset-0 w-full h-full object-cover"
             onError={(e) => {
@@ -648,7 +688,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
           <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-black/10" />
           <div className="relative z-10 p-5 sm:p-6 text-white space-y-2.5">
             <div className="text-xs font-medium text-amber-200 flex items-center gap-2">
-              <span>مختارات كنز اليوم</span>
+              <span>{showcaseBadge}</span>
               <span aria-hidden="true">·</span>
               <span>{featuredStore?.governorate || 'اليمن'}</span>
               {isGuest && (
@@ -659,23 +699,22 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
               )}
             </div>
             <h1 className="text-xl sm:text-2xl lg:text-[28px] font-bold leading-snug text-balance max-w-xl">
-              {featuredProduct
-                ? featuredProduct.title
-                : 'سوق يمني حي يجمع المتاجر والحراج والعقار والمهن في مكان واحد'}
+              {showcaseTitle}
             </h1>
             <p className="text-xs sm:text-sm text-stone-200 max-w-lg leading-relaxed">
-              تصفّح القصص والعروض اليومية، احفظ ما يعجبك لتصلك تنبيهات هبوط السعر، واطلب بثقة مع الضمان المالي.
+              {showcaseDescription}
             </p>
             <div className="pt-1 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => {
                   if (featuredProduct) handleOpenProduct(featuredProduct);
+                  else if (featuredStore) onSelectStore?.(featuredStore.id);
                   else onNavigateSection?.('storefront');
                 }}
                 className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white px-5 text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
               >
-                <span>{featuredProduct ? 'استعرض العرض' : 'تصفح السوق'}</span>
+                <span>{showcaseCtaLabel}</span>
                 <ChevronLeft className="w-4 h-4" />
               </button>
               {featuredStore && (
@@ -973,7 +1012,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
           onClick={() => setActiveStoryIndex(null)}
         >
           <div
-            className="relative w-full max-w-md aspect-[9/16] max-h-[88vh] rounded-3xl overflow-hidden bg-stone-950 border border-white/15 flex flex-col justify-between"
+            className="relative w-full max-w-md aspect-[9/16] max-h-[90dvh] rounded-3xl overflow-hidden bg-stone-950 border border-white/15 flex flex-col justify-between"
             onClick={(e) => e.stopPropagation()}
           >
             <img
@@ -1111,7 +1150,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
           onClick={() => setMissionsOpen(false)}
         >
           <div
-            className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 p-5 space-y-5"
+            className="w-full max-w-lg max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-3xl sm:rounded-3xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 p-5 space-y-5 kanz-safe-bottom"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -1223,7 +1262,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
           onClick={() => setCollectionsOpen(false)}
         >
           <div
-            className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 p-5 space-y-5"
+            className="w-full max-w-lg max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-3xl sm:rounded-3xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 p-5 space-y-5 kanz-safe-bottom"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">

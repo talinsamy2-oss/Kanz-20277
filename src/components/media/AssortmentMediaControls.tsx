@@ -4,6 +4,7 @@ import {
   Film,
   Image as ImageIcon,
   ImagePlus,
+  Search,
   Sparkles,
   Video,
   X,
@@ -16,6 +17,7 @@ import {
 import type { ProductAiMediaSubjectType } from '../../utils/productAiMedia';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { ProductAiMediaStudioModal } from './ProductAiMediaStudioModal';
+import { WebMediaSearchModal } from './WebMediaSearchModal';
 
 interface AssortmentMediaControlsProps {
   subjectType?: ProductAiMediaSubjectType;
@@ -52,6 +54,7 @@ export const AssortmentMediaControls: React.FC<AssortmentMediaControlsProps> = (
   const [uploadingVideo, setUploadingVideo] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [aiStudioMode, setAiStudioMode] = useState<'image' | 'video' | null>(null);
+  const [webSearchMode, setWebSearchMode] = useState<'image' | 'video' | null>(null);
   const [videoExpanded, setVideoExpanded] = useState(Boolean(videoValue.trim()));
 
   const reportError = (msg: string) => {
@@ -113,6 +116,15 @@ export const AssortmentMediaControls: React.FC<AssortmentMediaControlsProps> = (
           </span>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setWebSearchMode('image')}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#EEF2FF] border border-[#C7D2FE] text-[#3730A3] text-xs font-bold hover:bg-[#E0E7FF] cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>بحث صورة Google</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setAiStudioMode('image')}
@@ -189,24 +201,43 @@ export const AssortmentMediaControls: React.FC<AssortmentMediaControlsProps> = (
                 <Video className="w-4 h-4" />
                 <span>+ إضافة أو توليد فيديو ترويجي للصنف (اختياري)</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setAiStudioMode('video')}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FAF9F6] border border-[#D4A459] text-[#121619] text-xs font-bold hover:bg-[#FEF3C7]/40 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#B4741E]" />
-                <span>فيديو إعلاني بالذكاء</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setWebSearchMode('video')}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C] text-xs font-bold hover:bg-[#FEE2E2] cursor-pointer"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>بحث فيديو YouTube</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiStudioMode('video')}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FAF9F6] border border-[#D4A459] text-[#121619] text-xs font-bold hover:bg-[#FEF3C7]/40 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#B4741E]" />
+                  <span>فيديو إعلاني بالذكاء</span>
+                </button>
+              </div>
             </div>
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#121619] flex items-center gap-1.5">
                   <Video className="w-4 h-4 text-[#0E7C5B]" />
-                  <span>فيديو ترويجي للصنف (ذكاء اصطناعي / كاميرا / معرض)</span>
+                  <span>فيديو ترويجي للصنف (يوتيوب / ذكاء اصطناعي / كاميرا / معرض)</span>
                 </span>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setWebSearchMode('video')}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C] text-xs font-bold hover:bg-[#FEE2E2] cursor-pointer"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    <span>بحث فيديو YouTube</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => setAiStudioMode('video')}
@@ -318,6 +349,23 @@ export const AssortmentMediaControls: React.FC<AssortmentMediaControlsProps> = (
         onApplyImage={(url) => onImageChange(url)}
         onApplyVideo={onVideoChange ? (url) => onVideoChange(url) : undefined}
         onApplyCopy={onApplyCopy}
+      />
+
+      <WebMediaSearchModal
+        isOpen={webSearchMode !== null}
+        initialMode={webSearchMode || 'image'}
+        initialQuery={itemTitle}
+        category={itemCategory}
+        onClose={() => setWebSearchMode(null)}
+        onSelectImage={(url) => onImageChange(url)}
+        onSelectVideo={
+          onVideoChange
+            ? (url) => {
+                onVideoChange(url);
+                setVideoExpanded(true);
+              }
+            : undefined
+        }
       />
     </div>
   );

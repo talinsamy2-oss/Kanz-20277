@@ -65,7 +65,15 @@ export function useAppSync({
     let eventSource: EventSource | null = null;
     let webSocket: WebSocket | null = null;
 
-    const checkAppBuildUpdate = () => {
+    const checkAppBuildUpdate = (latestBuildId?: string | null) => {
+      window.dispatchEvent(
+        new CustomEvent('kanz:app-update-available', {
+          detail: {
+            reason: 'build',
+            latestBuildId: latestBuildId || null,
+          },
+        })
+      );
       if (window.__waslaSwRegistration && navigator.onLine) {
         window.__waslaSwRegistration.update().catch(() => {
           // Ignore transient SW check failures
@@ -154,8 +162,25 @@ export function useAppSync({
               buildId?: string;
             };
             if (!parsed || typeof parsed !== 'object') return;
+            if (parsed.type === 'connected' && typeof parsed.buildId === 'string' && parsed.buildId) {
+              if (!initialBuildIdRef.current) {
+                initialBuildIdRef.current = parsed.buildId;
+              } else if (hasServerBuildChanged(initialBuildIdRef.current, parsed.buildId)) {
+                initialBuildIdRef.current = parsed.buildId;
+                checkAppBuildUpdate(parsed.buildId);
+              }
+              return;
+            }
             if (parsed.type === 'sync') {
               const syncPayload = parseSyncEventPayload(String(evt.data || ''));
+              if (syncPayload?.buildId) {
+                if (!initialBuildIdRef.current) {
+                  initialBuildIdRef.current = syncPayload.buildId;
+                } else if (hasServerBuildChanged(initialBuildIdRef.current, syncPayload.buildId)) {
+                  initialBuildIdRef.current = syncPayload.buildId;
+                  checkAppBuildUpdate(syncPayload.buildId);
+                }
+              }
               if (syncPayload && shouldSyncForRevision(lastRevisionRef.current, syncPayload.revision)) {
                 lastRevisionRef.current = syncPayload.revision;
                 scheduleDebouncedSync('ws');
@@ -219,7 +244,7 @@ export function useAppSync({
               hasServerBuildChanged(initialBuildIdRef.current, payload.buildId)
             ) {
               initialBuildIdRef.current = payload.buildId;
-              checkAppBuildUpdate();
+              checkAppBuildUpdate(payload.buildId);
             }
           }
 
@@ -237,14 +262,18 @@ export function useAppSync({
 
     const handleVisibilityChange = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
-        checkAppBuildUpdate();
+        if (window.__waslaSwRegistration && navigator.onLine) {
+          window.__waslaSwRegistration.update().catch(() => {});
+        }
         void triggerSync('resume');
       }
       startPolling();
     };
 
     const handleResumeOrOnline = () => {
-      checkAppBuildUpdate();
+      if (window.__waslaSwRegistration && navigator.onLine) {
+        window.__waslaSwRegistration.update().catch(() => {});
+      }
       void triggerSync('resume');
     };
 

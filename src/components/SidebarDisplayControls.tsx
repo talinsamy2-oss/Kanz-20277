@@ -17,11 +17,15 @@ import {
   toggleBottomNavItemPreference,
   type UserDisplayPreferences,
 } from '../utils/displayPreferences';
-import { hasPermission } from '../utils/permissions';
+import {
+  canUserAccessSection,
+  resolvePrimaryPortalTarget,
+} from '../utils/roleArchitecture';
 import {
   getStoredVoiceSpeed,
   setStoredVoiceSpeed,
 } from '../utils/arabicSpeechPlayer';
+import { AppManualUpdateControl } from './PWAInstallButton';
 
 interface SidebarDisplayControlsProps {
   prefs: UserDisplayPreferences;
@@ -41,22 +45,13 @@ function isBottomNavItemPermitted(
   currentUser: PlatformUser | null,
   hasBusinessAccess: boolean
 ): boolean {
-  if (id === 'storefront') return hasPermission(currentUser, 'view_storefront');
-  if (id === 'haraj') return hasPermission(currentUser, 'haraj_market');
-  if (id === 'real_estate') return hasPermission(currentUser, 'real_estate_market');
-  if (id === 'transport') return hasPermission(currentUser, 'direct_transport');
-  if (id === 'tracking') return hasPermission(currentUser, 'track_orders');
+  if (id === 'storefront') return canUserAccessSection(currentUser, 'storefront', hasBusinessAccess);
+  if (id === 'haraj') return canUserAccessSection(currentUser, 'haraj', hasBusinessAccess);
+  if (id === 'real_estate') return canUserAccessSection(currentUser, 'real_estate', hasBusinessAccess);
+  if (id === 'transport') return canUserAccessSection(currentUser, 'transport', hasBusinessAccess);
+  if (id === 'tracking') return canUserAccessSection(currentUser, 'tracking', hasBusinessAccess);
   if (id === 'portal') {
-    if (!currentUser) return false;
-    return (
-      hasPermission(currentUser, 'admin_dashboard') ||
-      (hasPermission(currentUser, 'merchant_portal') &&
-        currentUser.role !== 'craftsman') ||
-      hasPermission(currentUser, 'craftsman_portal') ||
-      currentUser.role === 'craftsman' ||
-      hasPermission(currentUser, 'driver_portal') ||
-      hasBusinessAccess
-    );
+    return resolvePrimaryPortalTarget(currentUser, hasBusinessAccess).allowed;
   }
   return true;
 }
@@ -374,6 +369,11 @@ export const SidebarDisplayControls: React.FC<SidebarDisplayControlsProps> = ({
           }}
           className="w-full accent-[#0E7C5B] h-6 cursor-pointer"
         />
+      </div>
+
+      {/* 5. Cross-Device App Update Check */}
+      <div className="pt-2.5 border-t" style={{ borderColor }}>
+        <AppManualUpdateControl mode="card" compact />
       </div>
     </div>
   );

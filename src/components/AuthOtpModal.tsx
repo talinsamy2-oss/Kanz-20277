@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type {
   CustomPaymentMethod,
+  PlatformSectionId,
   PlatformUser,
   StoreVendor,
   WalletProvider,
@@ -32,6 +33,15 @@ import { getTransactionsForUser } from '../utils/accountingEngine';
 import { buildWalletStatementPdfSpec, type PdfDocumentSpec } from '../utils/pdfExport';
 import { DocumentExportModal } from './business/DocumentExportModal';
 import { PWAInstallButton } from './PWAInstallButton';
+import {
+  ALL_PERMISSION_LABELS,
+  ROLE_CATALOG,
+  ROLE_LABELS,
+  getAccessibleSectionsForUser,
+  getUserTaskSummary,
+} from '../utils/roleArchitecture';
+import { AppManualUpdateControl } from './PWAInstallButton';
+import { getEffectivePermissions } from '../utils/permissions';
 
 import { loadSavedLogin } from '../utils/authPersistence';
 
@@ -45,6 +55,8 @@ interface AuthOtpModalProps {
   paymentMethods?: CustomPaymentMethod[];
   liteMode?: boolean;
   onToggleLiteMode?: () => void;
+  hasBusinessAccess?: boolean;
+  onNavigateSection?: (section: PlatformSectionId) => void;
   supportNumber: string;
   onUpdateProfile: (
     userId: string,
@@ -59,15 +71,6 @@ interface AuthOtpModalProps {
   onLogout: (forgetSavedCredentials?: boolean) => void;
 }
 
-const ROLE_LABELS: Record<PlatformUser['role'], string> = {
-  customer: 'عميل',
-  driver: 'سائق توصيل',
-  merchant: 'تاجر / متجر',
-  craftsman: 'صاحب مهنة',
-  staff: 'موظف عمليات',
-  admin: 'المدير العام',
-};
-
 export const AuthOtpModal: React.FC<AuthOtpModalProps> = ({
   isOpen,
   onClose,
@@ -78,11 +81,14 @@ export const AuthOtpModal: React.FC<AuthOtpModalProps> = ({
   paymentMethods,
   liteMode = false,
   onToggleLiteMode,
+  hasBusinessAccess = false,
+  onNavigateSection,
   supportNumber,
   onUpdateProfile,
   onTopupWallet,
   onLogout,
 }) => {
+  const [showAllPerms, setShowAllPerms] = useState(false);
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editEmail, setEditEmail] = useState('');
@@ -347,6 +353,7 @@ export const AuthOtpModal: React.FC<AuthOtpModalProps> = ({
               </div>
               <div className="text-xs text-[#4B5563] font-mono-num">
                 {currentUser.staffTitle || ROLE_LABELS[currentUser.role]} ·{' '}
+                {ROLE_CATALOG[currentUser.role]?.workspaceLabelAr} ·{' '}
                 {currentUser.username || currentUser.phone}
               </div>
             </div>
@@ -358,6 +365,92 @@ export const AuthOtpModal: React.FC<AuthOtpModalProps> = ({
             </div>
           </div>
         </div>
+
+        <AppManualUpdateControl mode="card" />
+
+        {/* Role, Unlocked Sections & Active Tasks Blueprint */}
+        {(() => {
+          const effectivePerms = getEffectivePermissions(currentUser);
+          const unlockedSections = getAccessibleSectionsForUser(
+            currentUser,
+            hasBusinessAccess
+          );
+          const tasks = getUserTaskSummary(currentUser, hasBusinessAccess);
+          return (
+            <div
+              data-testid="account-role-blueprint"
+              className="bg-[#0E7C5B]/5 border border-[#0E7C5B]/20 rounded-xl p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-[#0B6449]">
+                    دوري وصلاحياتي والأقسام المفعّلة ({effectivePerms.length} صلاحية)
+                  </div>
+                  <div className="text-[11px] text-[#4B5563]">
+                    {ROLE_CATALOG[currentUser.role]?.descriptionAr}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAllPerms((v) => !v)}
+                  className="text-[11px] font-semibold text-[#0E7C5B] hover:underline cursor-pointer"
+                >
+                  {showAllPerms ? 'إخفاء الصلاحيات التفصيلية' : 'عرض الصلاحيات التفصيلية'}
+                </button>
+              </div>
+
+              <div>
+                <div className="text-[11px] font-semibold text-[#121619] mb-1.5">
+                  الأقسام والبوابات المتاحة لك (اضغط للانتقال السريع):
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {unlockedSections.map((sec) => (
+                    <button
+                      key={sec.id}
+                      type="button"
+                      onClick={() => {
+                        if (onNavigateSection) {
+                          onNavigateSection(sec.id);
+                          onClose();
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-white border border-[#D1CEC5] hover:border-[#0E7C5B] text-[11px] font-semibold text-[#121619] cursor-pointer transition-colors"
+                    >
+                      {sec.labelAr}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="text-[11px] font-semibold text-[#121619]">
+                  المهام المصرّح بها لحسابك:
+                </div>
+                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px] text-[#374151]">
+                  {tasks.map((t) => (
+                    <li key={t} className="flex items-start gap-1.5">
+                      <span className="text-[#0E7C5B] font-bold">•</span>
+                      <span>{t}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {showAllPerms && (
+                <div className="pt-2 border-t border-[#0E7C5B]/20 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-[#1F2937]">
+                  {effectivePerms.map((p) => (
+                    <div
+                      key={p}
+                      className="bg-white border border-[#E2DFD7] rounded-lg px-2 py-1"
+                    >
+                      {ALL_PERMISSION_LABELS[p] || p}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Own Profile Form */}
         <form onSubmit={handleSaveOwnProfile} className="space-y-4">

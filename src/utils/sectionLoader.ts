@@ -1,20 +1,35 @@
 import { lazy, type ComponentType } from 'react';
 import type { AppSection } from '../components/TopNavbar';
 
-function retryImport<T>(fn: () => Promise<T>, retries = 3, interval = 600): Promise<T> {
+function isChunkImportFailure(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error || '');
+  return (
+    /Failed to fetch dynamically imported module/i.test(msg) ||
+    /error loading dynamically imported module/i.test(msg) ||
+    /Importing a module script failed/i.test(msg) ||
+    /ChunkLoadError/i.test(msg)
+  );
+}
+
+function retryImport<T>(fn: () => Promise<T>, retries = 2, interval = 450): Promise<T> {
   return new Promise((resolve, reject) => {
     fn()
       .then(resolve)
       .catch((error) => {
-        const msg = error instanceof Error ? error.message : String(error || '');
-        const isDynamicImportError =
-          /Failed to fetch dynamically imported module/i.test(msg) ||
-          /error loading dynamically imported module/i.test(msg) ||
-          /Importing a module script failed/i.test(msg);
+        const isDynamicImportError = isChunkImportFailure(error);
         if (retries > 0 && isDynamicImportError) {
           setTimeout(() => {
-            retryImport(fn, retries - 1, Math.round(interval * 1.6)).then(resolve, reject);
+            retryImport(fn, retries - 1, Math.round(interval * 1.5)).then(resolve, reject);
           }, interval);
+        } else if (isDynamicImportError && typeof window !== 'undefined') {
+          const alreadyReloaded = window.sessionStorage.getItem('kanz_err_chunk_reloaded');
+          if (!alreadyReloaded) {
+            window.sessionStorage.setItem('kanz_err_chunk_reloaded', '1');
+            void import('../hooks/usePWAInstall')
+              .then(({ applyAppUpdate }) => applyAppUpdate())
+              .catch(() => window.location.reload());
+          }
+          reject(error);
         } else {
           reject(error);
         }
@@ -58,6 +73,18 @@ const importers = {
         toDefaultExport(m, 'RealEstateView')
       )
     ),
+  healthcare: () =>
+    retryImport(() =>
+      import('../components/HealthcareView').then((m) =>
+        toDefaultExport(m, 'HealthcareView')
+      )
+    ),
+  jobs: () =>
+    retryImport(() =>
+      import('../components/JobsView').then((m) =>
+        toDefaultExport(m, 'JobsView')
+      )
+    ),
   tracking: () =>
     retryImport(() =>
       import('../components/OrderTrackingView').then((m) =>
@@ -80,6 +107,12 @@ const importers = {
     retryImport(() =>
       import('../components/CraftsmanPortalView').then((m) =>
         toDefaultExport(m, 'CraftsmanPortalView')
+      )
+    ),
+  medical: () =>
+    retryImport(() =>
+      import('../components/MedicalPortalView').then((m) =>
+        toDefaultExport(m, 'MedicalPortalView')
       )
     ),
   admin: () =>
@@ -143,10 +176,13 @@ export const LazyStorefrontView = lazy<ComponentType<any>>(importers.storefront)
 export const LazyDirectTransportView = lazy<ComponentType<any>>(importers.transport);
 export const LazyHarajMarketplaceView = lazy<ComponentType<any>>(importers.haraj);
 export const LazyRealEstateView = lazy<ComponentType<any>>(importers.real_estate);
+export const LazyHealthcareView = lazy<ComponentType<any>>(importers.healthcare);
+export const LazyJobsView = lazy<ComponentType<any>>(importers.jobs);
 export const LazyOrderTrackingView = lazy<ComponentType<any>>(importers.tracking);
 export const LazyDriverPortalView = lazy<ComponentType<any>>(importers.driver);
 export const LazyMerchantPortalView = lazy<ComponentType<any>>(importers.merchant);
 export const LazyCraftsmanPortalView = lazy<ComponentType<any>>(importers.craftsman);
+export const LazyMedicalPortalView = lazy<ComponentType<any>>(importers.medical);
 export const LazyAdminDashboardView = lazy<ComponentType<any>>(importers.admin);
 export const LazyWaslaBusinessView = lazy<ComponentType<any>>(importers.business);
 export const LazyAuthGatewayView = lazy<ComponentType<any>>(importers.auth_gateway);

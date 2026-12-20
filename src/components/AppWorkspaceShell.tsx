@@ -18,6 +18,7 @@ import {
   Shield,
   SlidersHorizontal,
   Sparkles,
+  Stethoscope,
   Store,
   Tag,
   Truck,
@@ -196,6 +197,20 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         group: 'markets',
         icon: <Building2 className="w-4 h-4 shrink-0" />,
         allowed: hasPermission(currentUser, 'real_estate_market'),
+      },
+      {
+        id: 'healthcare',
+        label: 'المستشفيات والعيادات',
+        group: 'markets',
+        icon: <Stethoscope className="w-4 h-4 shrink-0" />,
+        allowed: true,
+      },
+      {
+        id: 'jobs',
+        label: 'الوظائف',
+        group: 'markets',
+        icon: <Briefcase className="w-4 h-4 shrink-0" />,
+        allowed: true,
       },
       {
         id: 'tracking',
@@ -480,14 +495,15 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
           aria-pressed={easyMode}
           title="الوضع الميسّر لكبار السن وذوي التعليم المحدود"
           aria-label="الوضع الميسّر"
-          className={`inline-flex items-center gap-1.5 px-2.5 py-2 min-h-[40px] text-xs font-extrabold border rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+          className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-2 min-h-[40px] text-[11px] sm:text-xs font-extrabold border rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             easyMode
               ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
               : 'bg-[#ECFDF5] text-[#065F46] border-[#0E7C5B]/40'
           }`}
         >
           <HeartHandshake className="w-4 h-4 shrink-0" />
-          <span>{easyMode ? 'الوضع الميسّر ✓' : 'الوضع الميسّر'}</span>
+          <span className="sm:hidden">{easyMode ? 'ميسّر ✓' : 'ميسّر'}</span>
+          <span className="hidden sm:inline">{easyMode ? 'الوضع الميسّر ✓' : 'الوضع الميسّر'}</span>
         </button>
       )}
       <ApkDownloadButton apkUrl={apkDownloadUrl} compactMobile />

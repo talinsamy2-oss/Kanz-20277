@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   evaluateAppUpdateAvailability,
+  getCompileTimeBuildId,
   isNewerAppVersion,
+  isSafeToAutoReload,
 } from './appUpdateHelper.ts';
 
 test('isNewerAppVersion compares semver correctly', () => {
@@ -54,4 +56,68 @@ test('evaluateAppUpdateAvailability detects newer appVersion string', () => {
   assert.equal(status.updateAvailable, true);
   assert.equal(status.reason, 'version');
   assert.equal(status.latestVersion, '2.5.0');
+});
+
+test('getCompileTimeBuildId ignores dev placeholder and normalizes real build ids', () => {
+  assert.equal(getCompileTimeBuildId('dev'), null);
+  assert.equal(getCompileTimeBuildId('  '), null);
+  assert.equal(getCompileTimeBuildId(undefined), null);
+  assert.equal(getCompileTimeBuildId('m4k1-9a2b'), 'm4k1-9a2b');
+});
+
+test('isSafeToAutoReload prevents loops, respects cooldown, and defers while typing', () => {
+  assert.equal(
+    isSafeToAutoReload({
+      targetBuildId: 'b-200',
+      attemptedBuildId: 'b-100',
+      lastReloadAtMs: 1_000,
+      nowMs: 30_000,
+      activeElementTag: 'BODY',
+    }),
+    true
+  );
+
+  // Same build already attempted -> block loop
+  assert.equal(
+    isSafeToAutoReload({
+      targetBuildId: 'b-200',
+      attemptedBuildId: 'b-200',
+      nowMs: 50_000,
+      activeElementTag: 'BODY',
+    }),
+    false
+  );
+
+  // Within cooldown -> block loop
+  assert.equal(
+    isSafeToAutoReload({
+      targetBuildId: 'b-200',
+      attemptedBuildId: 'b-100',
+      lastReloadAtMs: 25_000,
+      nowMs: 30_000,
+      activeElementTag: 'BODY',
+    }),
+    false
+  );
+
+  // Actively typing in input/textarea/select/contentEditable -> defer reload
+  assert.equal(
+    isSafeToAutoReload({
+      targetBuildId: 'b-200',
+      attemptedBuildId: 'b-100',
+      nowMs: 50_000,
+      activeElementTag: 'INPUT',
+    }),
+    false
+  );
+  assert.equal(
+    isSafeToAutoReload({
+      targetBuildId: 'b-200',
+      attemptedBuildId: 'b-100',
+      nowMs: 50_000,
+      activeElementTag: 'DIV',
+      isContentEditable: true,
+    }),
+    false
+  );
 });

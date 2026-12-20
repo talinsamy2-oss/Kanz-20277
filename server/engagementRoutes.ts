@@ -1,6 +1,6 @@
 import type express from 'express';
 import crypto from 'node:crypto';
-import { and, desc, eq, gte, inArray, lte, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { db as sqlDb, isSqlConfigured } from '../src/db/index';
 import {
   analyticsEvents,
@@ -28,7 +28,6 @@ import {
   resolvePeriodKey,
   scorePersonalizedProduct,
 } from '../src/utils/engagementEngine';
-import { evaluateOfferEffectiveStatus } from '../src/utils/businessEngine';
 
 export interface EngagementRouteDeps {
   app: express.Express;
@@ -502,12 +501,7 @@ export function registerEngagementRoutes(deps: EngagementRouteDeps): void {
         deals = await sqlDb
           .select()
           .from(flashDeals)
-          .where(and(
-            eq(flashDeals.active, true),
-            lte(flashDeals.startsAt, nowIso),
-            gte(flashDeals.endsAt, nowIso),
-            lt(flashDeals.claimedQty, flashDeals.allocatedQty)
-          ))
+          .where(and(eq(flashDeals.active, true), gte(flashDeals.endsAt, nowIso)))
           .orderBy(flashDeals.endsAt)
           .limit(8);
 
@@ -559,37 +553,6 @@ export function registerEngagementRoutes(deps: EngagementRouteDeps): void {
         // Fallback gracefully to catalog-derived preview
       }
     }
-
-    const nowMs = Date.now();
-    const storeById = new Map((db.stores || []).map((store) => [store.id, store]));
-    const productById = new Map((db.products || []).map((product) => [product.id, product]));
-    for (const offer of db.businessOffers || []) {
-      if (!offer.isFlashDeal || !offer.publishedToStorefront) continue;
-      const product = productById.get(offer.productId);
-      const store = storeById.get(offer.storeId);
-      if (!product || !store?.isOpen || product.inStock === false) continue;
-      if (evaluateOfferEffectiveStatus(offer, product, nowMs) !== 'active') continue;
-      deals.push({
-        id: offer.id,
-        storeId: store.id,
-        storeName: store.name,
-        productId: product.id,
-        title: offer.title,
-        image: product.image || store.image || '',
-        originalPrice: offer.originalPrice,
-        dealPrice: offer.offerPrice,
-        allocatedQty: offer.maxQuantity,
-        claimedQty: offer.soldQuantity,
-        startsAt: offer.startsAt,
-        endsAt: offer.endsAt,
-        active: true,
-        createdAt: offer.createdAt,
-        updatedAt: offer.updatedAt,
-      });
-    }
-    deals = deals
-      .sort((a, b) => Date.parse(a.endsAt) - Date.parse(b.endsAt))
-      .slice(0, 8);
 
     const recentCategories = new Map<string, number>();
     const recentProductIds = new Set<string>();
@@ -770,10 +733,19 @@ export function registerEngagementRoutes(deps: EngagementRouteDeps): void {
       res.status(400).json({ error: 'يرجى إدخال وصف القصة ورابط الوسائط.' });
       return;
     }
+    if (!isSqlConfigured()) {
+      res.status(503).json({ error: 'قاعدة البيانات غير مهيأة حالياً.' });
+      return;
+    }
     const hours = Math.min(168, Math.max(6, Number(req.body?.durationHours) || 24));
     const nowIso = new Date().toISOString();
     const expiresIso = new Date(Date.now() + hours * 3600_000).toISOString();
     const store = storeId ? db.stores.find((s) => s.id === storeId) : undefined;
+    const isAdmin = ['admin', 'staff'].includes(actor.role);
+    if (store && !isAdmin && store.ownerId !== actor.id) {
+      res.status(403).json({ error: 'غير مصرح لك بنشر قصة باسم هذا المتجر.' });
+      return;
+    }
     const story: typeof merchantStories.$inferInsert = {
       id: makeId('st'),
       authorUserId: actor.id,
@@ -827,6 +799,348 @@ export function registerEngagementRoutes(deps: EngagementRouteDeps): void {
       res.status(201).json({ ok: true, story });
     } catch {
       res.status(500).json({ error: 'تعذر نشر القصة.' });
+    }
+  });
+
+  // 4b. List Stories (Management / Admin / Merchant)
+  app.get('/api/engagement/stories', async (req, res) => {
+    const storeId = req.query.storeId ? String(req.query.storeId).trim() : null;
+    const wantsInactive = req.query.all === 'true' || req.query.includeInactive === 'true';
+    const actor = getOptionalActor ? getOptionalActor(req) : null;
+    const isAdmin = Boolean(actor && ['admin', 'staff'].includes(actor.role));
+    const store = storeId ? db.stores.find((s) => s.id === storeId) : undefined;
+    const isStoreOwner = Boolean(actor && store && store.ownerId === actor.id);
+    const includeInactive = wantsInactive && (isAdmin || isStoreOwner);
+
+    if (!isSqlConfigured()) {
+      res.json({ ok: true, stories: [] });
+      return;
+    }
+
+    try {
+      const nowIso = new Date().toISOString();
+      const conditions = [];
+      if (storeId) {
+        conditions.push(eq(merchantStories.storeId, storeId));
+      }
+      if (!includeInactive) {
+        conditions.push(eq(merchantStories.active, true));
+        conditions.push(gte(merchantStories.expiresAt, nowIso));
+      }
+
+      const rows = await sqlDb
+        .select()
+        .from(merchantStories)
+        .where(conditions.length > 0 ? and(...conditions) : undefined)
+        .orderBy(desc(merchantStories.createdAt))
+        .limit(100);
+
+      res.json({ ok: true, stories: rows });
+    } catch (err) {
+      console.error('Failed to list stories:', err);
+      res.status(500).json({ error: 'تعذر جلب القصص.' });
+    }
+  });
+
+  // 4c. Delete Story (Merchant / Admin)
+  app.delete('/api/engagement/stories/:id', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    const storyId = String(req.params.id || '').trim();
+    if (!storyId || !isSqlConfigured()) {
+      res.status(400).json({ error: 'معرف القصة غير صالح.' });
+      return;
+    }
+
+    try {
+      const [story] = await sqlDb
+        .select()
+        .from(merchantStories)
+        .where(eq(merchantStories.id, storyId))
+        .limit(1);
+
+      if (!story) {
+        res.status(404).json({ error: 'القصة غير موجودة.' });
+        return;
+      }
+
+      const isAdmin = ['admin', 'staff'].includes(actor.role);
+      const isAuthor = story.authorUserId === actor.id;
+      const store = story.storeId ? db.stores.find((s) => s.id === story.storeId) : undefined;
+      const isStoreOwner = store && store.ownerId === actor.id;
+
+      if (!isAdmin && !isAuthor && !isStoreOwner) {
+        res.status(403).json({ error: 'غير مصرح لك بحذف هذه القصة.' });
+        return;
+      }
+
+      await sqlDb.delete(storyInteractions).where(eq(storyInteractions.storyId, storyId));
+      await sqlDb.delete(merchantStories).where(eq(merchantStories.id, storyId));
+
+      appendAudit(actor.name, actor.role, 'حذف قصة تفاعلية', story.caption.slice(0, 40), 'info');
+      res.json({ ok: true, deletedId: storyId });
+    } catch (err) {
+      console.error('Failed to delete story:', err);
+      res.status(500).json({ error: 'تعذر حذف القصة.' });
+    }
+  });
+
+  // 4d. Toggle Story Active (Merchant / Admin)
+  app.patch('/api/engagement/stories/:id', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    const storyId = String(req.params.id || '').trim();
+    if (!storyId || !isSqlConfigured()) {
+      res.status(400).json({ error: 'معرف القصة غير صالح.' });
+      return;
+    }
+
+    try {
+      const [story] = await sqlDb
+        .select()
+        .from(merchantStories)
+        .where(eq(merchantStories.id, storyId))
+        .limit(1);
+
+      if (!story) {
+        res.status(404).json({ error: 'القصة غير موجودة.' });
+        return;
+      }
+
+      const isAdmin = ['admin', 'staff'].includes(actor.role);
+      const isAuthor = story.authorUserId === actor.id;
+      const store = story.storeId ? db.stores.find((s) => s.id === story.storeId) : undefined;
+      const isStoreOwner = store && store.ownerId === actor.id;
+
+      if (!isAdmin && !isAuthor && !isStoreOwner) {
+        res.status(403).json({ error: 'غير مصرح لك بتعديل هذه القصة.' });
+        return;
+      }
+
+      const nextActive = typeof req.body?.active === 'boolean' ? req.body.active : !story.active;
+      await sqlDb
+        .update(merchantStories)
+        .set({ active: nextActive })
+        .where(eq(merchantStories.id, storyId));
+
+      res.json({ ok: true, story: { ...story, active: nextActive } });
+    } catch (err) {
+      console.error('Failed to toggle story:', err);
+      res.status(500).json({ error: 'تعذر تعديل القصة.' });
+    }
+  });
+
+  // 4e. List Flash Deals (Management / Admin / Merchant)
+  app.get('/api/engagement/flash-deals', async (req, res) => {
+    const storeId = req.query.storeId ? String(req.query.storeId).trim() : null;
+    const wantsInactive = req.query.all === 'true' || req.query.includeInactive === 'true';
+    const actor = getOptionalActor ? getOptionalActor(req) : null;
+    const isAdmin = Boolean(actor && ['admin', 'staff'].includes(actor.role));
+    const store = storeId ? db.stores.find((s) => s.id === storeId) : undefined;
+    const isStoreOwner = Boolean(actor && store && store.ownerId === actor.id);
+    const includeInactive = wantsInactive && (isAdmin || isStoreOwner);
+
+    if (!isSqlConfigured()) {
+      res.json({ ok: true, flashDeals: [] });
+      return;
+    }
+
+    try {
+      const nowIso = new Date().toISOString();
+      const conditions = [];
+      if (storeId) {
+        conditions.push(eq(flashDeals.storeId, storeId));
+      }
+      if (!includeInactive) {
+        conditions.push(eq(flashDeals.active, true));
+        conditions.push(gte(flashDeals.endsAt, nowIso));
+      }
+
+      const rows = await sqlDb
+        .select()
+        .from(flashDeals)
+        .where(conditions.length > 0 ? and(...conditions) : undefined)
+        .orderBy(desc(flashDeals.createdAt))
+        .limit(100);
+
+      res.json({ ok: true, flashDeals: rows });
+    } catch (err) {
+      console.error('Failed to list flash deals:', err);
+      res.status(500).json({ error: 'تعذر جلب عروض الفلاش.' });
+    }
+  });
+
+  // 4f. Create Flash Deal (Merchant / Admin)
+  app.post('/api/engagement/flash-deals', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (!['admin', 'staff', 'merchant', 'craftsman'].includes(actor.role)) {
+      res.status(403).json({ error: 'إضافة عروض الفلاش متاحة للتجار والإدارة.' });
+      return;
+    }
+
+    if (!isSqlConfigured()) {
+      res.status(503).json({ error: 'قاعدة البيانات غير مهيأة حالياً.' });
+      return;
+    }
+
+    const isAdmin = ['admin', 'staff'].includes(actor.role);
+    const productId = String(req.body?.productId || '').trim();
+    let storeId = req.body?.storeId ? String(req.body.storeId).trim() : null;
+    const dealPrice = Number(req.body?.dealPrice);
+    const allocatedQty = Math.max(1, Math.min(1000, Number(req.body?.allocatedQty) || 20));
+    const hours = Math.max(1, Math.min(168, Number(req.body?.durationHours) || 24));
+
+    if (!Number.isFinite(dealPrice) || dealPrice <= 0) {
+      res.status(400).json({ error: 'يرجى تحديد سعر العرض الترويجي بشكل صحيح.' });
+      return;
+    }
+
+    const product = productId ? db.products.find((p) => p.id === productId) : undefined;
+    if (!isAdmin && !product) {
+      res.status(400).json({ error: 'يرجى تحديد منتج صالح من متجرك.' });
+      return;
+    }
+
+    const customTitle = req.body?.title ? String(req.body.title).trim().slice(0, 120) : '';
+    const customImage = req.body?.image ? String(req.body.image).trim() : '';
+    const customOriginalPrice = Number(req.body?.originalPrice);
+
+    if (!product && (!customTitle || !customImage)) {
+      res.status(400).json({ error: 'يرجى إدخال عنوان العرض وصورته وسعره الترويجي.' });
+      return;
+    }
+
+    if (!storeId && product) {
+      storeId = product.storeId;
+    }
+
+    const store = storeId ? db.stores.find((s) => s.id === storeId) : undefined;
+    const isStoreOwner = Boolean(store && store.ownerId === actor.id);
+
+    if (!isAdmin && !isStoreOwner) {
+      res.status(403).json({ error: 'غير مصرح لك بإضافة عرض فلاش لهذا المتجر.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const endsIso = new Date(Date.now() + hours * 3600_000).toISOString();
+    const resolvedOriginalPrice = product
+      ? product.price
+      : Number.isFinite(customOriginalPrice) && customOriginalPrice > 0
+        ? customOriginalPrice
+        : Math.round(dealPrice * 1.25);
+
+    const newDeal: typeof flashDeals.$inferInsert = {
+      id: makeId('fd'),
+      storeId: store?.id || product?.storeId || 'platform-official',
+      storeName: store?.name || 'إدارة كنز اليمن',
+      productId: product?.id || `custom-${Date.now().toString(36)}`,
+      title: customTitle || product?.title || 'عرض فلاش حصري',
+      image: customImage || product?.image || '/src/assets/images/hero_yemen_commerce_1794956798825.jpg',
+      originalPrice: resolvedOriginalPrice,
+      dealPrice,
+      allocatedQty,
+      claimedQty: 0,
+      startsAt: nowIso,
+      endsAt: endsIso,
+      active: true,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    try {
+      await sqlDb.insert(flashDeals).values(newDeal);
+      appendAudit(actor.name, actor.role, 'إنشاء عرض فلاش', newDeal.title, 'info');
+      res.status(201).json({ ok: true, flashDeal: newDeal });
+    } catch (err) {
+      console.error('Failed to create flash deal:', err);
+      res.status(500).json({ error: 'تعذر إنشاء عرض الفلاش.' });
+    }
+  });
+
+  // 4g. Delete Flash Deal (Merchant / Admin)
+  app.delete('/api/engagement/flash-deals/:id', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    const dealId = String(req.params.id || '').trim();
+    if (!dealId || !isSqlConfigured()) {
+      res.status(400).json({ error: 'معرف عرض الفلاش غير صالح.' });
+      return;
+    }
+
+    try {
+      const [deal] = await sqlDb
+        .select()
+        .from(flashDeals)
+        .where(eq(flashDeals.id, dealId))
+        .limit(1);
+
+      if (!deal) {
+        res.status(404).json({ error: 'عرض الفلاش غير موجود.' });
+        return;
+      }
+
+      const isAdmin = ['admin', 'staff'].includes(actor.role);
+      const store = db.stores.find((s) => s.id === deal.storeId);
+      const isStoreOwner = store && store.ownerId === actor.id;
+
+      if (!isAdmin && !isStoreOwner) {
+        res.status(403).json({ error: 'غير مصرح لك بحذف هذا العرض.' });
+        return;
+      }
+
+      await sqlDb.delete(flashDeals).where(eq(flashDeals.id, dealId));
+      appendAudit(actor.name, actor.role, 'حذف عرض فلاش', deal.title, 'info');
+      res.json({ ok: true, deletedId: dealId });
+    } catch (err) {
+      console.error('Failed to delete flash deal:', err);
+      res.status(500).json({ error: 'تعذر حذف عرض الفلاش.' });
+    }
+  });
+
+  // 4h. Toggle Flash Deal Active (Merchant / Admin)
+  app.patch('/api/engagement/flash-deals/:id', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    const dealId = String(req.params.id || '').trim();
+    if (!dealId || !isSqlConfigured()) {
+      res.status(400).json({ error: 'معرف عرض الفلاش غير صالح.' });
+      return;
+    }
+
+    try {
+      const [deal] = await sqlDb
+        .select()
+        .from(flashDeals)
+        .where(eq(flashDeals.id, dealId))
+        .limit(1);
+
+      if (!deal) {
+        res.status(404).json({ error: 'عرض الفلاش غير موجود.' });
+        return;
+      }
+
+      const isAdmin = ['admin', 'staff'].includes(actor.role);
+      const store = db.stores.find((s) => s.id === deal.storeId);
+      const isStoreOwner = store && store.ownerId === actor.id;
+
+      if (!isAdmin && !isStoreOwner) {
+        res.status(403).json({ error: 'غير مصرح لك بتعديل هذا العرض.' });
+        return;
+      }
+
+      const nextActive = typeof req.body?.active === 'boolean' ? req.body.active : !deal.active;
+      const nowIso = new Date().toISOString();
+      await sqlDb
+        .update(flashDeals)
+        .set({ active: nextActive, updatedAt: nowIso })
+        .where(eq(flashDeals.id, dealId));
+
+      res.json({ ok: true, flashDeal: { ...deal, active: nextActive, updatedAt: nowIso } });
+    } catch (err) {
+      console.error('Failed to update flash deal:', err);
+      res.status(500).json({ error: 'تعذر تعديل عرض الفلاش.' });
     }
   });
 

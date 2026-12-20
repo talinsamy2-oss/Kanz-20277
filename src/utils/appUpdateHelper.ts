@@ -17,10 +17,29 @@ export interface AppUpdateStatus {
   latestBuildId: string | null;
 }
 
+export interface AutoReloadSafetyInput {
+  targetBuildId?: string | null;
+  attemptedBuildId?: string | null;
+  lastReloadAtMs?: number | null;
+  nowMs?: number;
+  cooldownMs?: number;
+  activeElementTag?: string | null;
+  isContentEditable?: boolean;
+}
+
 function normalizeNonEmpty(value?: string | null): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Normalizes compile-time Vite __KANZ_BUILD_ID__, ignoring 'dev' in local dev mode.
+ */
+export function getCompileTimeBuildId(rawBuildId?: string | null): string | null {
+  const normalized = normalizeNonEmpty(rawBuildId);
+  if (!normalized || normalized === 'dev') return null;
+  return normalized;
 }
 
 /**
@@ -96,4 +115,37 @@ export function evaluateAppUpdateAvailability(input: AppUpdateCheckInput): AppUp
     latestVersion: latestVersion || bootedVersion,
     latestBuildId: latestBuildId || bootedBuildId,
   };
+}
+
+/**
+ * Ensures automatic post-redeploy reloads never loop infinitely and never interrupt
+ * a user actively typing inside an input, textarea, select, or contentEditable field.
+ */
+export function isSafeToAutoReload(input: AutoReloadSafetyInput): boolean {
+  const targetBuild = normalizeNonEmpty(input.targetBuildId);
+  const attemptedBuild = normalizeNonEmpty(input.attemptedBuildId);
+  if (targetBuild && attemptedBuild && targetBuild === attemptedBuild) {
+    return false;
+  }
+
+  const nowMs = typeof input.nowMs === 'number' ? input.nowMs : Date.now();
+  const cooldownMs = typeof input.cooldownMs === 'number' ? input.cooldownMs : 15_000;
+  if (
+    typeof input.lastReloadAtMs === 'number' &&
+    Number.isFinite(input.lastReloadAtMs) &&
+    nowMs - input.lastReloadAtMs < cooldownMs
+  ) {
+    return false;
+  }
+
+  if (input.isContentEditable) {
+    return false;
+  }
+
+  const tag = (input.activeElementTag || '').trim().toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    return false;
+  }
+
+  return true;
 }

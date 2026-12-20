@@ -1010,7 +1010,17 @@ export function confirmDeliveryWithEscrowRelease(params: {
   driverWallet?: DriverWallet;
   deliveryPinInput?: string;
   customerConfirmed?: boolean;
-  actorRole: 'customer' | 'driver' | 'admin' | 'staff' | 'merchant' | 'craftsman';
+  actorRole:
+    | 'customer'
+    | 'driver'
+    | 'admin'
+    | 'staff'
+    | 'merchant'
+    | 'craftsman'
+    | 'hospital'
+    | 'clinic'
+    | 'pharmacy'
+    | 'medical_wholesaler';
   now?: string;
 }): {
   ok: boolean;

@@ -13,6 +13,7 @@ interface GuestAuthSheetProps {
   AuthGatewayComponent: React.ComponentType<{
     governorates: YemenGovernorate[];
     config: CommissionConfig;
+    embedded?: boolean;
     onLoginSuccess: (user: PlatformUser, updatedConfig?: CommissionConfig, token?: string) => void;
     onRegisterSuccess: (user: PlatformUser, token?: string) => void;
   }>;
@@ -44,7 +45,7 @@ export const GuestAuthSheet: React.FC<GuestAuthSheetProps> = ({
   return (
     <div
       dir="rtl"
-      className="fixed inset-0 z-[180] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[180] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="تسجيل الدخول عند الطلب"
@@ -53,21 +54,25 @@ export const GuestAuthSheet: React.FC<GuestAuthSheetProps> = ({
     >
       {showFullGateway ? (
         <div
-          className="relative w-full max-w-5xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-[#0F1419] border border-white/10"
+          className="relative w-full max-w-5xl max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-[#0F1419] border border-white/10 shadow-2xl kanz-safe-bottom"
           onClick={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="العودة للتصفح كضيف"
-            className="sticky top-3 left-3 mr-auto z-20 min-h-[44px] inline-flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white px-4 text-xs font-semibold backdrop-blur-md cursor-pointer m-3"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>العودة للتصفح كضيف</span>
-          </button>
+          <div className="sticky top-0 z-30 flex items-center justify-end px-3 pt-2.5 pb-1 sm:px-4 sm:pt-3 bg-[#0F1419]/90 backdrop-blur-md">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="العودة للتصفح كضيف"
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white px-3.5 text-xs font-semibold cursor-pointer transition-colors"
+            >
+              <X className="w-4 h-4" />
+              <span>إغلاق</span>
+              <ArrowLeft className="w-3.5 h-3.5 hidden sm:inline" />
+            </button>
+          </div>
           <AuthGatewayComponent
             governorates={governorates}
             config={config}
+            embedded
             onLoginSuccess={(user, updatedConfig, token) => {
               onAuthSuccess(user, updatedConfig, token);
             }}

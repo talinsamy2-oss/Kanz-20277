@@ -22,6 +22,7 @@ import {
   sanitizeSafeMediaUrl,
 } from '../utils/siteContentEngine';
 import type { AppSection } from './TopNavbar';
+import { AppManualUpdateControl } from './PWAInstallButton';
 
 interface GlobalAnnouncementBarProps {
   config: CommissionConfig;
@@ -401,6 +402,8 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({
               </a>
             </>
           )}
+          <span aria-hidden="true">·</span>
+          <AppManualUpdateControl mode="footer" />
         </div>
       </div>
 

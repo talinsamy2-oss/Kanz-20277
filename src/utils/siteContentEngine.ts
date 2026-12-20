@@ -6,6 +6,7 @@ import type {
   SiteContentConfig,
   SiteShowcaseSlide,
   SiteTrustStat,
+  TodayPickConfig,
 } from '../types/platform';
 import { sanitizeStorefrontPresentationSettings } from './storefrontLayoutEngine';
 
@@ -132,6 +133,16 @@ export const DEFAULT_SITE_CONTENT: SiteContentConfig = {
       sortOrder: 2,
     },
   ],
+  todayPick: {
+    enabled: true,
+    badgeText: 'مختارات كنز اليوم',
+    productId: '',
+    storeId: '',
+    customTitle: '',
+    customDescription: '',
+    customImage: '',
+    ctaLabel: 'استعرض العرض',
+  },
 };
 
 const VALID_TARGET_SECTIONS: PromoBannerTargetSection[] = [
@@ -460,6 +471,31 @@ export function mergeSiteContent(
       base.realEstateBannerImage
     ),
     promotionalBanners: banners,
+    todayPick: {
+      enabled:
+        typeof partial.todayPick?.enabled === 'boolean'
+          ? partial.todayPick.enabled
+          : base.todayPick?.enabled ?? true,
+      badgeText: cleanOptionalText(
+        partial.todayPick?.badgeText,
+        base.todayPick?.badgeText || 'مختارات كنز اليوم',
+        80
+      ),
+      productId: cleanOptionalText(partial.todayPick?.productId, '', 100),
+      storeId: cleanOptionalText(partial.todayPick?.storeId, '', 100),
+      customTitle: cleanOptionalText(partial.todayPick?.customTitle, '', 180),
+      customDescription: cleanOptionalText(
+        partial.todayPick?.customDescription,
+        '',
+        300
+      ),
+      customImage: sanitizeSafeMediaUrl(partial.todayPick?.customImage, ''),
+      ctaLabel: cleanOptionalText(
+        partial.todayPick?.ctaLabel,
+        base.todayPick?.ctaLabel || 'استعرض العرض',
+        40
+      ),
+    },
   };
 }
 

@@ -84,8 +84,8 @@ export const ReportContentModal: React.FC<ReportContentModalProps> = ({
       dir="rtl"
       data-testid="report-content-modal"
     >
-      <div className="w-full max-w-md bg-white border border-[#E2DFD7] rounded-2xl shadow-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#E2DFD7] flex items-center justify-between gap-2">
+      <div className="w-full max-w-md max-h-[90dvh] flex flex-col bg-white border border-[#E2DFD7] rounded-2xl shadow-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#E2DFD7] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-red-50 text-red-600 flex items-center justify-center">
               <Flag className="w-4 h-4" />
@@ -124,7 +124,7 @@ export const ReportContentModal: React.FC<ReportContentModalProps> = ({
             </button>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0 overscroll-contain kanz-safe-bottom">
             {error && (
               <div className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />

@@ -3,7 +3,7 @@
  * Decoupled from DOM/React/DB so every rule is deterministically unit-testable via `node:test`.
  */
 
-export type GuestAllowedSection = 'storefront' | 'haraj' | 'real_estate';
+export type GuestAllowedSection = 'storefront' | 'haraj' | 'real_estate' | 'healthcare' | 'jobs';
 
 export type ProtectedActionKind =
   | 'checkout'
@@ -27,7 +27,7 @@ export interface PendingGuestAction {
   payload?: Record<string, unknown>;
 }
 
-const GUEST_SECTIONS = new Set<string>(['storefront', 'haraj', 'real_estate']);
+const GUEST_SECTIONS = new Set<string>(['storefront', 'haraj', 'real_estate', 'healthcare', 'jobs']);
 
 export function isSectionAllowedForGuest(section: string): section is GuestAllowedSection {
   return GUEST_SECTIONS.has(section);

@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Flame,
   ImagePlus,
   Layers,
   LayoutTemplate,
@@ -32,13 +33,15 @@ import {
 } from '../../utils/siteContentEngine';
 import { compressImageToDataUrl } from '../../utils/imageHelpers';
 import { MarketplaceLayoutStudio } from './MarketplaceLayoutStudio';
+import { EngagementHubCmsTab } from './EngagementHubCmsTab';
 
 export type CmsSubTab =
   | 'marketplace_styles'
   | 'brand'
   | 'banners'
   | 'auth_slides'
-  | 'interfaces';
+  | 'interfaces'
+  | 'engagement_hub';
 
 interface SiteContentManagerPanelProps {
   config: CommissionConfig;
@@ -358,6 +361,7 @@ export const SiteContentManagerPanel: React.FC<SiteContentManagerPanelProps> = (
             ['banners', `إعلانات وبانرات الواجهات (${draft.promotionalBanners.length})`, <Megaphone className="w-3.5 h-3.5" />],
             ['auth_slides', `واجهة الدخول وسلايدر الصور (${draft.authShowcaseSlides.length})`, <Sparkles className="w-3.5 h-3.5" />],
             ['interfaces', 'عناوين وصور الواجهات الرئيسية', <Monitor className="w-3.5 h-3.5" />],
+            ['engagement_hub', 'مختارات كنز والقصص وعروض الفلاش', <Flame className="w-3.5 h-3.5" />],
           ] as [CmsSubTab, string, React.ReactNode][]
         ).map(([id, label, icon]) => (
           <button
@@ -1784,6 +1788,26 @@ export const SiteContentManagerPanel: React.FC<SiteContentManagerPanelProps> = (
             </div>
           </div>
         </div>
+      )}
+
+      {/* SUBTAB 5: Engagement Hub, Today's Pick, Stories & Flash Deals */}
+      {subTab === 'engagement_hub' && (
+        <EngagementHubCmsTab
+          draft={draft}
+          onUpdateDraft={(patch) => setDraft((prev) => ({ ...prev, ...patch }))}
+          onSave={async () => {
+            await persistDraft(draft, 'تم حفظ ونشر إعدادات مختارات كنز اليوم بنجاح.');
+          }}
+          saving={saving}
+          onStatus={(msg) => {
+            setStatusMsg(msg);
+            setTimeout(() => setStatusMsg(''), 5000);
+          }}
+          onError={(msg) => {
+            setErrorMsg(msg);
+            setTimeout(() => setErrorMsg(''), 6000);
+          }}
+        />
       )}
     </div>
   );

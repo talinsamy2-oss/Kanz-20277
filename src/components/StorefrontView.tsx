@@ -37,6 +37,7 @@ import {
   Columns3,
   LayoutGrid,
   Flag,
+  Box,
 } from 'lucide-react';
 import { formatCategoryLabel, formatStoreName } from '../utils/arabicTextHelper';
 const HERO_IMAGE_URL = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
@@ -151,6 +152,7 @@ import type { AppSection } from './TopNavbar';
 import { notifySystem } from '../utils/systemNotifications';
 import { trackStorefrontEvent } from '../utils/storefrontAnalytics';
 import { BentoEngagementHub } from './engagement/BentoEngagementHub';
+import { ThreeDProductModelViewer } from './ThreeDProductModelViewer';
 
 interface CartEntry {
   product: ProductItem;
@@ -580,6 +582,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [exportSpec, setExportSpec] = useState<PdfDocumentSpec | null>(null);
   const [videoPreviewProduct, setVideoPreviewProduct] = useState<ProductItem | null>(null);
+  const [threeDModalProduct, setThreeDModalProduct] = useState<ProductItem | null>(null);
 
   useEffect(() => {
     if (
@@ -1734,7 +1737,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       <div
         ref={categoriesScrollRef}
         dir="rtl"
-        className="flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overscroll-x-contain snap-x snap-mandatory pb-1 no-scrollbar"
+        className="flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overscroll-x-contain scroll-px-1 snap-x snap-mandatory pb-1 no-scrollbar"
       >
         {/* "All Categories" Card */}
         <button
@@ -2342,6 +2345,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           <BentoEngagementHub
             isGuest={!currentUser}
             gridColumns={gridColumns}
+            todayPick={siteContent.todayPick}
             products={products.map((p) => ({
               id: p.id,
               storeId: p.storeId,
@@ -4393,10 +4397,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           onClick={(e) => {
             if (e.target === e.currentTarget) setVideoPreviewProduct(null);
           }}
-          className="fixed inset-0 z-[70] bg-black/75 flex items-center justify-center p-4"
+          className="fixed inset-0 z-[70] bg-black/75 flex items-center justify-center p-2.5 sm:p-4"
         >
           <div className="bg-white w-full max-w-2xl rounded-2xl border border-[#E2DFD7] max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="px-5 py-3.5 border-b border-[#E2DFD7] flex items-center justify-between gap-3 shrink-0">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-[#E2DFD7] flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <Video className="w-4 h-4 text-[#0E7C5B] shrink-0" />
                 <h3 className="text-sm font-bold text-[#121619] truncate">
@@ -4412,7 +4416,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-4 bg-black flex-1 min-h-0 overflow-y-auto">
+            <div className="p-3 sm:p-4 bg-black flex-1 min-h-0 overflow-y-auto kanz-safe-bottom">
               {extractYouTubeEmbedUrl(videoPreviewProduct.videoUrl) ? (
                 <iframe
                   src={extractYouTubeEmbedUrl(videoPreviewProduct.videoUrl) || undefined}
@@ -4873,14 +4877,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`عرض سريع: ${quickViewProduct.title}`}
-          className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+          className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setQuickViewProduct(null);
             }
           }}
         >
-          <div className="bg-white w-full max-w-2xl rounded-2xl border border-[#E2DFD7] shadow-2xl flex flex-col max-h-[92dvh] overflow-hidden">
+          <div className="bg-white w-full max-w-2xl rounded-t-3xl sm:rounded-2xl border border-[#E2DFD7] shadow-2xl flex flex-col max-h-[92dvh] overflow-hidden">
             {/* Modal Header */}
             <div className="px-4 sm:px-6 py-3.5 border-b border-[#E2DFD7] flex items-center justify-between gap-3 bg-[#FAF9F6] shrink-0">
               <div className="flex items-center gap-2 min-w-0">
@@ -4907,7 +4911,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             </div>
 
             {/* Modal Body */}
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4 kanz-safe-bottom">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                 {/* Enlarged Image Section */}
                 <div className="relative rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] overflow-hidden aspect-4/3 flex items-center justify-center">
@@ -4936,6 +4940,16 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       <span>مشاهدة الفيديو</span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setThreeDModalProduct(quickViewProduct);
+                    }}
+                    className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0E7C5B] text-white text-xs font-bold rounded-lg hover:bg-[#0B6449] shadow-md cursor-pointer"
+                  >
+                    <Box className="w-3.5 h-3.5" />
+                    <span>معاينة ثلاثية الأبعاد (3D)</span>
+                  </button>
                 </div>
 
                 {/* Details Section */}
@@ -5225,6 +5239,16 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           onSubmitReport={onReportContent}
         />
       )}
+      {threeDModalProduct && (
+        <ThreeDProductModelViewer
+          productTitle={threeDModalProduct.title}
+          productPrice={threeDModalProduct.price}
+          category={threeDModalProduct.category}
+          onClose={() => setThreeDModalProduct(null)}
+          onAddToCart={() => addToCart(threeDModalProduct)}
+        />
+      )}
+
       {/* Floating Cart Button symmetrically aligned across from the Live Assistant launcher */}
       <div className="kanz-floating-cart-anchor fixed bottom-[66px] md:bottom-5 right-3 sm:right-5 z-[45] flex items-center">
         <button

@@ -49,7 +49,7 @@ async function startServer() {
     }
   };
 
-  const { app, db, sessionManager, handleLiveAiUpgrade } = createPlatformApp({
+  const { app, db, sessionManager, handleLiveAiUpgrade, serverBuildId } = createPlatformApp({
     onRealtimeEvent: broadcastWsEvent,
   });
   const httpServer = http.createServer(app);
@@ -95,6 +95,7 @@ async function startServer() {
         JSON.stringify({
           type: 'connected',
           authenticated: Boolean(socket.userId),
+          buildId: serverBuildId,
           timestamp: new Date().toISOString(),
         })
       );
@@ -166,9 +167,13 @@ async function startServer() {
             filePath.endsWith('.html') ||
             filePath.endsWith('sw.js') ||
             filePath.endsWith('registerSW.js') ||
-            filePath.endsWith('manifest.webmanifest')
+            filePath.endsWith('manifest.webmanifest') ||
+            filePath.endsWith('build-meta.json') ||
+            path.basename(filePath).startsWith('workbox-')
           ) {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
           } else if (
             filePath.includes(`${path.sep}assets${path.sep}`) &&
             /\.(js|css)$/i.test(filePath)

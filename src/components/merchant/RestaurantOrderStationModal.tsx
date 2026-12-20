@@ -1210,9 +1210,9 @@ export const RestaurantOrderStationModal: React.FC<
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-2xl border border-[#E2DFD7]"
+            className="bg-white rounded-2xl max-w-md w-full max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-[#E2DFD7]"
           >
-            <div className="p-3.5 border-b border-[#E2DFD7] flex items-center justify-between gap-2">
+            <div className="p-3.5 border-b border-[#E2DFD7] flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
                 <h3 className="text-sm font-extrabold text-[#121619] truncate">
                   {previewImageItem.title}
@@ -1226,7 +1226,7 @@ export const RestaurantOrderStationModal: React.FC<
                 type="button"
                 onClick={() => setPreviewImageItem(null)}
                 aria-label="إغلاق المعاينة"
-                className="p-1.5 rounded-lg hover:bg-[#F7F6F2] text-[#4B5563] cursor-pointer"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-[#F7F6F2] text-[#4B5563] shrink-0 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1259,7 +1259,7 @@ export const RestaurantOrderStationModal: React.FC<
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-2xl border border-[#E2DFD7]"
+            className="bg-white rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto shadow-2xl border border-[#E2DFD7]"
           >
             <div className="p-4 sm:p-5 border-b border-[#F2EFE9] flex items-start justify-between gap-3">
               <div className="flex items-start gap-3">
@@ -1284,7 +1284,7 @@ export const RestaurantOrderStationModal: React.FC<
                 disabled={actionInProgressId === confirmCancelOrder.id}
                 onClick={() => setConfirmCancelOrder(null)}
                 aria-label="إغلاق رسالة التأكيد"
-                className="p-1.5 rounded-lg hover:bg-[#F7F6F2] text-[#4B5563] cursor-pointer disabled:opacity-50"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-[#F7F6F2] text-[#4B5563] shrink-0 cursor-pointer disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>

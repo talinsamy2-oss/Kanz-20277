@@ -28,7 +28,7 @@ function notifyAppUpdateAvailable(reason: 'sw' | 'build' | 'version' = 'sw') {
 
 if (typeof window !== 'undefined') {
   if (import.meta.env.PROD) {
-    window.addEventListener('load', () => {
+    const initServiceWorker = () => {
       const updateSW = registerSW({
         immediate: true,
         onNeedRefresh() {
@@ -62,8 +62,10 @@ if (typeof window !== 'undefined') {
               });
             }
           };
-          window.setInterval(checkForUpdates, 60_000);
+          checkForUpdates();
+          window.setInterval(checkForUpdates, 30_000);
           window.addEventListener('online', checkForUpdates);
+          window.addEventListener('focus', checkForUpdates);
           window.addEventListener('pageshow', checkForUpdates);
           document.addEventListener('visibilitychange', () => {
             if (!document.hidden) {
@@ -76,7 +78,13 @@ if (typeof window !== 'undefined') {
       window.__waslaApplySwUpdate = async (reloadPage = true) => {
         await updateSW(reloadPage);
       };
-    });
+    };
+
+    if (document.readyState === 'complete') {
+      initServiceWorker();
+    } else {
+      window.addEventListener('load', initServiceWorker);
+    }
   } else if ('serviceWorker' in navigator) {
     navigator.serviceWorker
       .getRegistrations()
@@ -97,10 +105,31 @@ if (typeof window !== 'undefined' && import.meta.env.PROD && 'serviceWorker' in 
 
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadControllerAtBoot || refreshingForSwUpdate) return;
-    // Reload automatically only when the user explicitly tapped "تنزيل التحديثات".
-    // Otherwise let the conditional update button stay visible until the user chooses to update.
-    if (window.__waslaUserRequestedUpdate) {
+    const active = document.activeElement as HTMLElement | null;
+    const activeTag = (active?.tagName || '').toUpperCase();
+    const isTyping =
+      Boolean(active?.isContentEditable) ||
+      activeTag === 'INPUT' ||
+      activeTag === 'TEXTAREA' ||
+      activeTag === 'SELECT';
+
+    let lastReloadAtMs: number | null = null;
+    try {
+      const tsRaw = window.sessionStorage.getItem('kanz_auto_update_ts');
+      const ts = tsRaw ? Number.parseInt(tsRaw, 10) : NaN;
+      if (Number.isFinite(ts)) lastReloadAtMs = ts;
+    } catch {
+      // Ignore storage access errors
+    }
+
+    const inCooldown = lastReloadAtMs !== null && Date.now() - lastReloadAtMs < 15_000;
+    if (window.__waslaUserRequestedUpdate || (!isTyping && !inCooldown)) {
       refreshingForSwUpdate = true;
+      try {
+        window.sessionStorage.setItem('kanz_auto_update_ts', String(Date.now()));
+      } catch {
+        // Ignore storage errors
+      }
       window.location.reload();
     } else {
       notifyAppUpdateAvailable('sw');

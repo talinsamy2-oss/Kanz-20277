@@ -3,7 +3,26 @@ export type UserRole =
   | 'driver'
   | 'merchant'
   | 'craftsman'
+  | 'hospital'
+  | 'clinic'
+  | 'pharmacy'
+  | 'medical_wholesaler'
   | 'staff'
+  | 'admin';
+
+export type PlatformSectionId =
+  | 'storefront'
+  | 'transport'
+  | 'haraj'
+  | 'real_estate'
+  | 'healthcare'
+  | 'jobs'
+  | 'tracking'
+  | 'driver'
+  | 'merchant'
+  | 'business'
+  | 'craftsman'
+  | 'medical'
   | 'admin';
 
 export type PermissionKey =
@@ -12,7 +31,12 @@ export type PermissionKey =
   | 'track_orders'
   | 'driver_portal'
   | 'merchant_portal'
+  | 'business_erp'
   | 'craftsman_portal'
+  | 'medical_portal'
+  | 'healthcare_directory'
+  | 'jobs_board'
+  | 'jobs_post'
   | 'admin_dashboard'
   | 'manage_commissions'
   | 'manage_staff_rbac'
@@ -21,6 +45,8 @@ export type PermissionKey =
   | 'manage_locations'
   | 'manage_catalog'
   | 'manage_merchant_categories'
+  | 'manage_moderation'
+  | 'manage_ai_settings'
   | 'manage_security'
   | 'edit_own_profile'
   | 'edit_any_user'
@@ -352,6 +378,18 @@ export interface PlatformUser {
   craftWarrantyDays?: number;
   craftWorkingHours?: string;
   craftEmergencyAvailable?: boolean;
+  medicalEntityName?: string;
+  medicalLicenseNumber?: string;
+  medicalDirectorName?: string;
+  medicalLicenseExpiry?: string;
+  medicalDocs?: {
+    commercialRegisterPhoto?: string;
+    healthMinistryLicensePhoto?: string;
+    practicePermitPhoto?: string;
+    ownerNationalIdPhoto?: string;
+  };
+  medicalSubscriptionStatus?: 'pending_docs' | 'under_review' | 'approved' | 'rejected';
+  medicalVerificationNote?: string;
   isVerified?: boolean;
   rating: number;
   warningsCount?: number;
@@ -870,6 +908,18 @@ export interface SiteContentConfig {
   realEstateSubtitle: string;
   realEstateBannerImage: string;
   promotionalBanners: InterfacePromoBanner[];
+  todayPick?: TodayPickConfig;
+}
+
+export interface TodayPickConfig {
+  enabled: boolean;
+  badgeText: string;
+  productId?: string;
+  storeId?: string;
+  customTitle?: string;
+  customDescription?: string;
+  customImage?: string;
+  ctaLabel?: string;
 }
 
 export type GeminiPrebuiltVoiceName =
@@ -963,6 +1013,7 @@ export interface CommissionConfig {
   realEstateListingFee?: number;
   realEstateAdDurationDays?: number;
   realEstatePermissionSeeded?: boolean;
+  granularPermissionsV2Seeded?: boolean;
   taxVatPercent?: number;
   paymentMethods?: CustomPaymentMethod[];
   siteContent?: SiteContentConfig;
@@ -1280,7 +1331,6 @@ export interface BusinessExpense {
 
 export type BusinessOfferStatus =
   | 'draft'
-  | 'scheduled'
   | 'active'
   | 'paused'
   | 'expired'
@@ -1301,7 +1351,6 @@ export interface BusinessOffer {
   endsAt: string;
   status: BusinessOfferStatus;
   publishedToStorefront: boolean;
-  isFlashDeal?: boolean;
   terms?: string;
   createdByUserId: string;
   createdAt: string;

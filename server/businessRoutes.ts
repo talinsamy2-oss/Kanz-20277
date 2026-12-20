@@ -1,5 +1,4 @@
 import type express from 'express';
-import { and, desc, eq } from 'drizzle-orm';
 import type {
   BusinessAuditEntry,
   BusinessContact,
@@ -63,8 +62,6 @@ import { normalizeBarcode, upsertBarcodeCatalogItem } from '../src/utils/catalog
 import { getDefaultPermissionsForRole } from '../src/utils/permissions';
 import { sanitizeWhatsAppGroupUrl } from '../src/utils/whatsappCatalogImport';
 import { hashPassword, validateStrongPassword } from './security';
-import { db as sqlDb, isSqlConfigured } from '../src/db/index';
-import { merchantStories } from '../src/db/schema';
 
 export interface BusinessRouteDeps {
   app: express.Express;
@@ -2941,129 +2938,6 @@ export function registerBusinessRoutes(deps: BusinessRouteDeps) {
     res.json({ summary });
   });
 
-  app.get('/api/business/:storeId/stories', async (req, res) => {
-    const access = resolveStoreAccess(
-      req,
-      res,
-      req.params.storeId,
-      'manage_offers'
-    );
-    if (!access) return;
-    if (!isSqlConfigured()) {
-      res.status(503).json({ error: 'خدمة القصص غير متاحة حالياً؛ تحقق من اتصال قاعدة البيانات.' });
-      return;
-    }
-    try {
-      const stories = await sqlDb
-        .select()
-        .from(merchantStories)
-        .where(eq(merchantStories.storeId, access.store.id))
-        .orderBy(desc(merchantStories.createdAt))
-        .limit(40);
-      res.json({ stories });
-    } catch {
-      res.status(503).json({ error: 'تعذر تحميل قصص المتجر حالياً.' });
-    }
-  });
-
-  app.post('/api/business/:storeId/stories', async (req, res) => {
-    const access = resolveStoreAccess(
-      req,
-      res,
-      req.params.storeId,
-      'manage_offers'
-    );
-    if (!access) return;
-    if (!isSqlConfigured()) {
-      res.status(503).json({ error: 'خدمة القصص غير متاحة حالياً؛ تحقق من اتصال قاعدة البيانات.' });
-      return;
-    }
-
-    const caption = String(req.body?.caption || '').trim().slice(0, 180);
-    const mediaUrl = String(req.body?.mediaUrl || '').trim();
-    const mediaType = req.body?.mediaType === 'video' ? 'video' : 'image';
-    const productId = String(req.body?.productId || '').trim();
-    const product = productId
-      ? db.products.find((item) => item.id === productId && item.storeId === access.store.id)
-      : undefined;
-    const safeMediaUrl = /^\/api\/media\/generated\/[A-Za-z0-9._-]+\.(?:jpg|jpeg|png|webp|mp4|webm|mov)$/i.test(mediaUrl);
-    if (!caption || !safeMediaUrl) {
-      res.status(400).json({ error: 'أضف وصفاً للقصة وارفع صورة أو فيديو من جهازك.' });
-      return;
-    }
-    if (productId && !product) {
-      res.status(400).json({ error: 'المنتج المرتبط لا يتبع هذا المتجر.' });
-      return;
-    }
-    if ((mediaType === 'video') !== /\.(?:mp4|webm|mov)$/i.test(mediaUrl)) {
-      res.status(400).json({ error: 'نوع الوسيط لا يتوافق مع الملف المرفوع.' });
-      return;
-    }
-
-    const durationHours = Math.min(168, Math.max(6, Math.floor(Number(req.body?.durationHours) || 24)));
-    const createdAt = new Date().toISOString();
-    const story: typeof merchantStories.$inferInsert = {
-      id: `story-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      authorUserId: access.actor.id,
-      storeId: access.store.id,
-      authorName: access.store.name,
-      authorAvatar: access.store.image || null,
-      mediaType,
-      mediaUrl,
-      caption,
-      ctaLabel: String(req.body?.ctaLabel || 'استعرض المتجر').trim().slice(0, 40) || 'استعرض المتجر',
-      linkedEntityType: product ? 'product' : 'store',
-      linkedEntityId: product?.id || access.store.id,
-      viewsCount: 0,
-      likesCount: 0,
-      active: true,
-      expiresAt: new Date(Date.now() + durationHours * 3600_000).toISOString(),
-      createdAt,
-    };
-
-    try {
-      await sqlDb.insert(merchantStories).values(story);
-      res.status(201).json({ story });
-    } catch {
-      res.status(503).json({ error: 'تعذر حفظ القصة؛ أعد المحاولة بعد التحقق من قاعدة البيانات.' });
-    }
-  });
-
-  app.patch('/api/business/:storeId/stories/:storyId', async (req, res) => {
-    const access = resolveStoreAccess(
-      req,
-      res,
-      req.params.storeId,
-      'manage_offers'
-    );
-    if (!access) return;
-    if (!isSqlConfigured()) {
-      res.status(503).json({ error: 'خدمة القصص غير متاحة حالياً؛ تحقق من اتصال قاعدة البيانات.' });
-      return;
-    }
-    if (typeof req.body?.active !== 'boolean') {
-      res.status(400).json({ error: 'حالة أرشفة القصة غير صالحة.' });
-      return;
-    }
-    try {
-      const [story] = await sqlDb
-        .update(merchantStories)
-        .set({ active: req.body.active })
-        .where(and(
-          eq(merchantStories.id, req.params.storyId),
-          eq(merchantStories.storeId, access.store.id)
-        ))
-        .returning();
-      if (!story) {
-        res.status(404).json({ error: 'القصة غير موجودة في هذا المتجر.' });
-        return;
-      }
-      res.json({ story });
-    } catch {
-      res.status(503).json({ error: 'تعذر تحديث حالة القصة حالياً.' });
-    }
-  });
-
   // Phase 2: Promotional Offers backed by unified store inventory
   app.post('/api/business/:storeId/offers', async (req, res) => {
     const access = resolveStoreAccess(
@@ -3085,7 +2959,6 @@ export function registerBusinessRoutes(deps: BusinessRouteDeps) {
         startsAt,
         endsAt,
         publishedToStorefront,
-        isFlashDeal,
         terms,
       } = req.body as Partial<BusinessOffer>;
 
@@ -3153,7 +3026,6 @@ export function registerBusinessRoutes(deps: BusinessRouteDeps) {
         endsAt: eAt,
         status: publishedToStorefront ? 'active' : 'draft',
         publishedToStorefront: Boolean(publishedToStorefront),
-        isFlashDeal: Boolean(isFlashDeal),
         terms: terms?.trim() || undefined,
         createdByUserId: actor.id,
         createdAt: now,
@@ -3217,7 +3089,6 @@ export function registerBusinessRoutes(deps: BusinessRouteDeps) {
         endsAt,
         terms,
         publishedToStorefront,
-        isFlashDeal,
         status,
       } = req.body as Partial<BusinessOffer>;
       const product = db.products.find((p) => p.id === offer.productId);
@@ -3288,7 +3159,6 @@ export function registerBusinessRoutes(deps: BusinessRouteDeps) {
         offer.publishedToStorefront = publishedToStorefront;
         offer.status = publishedToStorefront ? 'active' : 'paused';
       }
-      if (typeof isFlashDeal === 'boolean') offer.isFlashDeal = isFlashDeal;
       if (status) {
         if (status === 'active' && Date.parse(offer.endsAt) <= Date.now()) {
           res.status(400).json({

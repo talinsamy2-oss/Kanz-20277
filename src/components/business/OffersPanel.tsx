@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Eye, EyeOff, Film, MessageCircle, Pause, Pencil, Play, Plus, Tag, X } from 'lucide-react';
+import { Eye, EyeOff, Film, Flame, MessageCircle, Pause, Pencil, Play, Plus, Tag, X } from 'lucide-react';
 import type { BusinessOffer } from '../../types/platform';
 import { evaluateOfferEffectiveStatus } from '../../utils/businessEngine';
 import { formatYER } from '../../utils/commissionEngine';
 import { ProductAiMediaStudioModal } from '../media/ProductAiMediaStudioModal';
 import { WhatsAppGroupSyncModal } from '../media/WhatsAppGroupSyncModal';
+import { MerchantStoriesAndDeals } from './MerchantStoriesAndDeals';
 import type { BusinessCommonProps } from './businessTypes';
 
 const OFFER_STATUS_LABELS: Record<BusinessOffer['status'], string> = {
   draft: 'مسودة (غير منشور)',
-  scheduled: 'مجدول (لم يبدأ بعد)',
   active: 'نشط ومنشور',
   paused: 'متوقف مؤقتاً',
   expired: 'منتهي المدة',
@@ -78,6 +78,7 @@ export const OffersPanel: React.FC<BusinessCommonProps> = ({
   const [whatsappSyncOpen, setWhatsappSyncOpen] = useState(false);
   const [whatsappSyncTab, setWhatsappSyncTab] = useState<'import' | 'export'>('export');
   const [creativeStudioOpen, setCreativeStudioOpen] = useState(false);
+  const [activeOffersTab, setActiveOffersTab] = useState<'store_offers' | 'stories_and_deals'>('store_offers');
 
   useEffect(() => {
     if (!productId && physicalProducts[0]) {
@@ -220,11 +221,55 @@ export const OffersPanel: React.FC<BusinessCommonProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-      <form
-        onSubmit={handleCreateOffer}
-        className="lg:col-span-5 bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4"
-      >
+    <div className="space-y-5" dir="rtl">
+      {/* Top Switcher: Store Offers vs Stories & Flash Deals */}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-2 bg-white border border-[#E2DFD7] rounded-2xl">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveOffersTab('store_offers')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+              activeOffersTab === 'store_offers'
+                ? 'bg-[#0E7C5B] text-white shadow-sm'
+                : 'text-stone-600 hover:text-stone-900 hover:bg-stone-100'
+            }`}
+          >
+            <Tag className="w-4 h-4" />
+            <span>عروض المتجر والمخزون ({offers.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveOffersTab('stories_and_deals')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+              activeOffersTab === 'stories_and_deals'
+                ? 'bg-amber-600 text-white shadow-sm'
+                : 'text-stone-600 hover:text-stone-900 hover:bg-stone-100'
+            }`}
+          >
+            <Flame className="w-4 h-4" />
+            <span>القصص الحية وعروض الفلاش</span>
+            <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+              جديد
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {activeOffersTab === 'stories_and_deals' ? (
+        <MerchantStoriesAndDeals
+          store={store}
+          products={physicalProducts}
+          onApiRequest={onApiRequest}
+          onSuccessToast={onSuccessToast}
+          onErrorToast={onErrorToast}
+        />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <form
+            onSubmit={handleCreateOffer}
+            className="lg:col-span-5 bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4"
+          >
         <h2 className="text-base font-bold text-[#121619] flex items-center gap-2 border-b border-[#E2DFD7] pb-3">
           <Tag className="w-5 h-5 text-[#0E7C5B]" />
           <span>إنشاء عرض ترويجي مرتبط بالمخزون</span>
@@ -520,6 +565,8 @@ export const OffersPanel: React.FC<BusinessCommonProps> = ({
           )}
         </div>
       </div>
+    </div>
+  )}
 
       {editingOffer && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">

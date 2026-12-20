@@ -151,6 +151,19 @@ test('Security Integration Suite: Auth, RBAC, State Scoping, Wallet Escrow, OTP,
   });
   assert.equal(secondBootRes.status, 403);
 
+  const bootStatus2 = await fetch(`${ctx.baseUrl}/api/auth/bootstrap-status`);
+  const bootJson2 = (await bootStatus2.json()) as {
+    needsAdminBootstrap: boolean;
+    adminIdentifierHint?: string;
+  };
+  assert.equal(bootJson2.needsAdminBootstrap, false);
+  assert.equal(bootJson2.adminIdentifierHint, undefined);
+
+  const unauthResetBootRes = await fetch(`${ctx.baseUrl}/api/auth/reset-bootstrap`, {
+    method: 'POST',
+  });
+  assert.equal(unauthResetBootRes.status, 401);
+
   // 4. Server-side Firebase ID token verification
   const badFbRes = await fetch(`${ctx.baseUrl}/api/auth/firebase-login`, {
     method: 'POST',

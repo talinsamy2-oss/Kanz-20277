@@ -24,6 +24,18 @@
       "shortName": "التتبع",
       "url": "/?track=",
       "chosenIconUrl": "https://ais-pre-mwuo763yag756raxdwqw72-1012547033472.europe-west2.run.app/pwa-192x192.png"
+    },
+    {
+      "name": "المستشفيات والعيادات",
+      "shortName": "الصحة",
+      "url": "/?section=healthcare",
+      "chosenIconUrl": "https://ais-pre-mwuo763yag756raxdwqw72-1012547033472.europe-west2.run.app/pwa-192x192.png"
+    },
+    {
+      "name": "الوظائف",
+      "shortName": "الوظائف",
+      "url": "/?section=jobs",
+      "chosenIconUrl": "https://ais-pre-mwuo763yag756raxdwqw72-1012547033472.europe-west2.run.app/pwa-192x192.png"
     }
   ],
   "generatorApp": "bubblewrap-cli",

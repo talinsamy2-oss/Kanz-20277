@@ -1,5 +1,6 @@
 import React from 'react';
 import { notifySystem } from '../utils/systemNotifications';
+import { applyAppUpdate } from '../hooks/usePWAInstall';
 
 interface Props {
   children: React.ReactNode;
@@ -31,7 +32,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
       const reloaded = window.sessionStorage.getItem('kanz_err_chunk_reloaded');
       if (!reloaded) {
         window.sessionStorage.setItem('kanz_err_chunk_reloaded', '1');
-        window.location.reload();
+        void applyAppUpdate();
       }
       return;
     }
@@ -72,12 +73,16 @@ export class ErrorBoundary extends React.Component<Props, State> {
               onClick={() => {
                 if (typeof window !== 'undefined') {
                   window.sessionStorage.removeItem('kanz_err_chunk_reloaded');
-                  window.location.reload();
+                  if (isChunkError) {
+                    void applyAppUpdate();
+                  } else {
+                    window.location.reload();
+                  }
                 }
               }}
               className="px-5 py-2.5 bg-[#0E7C5B] text-white text-sm font-medium rounded-lg hover:bg-[#0B6449] transition-colors cursor-pointer"
             >
-              إعادة تحميل المنصة
+              {isChunkError ? 'تحديث إلى أحدث نسخة' : 'إعادة تحميل المنصة'}
             </button>
           </div>
         </div>

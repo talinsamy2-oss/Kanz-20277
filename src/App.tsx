@@ -68,6 +68,10 @@ import {
   saveCurrencyPreference,
 } from './utils/currencyEngine';
 import { canUserEnterApp, hasPermission } from './utils/permissions';
+import {
+  canUserAccessSection,
+  resolveDefaultSectionForUser,
+} from './utils/roleArchitecture';
 import { clearSavedLogin } from './utils/authPersistence';
 import {
   preserveStableReference,
@@ -108,7 +112,7 @@ import { type AppSection } from './components/TopNavbar';
 import { AppWorkspaceShell } from './components/AppWorkspaceShell';
 import { notifySystem } from './utils/systemNotifications';
 import { MobileBottomNav } from './components/MobileBottomNav';
-import { OfflineIndicator } from './components/PWAInstallButton';
+import { AppAutoUpdateWatcher, OfflineIndicator } from './components/PWAInstallButton';
 import { GlobalAnnouncementBar, SiteFooter } from './components/SiteChromeBanners';
 import { useAppSync } from './hooks/useAppSync';
 import {
@@ -123,10 +127,13 @@ import {
   LazyHarajMarketplaceView,
   LazyKanzAICompanion,
   LazyMerchantPortalView,
+  LazyMedicalPortalView,
   LazyOrderTrackingView,
   LazyPendingApprovalView,
   LazyPlatformEnhancementsModal,
   LazyRealEstateView,
+  LazyHealthcareView,
+  LazyJobsView,
   LazyStoreNotificationPrefsModal,
   LazyStorefrontView,
   LazyWaslaBusinessView,
@@ -260,14 +267,7 @@ const EMPTY_PLATFORM_STATE: PlatformState = {
 };
 
 function defaultSectionForUser(user: PlatformUser | null): AppSection {
-  if (!user) return 'storefront';
-  if (hasPermission(user, 'admin_dashboard')) return 'admin';
-  if (hasPermission(user, 'driver_portal')) return 'driver';
-  if (hasPermission(user, 'craftsman_portal') || user.role === 'craftsman') {
-    return 'craftsman';
-  }
-  if (hasPermission(user, 'merchant_portal')) return 'merchant';
-  return 'storefront';
+  return resolveDefaultSectionForUser(user);
 }
 
 function canAccessSection(
@@ -275,23 +275,7 @@ function canAccessSection(
   section: AppSection,
   hasBusinessAccess = false
 ): boolean {
-  if (section === 'storefront') return hasPermission(user, 'view_storefront');
-  if (section === 'transport') return hasPermission(user, 'direct_transport');
-  if (section === 'haraj') return hasPermission(user, 'haraj_market');
-  if (section === 'real_estate') {
-    return hasPermission(user, 'real_estate_market');
-  }
-  if (section === 'tracking') return hasPermission(user, 'track_orders');
-  if (section === 'driver') return hasPermission(user, 'driver_portal');
-  if (section === 'craftsman') {
-    return (
-      hasPermission(user, 'craftsman_portal') || user?.role === 'craftsman'
-    );
-  }
-  if (section === 'merchant') return hasPermission(user, 'merchant_portal');
-  if (section === 'business') return hasBusinessAccess;
-  if (section === 'admin') return hasPermission(user, 'admin_dashboard');
-  return true;
+  return canUserAccessSection(user, section, hasBusinessAccess);
 }
 
 export default function App() {
@@ -585,10 +569,27 @@ export default function App() {
           headers.set('If-None-Match', cachedEtag);
         }
 
-        const res = await fetch(url, {
-          credentials: 'include',
-          headers,
-        });
+        let res: Response | null = null;
+        let fetchErr: unknown = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            res = await fetch(url, {
+              credentials: 'include',
+              headers,
+            });
+            break;
+          } catch (e) {
+            fetchErr = e;
+            if (attempt < 2) {
+              await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+            }
+          }
+        }
+        if (!res) {
+          if (fetchErr) throw fetchErr;
+          return;
+        }
+
         if (res.status === 401) {
           sessionTokenRef.current = null;
           syncSessionTokenStorage(null);
@@ -678,7 +679,16 @@ export default function App() {
           });
         }
       } catch (err) {
-        console.error('Failed to load platform state:', err);
+        if (
+          err instanceof TypeError &&
+          (err.message.includes('fetch') ||
+            err.message.includes('Failed to fetch') ||
+            err.message.includes('network'))
+        ) {
+          console.warn('Network unavailable while fetching platform state, preserving local cache state.');
+        } else {
+          console.error('Failed to load platform state:', err);
+        }
       } finally {
         setLoading(false);
       }
@@ -1894,6 +1904,7 @@ export default function App() {
   const handleAddStaff = async (payload: {
     name: string;
     phone: string;
+    password?: string;
     staffTitle: string;
     governorate: string;
     district: string;
@@ -2484,6 +2495,7 @@ export default function App() {
             AuthGatewayComponent={LazyAuthGatewayView}
           />
         </Suspense>
+        <AppAutoUpdateWatcher enableGuestStream />
         <OfflineIndicator />
       </>
     );
@@ -2508,6 +2520,7 @@ export default function App() {
             }}
           />
         </Suspense>
+        <AppAutoUpdateWatcher enableGuestStream />
         <OfflineIndicator />
       </>
     );
@@ -2515,8 +2528,9 @@ export default function App() {
 
   const hasBusinessAccess = Boolean(
     currentUser &&
-      ((hasPermission(currentUser, 'merchant_portal') &&
-        currentUser.role !== 'craftsman') ||
+      (hasPermission(currentUser, 'business_erp') ||
+        (hasPermission(currentUser, 'merchant_portal') &&
+          currentUser.role !== 'craftsman') ||
         (state.storeMemberships && state.storeMemberships.length > 0) ||
         hasPermission(currentUser, 'admin_dashboard'))
   );
@@ -2808,6 +2822,22 @@ export default function App() {
               />
             )}
 
+            {activeSection === 'healthcare' && (
+              <LazyHealthcareView
+                currentUser={currentUser}
+                governorates={state.governorates}
+                onOpenAuth={() => setAuthModalOpen(true)}
+              />
+            )}
+
+            {activeSection === 'jobs' && (
+              <LazyJobsView
+                currentUser={currentUser}
+                governorates={state.governorates}
+                onOpenAuth={() => setAuthModalOpen(true)}
+              />
+            )}
+
             {activeSection === 'tracking' && (
               <LazyOrderTrackingView
                 orders={state.orders}
@@ -2889,6 +2919,14 @@ export default function App() {
                 onWithdrawPayout={handleWithdrawPayout}
                 activeCurrency={activeCurrency}
                 onChangeCurrency={handleChangeCurrency}
+              />
+            )}
+
+            {activeSection === 'medical' && (
+              <LazyMedicalPortalView
+                currentUser={currentUser}
+                governorates={state.governorates}
+                onNavigateSection={(sec: AppSection) => setActiveSection(sec)}
               />
             )}
 
@@ -3046,6 +3084,7 @@ export default function App() {
         />
       )}
 
+      <AppAutoUpdateWatcher />
       <OfflineIndicator />
 
       <Suspense fallback={null}>
@@ -3143,6 +3182,8 @@ export default function App() {
             paymentMethods={state.config.paymentMethods}
             liteMode={liteMode}
             onToggleLiteMode={() => setLiteMode((v) => !v)}
+            hasBusinessAccess={hasBusinessAccess}
+            onNavigateSection={(sec: AppSection) => setActiveSection(sec)}
             supportNumber={state.config.supportWhatsappNumber}
             onUpdateProfile={handleUpdateProfile}
             onTopupWallet={handleTopupWallet}

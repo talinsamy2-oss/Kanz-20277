@@ -32,7 +32,6 @@ export type BusinessTabId =
   | 'finance'
   | 'vouchers'
   | 'offers'
-  | 'campaigns'
   | 'wholesale'
   | 'manager';
 

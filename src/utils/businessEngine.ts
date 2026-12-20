@@ -648,10 +648,6 @@ export function evaluateOfferEffectiveStatus(
   if (Number.isFinite(endsMs) && nowMs > endsMs) {
     return 'expired';
   }
-  const startsMs = Date.parse(offer.startsAt);
-  if (Number.isFinite(startsMs) && nowMs < startsMs) {
-    return 'scheduled';
-  }
   const remainingOfferQuota = offer.maxQuantity - offer.soldQuantity;
   if (remainingOfferQuota <= 0) {
     return 'depleted';

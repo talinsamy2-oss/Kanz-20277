@@ -5,88 +5,22 @@ import type {
   StoreVendor,
   UserRole,
 } from '../types/platform';
+import {
+  ALL_PERMISSIONS,
+  ALL_PERMISSION_LABELS,
+  DEFAULT_ROLE_PERMISSIONS,
+  sanitizePermissionList,
+} from './roleArchitecture';
 
-export const ALL_PERMISSION_LABELS: Record<PermissionKey, string> = {
-  view_storefront: 'تصفح السوق والمتاجر',
-  place_orders: 'إنشاء الطلبات والدفع',
-  track_orders: 'تتبع الطلبات والدردشة',
-  driver_portal: 'بوابة السائق وقبول الطلبات',
-  merchant_portal: 'بوابة التاجر وإدارة الأصناف',
-  craftsman_portal: 'بوابة أصحاب المهن والفنيين',
-  admin_dashboard: 'دخول لوحة التحكم الإدارية',
-  manage_commissions: 'تعديل نسب العمولات والتسعير',
-  manage_staff_rbac: 'إدارة الموظفين وتوزيع الصلاحيات',
-  approve_accounts: 'اعتماد وتجميد الحسابات',
-  manage_finance_wallets: 'إدارة المالية والمحافظ والتحويلات',
-  manage_locations: 'إدارة المحافظات والمديريات',
-  manage_catalog: 'تعديل ومراقبة المتاجر والمنتجات',
-  manage_merchant_categories: 'إضافة أقسام رئيسية وفرعية جديدة للتاجر',
-  manage_security: 'سياسات الأمان وسجل المراقبة',
-  edit_own_profile: 'تعديل البيانات الشخصية والمحفظة',
-  edit_any_user: 'تعديل بيانات أي مستخدم بالنظام',
-  direct_transport: 'خدمة التوصيل المباشر والشحن',
-  haraj_market: 'سوق حراج العملاء (مستخدم وجديد)',
-  real_estate_market: 'عقارات وإيجارات (شقق ومحلات ومزارع)',
-};
-
-export const ALL_PERMISSIONS = Object.keys(
-  ALL_PERMISSION_LABELS
-) as PermissionKey[];
-
-const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, PermissionKey[]> = {
-  customer: [
-    'view_storefront',
-    'place_orders',
-    'track_orders',
-    'direct_transport',
-    'haraj_market',
-    'real_estate_market',
-    'edit_own_profile',
-  ],
-  driver: [
-    'driver_portal',
-    'track_orders',
-    'direct_transport',
-    'haraj_market',
-    'real_estate_market',
-    'edit_own_profile',
-  ],
-  merchant: [
-    'merchant_portal',
-    'manage_merchant_categories',
-    'direct_transport',
-    'haraj_market',
-    'real_estate_market',
-    'edit_own_profile',
-  ],
-  craftsman: [
-    'craftsman_portal',
-    'merchant_portal',
-    'manage_merchant_categories',
-    'track_orders',
-    'direct_transport',
-    'haraj_market',
-    'real_estate_market',
-    'edit_own_profile',
-  ],
-  staff: [
-    'admin_dashboard',
-    'approve_accounts',
-    'manage_finance_wallets',
-    'manage_catalog',
-    'real_estate_market',
-    'edit_own_profile',
-  ],
-  admin: ALL_PERMISSIONS,
-};
+export { ALL_PERMISSIONS, ALL_PERMISSION_LABELS };
 
 export function getDefaultPermissionsForRole(
   role: UserRole,
   roleEntryOverrides?: Partial<Record<UserRole, PermissionKey[]>>
 ): PermissionKey[] {
-  const override = roleEntryOverrides?.[role];
-  if (Array.isArray(override) && override.length > 0 && role !== 'admin') {
-    return [...override];
+  const override = sanitizePermissionList(roleEntryOverrides?.[role]);
+  if (override.length > 0 && role !== 'admin') {
+    return override;
   }
   return [...(DEFAULT_ROLE_PERMISSIONS[role] || DEFAULT_ROLE_PERMISSIONS.customer)];
 }
@@ -152,7 +86,12 @@ export function getVisibleOrdersForUser(
           o.paymentVerificationStatus !== 'rejected')
     );
   }
-  if (user.role === 'merchant' || user.role === 'craftsman') {
+  if (
+    user.role === 'merchant' ||
+    user.role === 'craftsman' ||
+    user.role === 'pharmacy' ||
+    user.role === 'medical_wholesaler'
+  ) {
     const ownedStoreIds = new Set(
       stores.filter((s) => s.ownerId === user.id).map((s) => s.id)
     );
@@ -182,7 +121,12 @@ export function canEditOrderAsRole(
         (order.status === 'awaiting_driver' || order.status === 'merchant_confirmed'))
     );
   }
-  if (user.role === 'merchant' || user.role === 'craftsman') {
+  if (
+    user.role === 'merchant' ||
+    user.role === 'craftsman' ||
+    user.role === 'pharmacy' ||
+    user.role === 'medical_wholesaler'
+  ) {
     return (
       stores.some((s) => s.id === order.storeId && s.ownerId === user.id) ||
       order.sellerUserId === user.id

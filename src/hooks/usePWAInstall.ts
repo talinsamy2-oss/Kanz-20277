@@ -1,14 +1,30 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   evaluateAppUpdateAvailability,
+  getCompileTimeBuildId,
+  isSafeToAutoReload,
   type AppUpdateStatus,
   type AppVersionSnapshot,
 } from '../utils/appUpdateHelper';
+import { KANZ_APK_VERSION } from '../utils/apkHelper';
 
-const POLL_INTERVAL_MS = 60_000;
+const POLL_INTERVAL_MS = 30_000;
 export const APP_UPDATE_EVENT = 'kanz:app-update-available';
 
-let cachedBootVersion: AppVersionSnapshot | null = null;
+const AUTO_UPDATE_BUILD_KEY = 'kanz_auto_update_build';
+const AUTO_UPDATE_TS_KEY = 'kanz_auto_update_ts';
+
+const compiledBuildId = getCompileTimeBuildId(
+  typeof __KANZ_BUILD_ID__ !== 'undefined' ? __KANZ_BUILD_ID__ : null
+);
+
+let cachedBootVersion: AppVersionSnapshot | null = compiledBuildId
+  ? {
+      buildId: compiledBuildId,
+      appVersion: KANZ_APK_VERSION,
+      revision: null,
+    }
+  : null;
 
 export interface TriggerUpdateCheckResult {
   revision?: number;
@@ -18,23 +34,88 @@ export interface TriggerUpdateCheckResult {
   updateAvailable: boolean;
 }
 
+export function readAutoReloadGuardState(): {
+  attemptedBuildId: string | null;
+  lastReloadAtMs: number | null;
+} {
+  if (typeof window === 'undefined') {
+    return { attemptedBuildId: null, lastReloadAtMs: null };
+  }
+  try {
+    const attemptedBuildId = window.sessionStorage.getItem(AUTO_UPDATE_BUILD_KEY);
+    const tsRaw = window.sessionStorage.getItem(AUTO_UPDATE_TS_KEY);
+    const ts = tsRaw ? Number.parseInt(tsRaw, 10) : NaN;
+    return {
+      attemptedBuildId: attemptedBuildId || null,
+      lastReloadAtMs: Number.isFinite(ts) ? ts : null,
+    };
+  } catch {
+    return { attemptedBuildId: null, lastReloadAtMs: null };
+  }
+}
+
+export function markAutoReloadAttempted(targetBuildId?: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (targetBuildId && targetBuildId.trim()) {
+      window.sessionStorage.setItem(AUTO_UPDATE_BUILD_KEY, targetBuildId.trim());
+    }
+    window.sessionStorage.setItem(AUTO_UPDATE_TS_KEY, String(Date.now()));
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+export function canSafelyAutoReloadNow(targetBuildId?: string | null): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  const active = document.activeElement as HTMLElement | null;
+  const { attemptedBuildId, lastReloadAtMs } = readAutoReloadGuardState();
+  return isSafeToAutoReload({
+    targetBuildId,
+    attemptedBuildId,
+    lastReloadAtMs,
+    nowMs: Date.now(),
+    activeElementTag: active?.tagName || null,
+    isContentEditable: Boolean(active?.isContentEditable),
+  });
+}
+
 export async function fetchServerVersion(): Promise<AppVersionSnapshot | null> {
   try {
     const res = await fetch('/api/sync/version', { cache: 'no-store' });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      revision?: number;
-      buildId?: string;
-      appVersion?: string;
-    };
-    return {
-      revision: typeof data.revision === 'number' ? data.revision : null,
-      buildId: typeof data.buildId === 'string' ? data.buildId : null,
-      appVersion: typeof data.appVersion === 'string' ? data.appVersion : null,
-    };
+    if (res.ok) {
+      const data = (await res.json()) as {
+        revision?: number;
+        buildId?: string;
+        appVersion?: string;
+      };
+      if (typeof data.buildId === 'string' && data.buildId.trim()) {
+        return {
+          revision: typeof data.revision === 'number' ? data.revision : null,
+          buildId: data.buildId.trim(),
+          appVersion: typeof data.appVersion === 'string' ? data.appVersion : null,
+        };
+      }
+    }
   } catch {
-    return null;
+    // Fallback to static build-meta.json
   }
+  try {
+    const metaRes = await fetch(`/build-meta.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (metaRes.ok) {
+      const meta = (await metaRes.json()) as { buildId?: string };
+      if (typeof meta.buildId === 'string' && meta.buildId.trim()) {
+        return {
+          revision: null,
+          buildId: meta.buildId.trim(),
+          appVersion: KANZ_APK_VERSION,
+        };
+      }
+    }
+  } catch {
+    // Ignore offline fallback errors
+  }
+  return null;
 }
 
 export async function triggerAppUpdateCheck(): Promise<TriggerUpdateCheckResult> {
@@ -79,21 +160,28 @@ export async function triggerAppUpdateCheck(): Promise<TriggerUpdateCheckResult>
   };
 }
 
-export async function applyAppUpdate(): Promise<void> {
-  if (typeof window === 'undefined') return;
+let updateApplyInFlight = false;
+
+export async function applyAppUpdate(targetBuildId?: string | null): Promise<void> {
+  if (typeof window === 'undefined' || updateApplyInFlight) return;
+  updateApplyInFlight = true;
   window.__waslaUserRequestedUpdate = true;
+  markAutoReloadAttempted(targetBuildId);
 
   // 1. Activate waiting service worker if present
   try {
     if (typeof window.__waslaApplySwUpdate === 'function') {
-      await window.__waslaApplySwUpdate(true);
+      await window.__waslaApplySwUpdate(false);
     } else if ('serviceWorker' in navigator) {
       const reg =
         window.__waslaSwRegistration ||
         (await navigator.serviceWorker.getRegistration().catch(() => undefined));
-      if (reg?.waiting) {
-        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-        await new Promise((resolve) => window.setTimeout(resolve, 250));
+      if (reg) {
+        await reg.update().catch(() => {});
+        if (reg.waiting) {
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          await new Promise((resolve) => window.setTimeout(resolve, 200));
+        }
       }
     }
   } catch {
@@ -114,7 +202,18 @@ export async function applyAppUpdate(): Promise<void> {
     // Ignore cache API restriction
   }
 
-  // 3. Reload the app with the latest version
+  // 3. Revalidate document shell in browser HTTP cache before reloading
+  try {
+    window.sessionStorage.removeItem('kanz_err_chunk_reloaded');
+    await fetch(window.location.pathname + window.location.search, {
+      cache: 'reload',
+      credentials: 'include',
+    }).catch(() => {});
+  } catch {
+    // Proceed directly to reload
+  }
+
+  // 4. Reload the app with the latest version
   window.location.reload();
 }
 
@@ -126,8 +225,19 @@ export function useAppUpdate() {
     latestBuildId: null,
   });
   const [applying, setApplying] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [upToDateChecked, setUpToDateChecked] = useState(false);
 
   const checkNow = useCallback(async () => {
+    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+      const reg =
+        window.__waslaSwRegistration ||
+        (await navigator.serviceWorker.getRegistration().catch(() => undefined));
+      if (reg && navigator.onLine) {
+        await reg.update().catch(() => {});
+      }
+    }
+
     const swReady =
       typeof window !== 'undefined' &&
       Boolean(window.__waslaSwUpdateReady || window.__waslaSwRegistration?.waiting);
@@ -154,6 +264,7 @@ export function useAppUpdate() {
       }
       return next;
     });
+    return next;
   }, []);
 
   useEffect(() => {
@@ -168,12 +279,13 @@ export function useAppUpdate() {
         latestBuildId?: string | null;
       }>).detail;
 
-      setStatus({
+      setUpToDateChecked(false);
+      setStatus((prev) => ({
         updateAvailable: true,
-        reason: detail?.reason || 'sw',
-        latestVersion: detail?.latestVersion ?? null,
-        latestBuildId: detail?.latestBuildId ?? null,
-      });
+        reason: detail?.reason || prev.reason || 'sw',
+        latestVersion: detail?.latestVersion ?? prev.latestVersion ?? null,
+        latestBuildId: detail?.latestBuildId ?? prev.latestBuildId ?? null,
+      }));
     };
 
     const handleVisibility = () => {
@@ -194,6 +306,7 @@ export function useAppUpdate() {
 
     window.addEventListener(APP_UPDATE_EVENT, handleUpdateEvent);
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleOnline);
     window.addEventListener('pageshow', handleOnline);
     document.addEventListener('visibilitychange', handleVisibility);
 
@@ -201,6 +314,7 @@ export function useAppUpdate() {
       window.clearInterval(intervalId);
       window.removeEventListener(APP_UPDATE_EVENT, handleUpdateEvent);
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleOnline);
       window.removeEventListener('pageshow', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
@@ -209,11 +323,27 @@ export function useAppUpdate() {
   const applyUpdate = useCallback(async () => {
     setApplying(true);
     try {
-      await applyAppUpdate();
+      await applyAppUpdate(status.latestBuildId);
     } catch {
       setApplying(false);
     }
-  }, []);
+  }, [status.latestBuildId]);
+
+  const checkAndApplyManually = useCallback(async () => {
+    setChecking(true);
+    setUpToDateChecked(false);
+    try {
+      const next = await checkNow();
+      if (next.updateAvailable) {
+        setApplying(true);
+        await applyAppUpdate(next.latestBuildId);
+      } else {
+        setUpToDateChecked(true);
+      }
+    } finally {
+      setChecking(false);
+    }
+  }, [checkNow]);
 
   return {
     updateAvailable: status.updateAvailable,
@@ -221,8 +351,11 @@ export function useAppUpdate() {
     latestVersion: status.latestVersion,
     latestBuildId: status.latestBuildId,
     applying,
+    checking,
+    upToDateChecked,
     checkNow,
     applyUpdate,
+    checkAndApplyManually,
   };
 }
 

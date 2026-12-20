@@ -115,11 +115,23 @@ import {
   hasPermission,
 } from '../src/utils/permissions';
 import {
+  ROLE_ORDER,
+  mergeMissingBaselinePermissions,
+  sanitizePermissionList,
+} from '../src/utils/roleArchitecture';
+import {
   lookupBarcodeInCatalog,
   normalizeBarcode,
   upsertBarcodeCatalogItem,
   validateDriverRegistrationDocs,
 } from '../src/utils/catalogBarcode';
+import {
+  getFacilityTypeForMedicalRole,
+  isMedicalRole,
+  sanitizeMedicalDocs,
+  shouldCreateMarketplaceStoreForMedicalRole,
+  validateMedicalRegistrationDocs,
+} from '../src/utils/medicalSubscriptionEngine';
 import {
   buildOrderRouteCoordinates,
   computeDriverTier,
@@ -234,6 +246,14 @@ import { registerReconciliationRoutes } from './reconciliationRoutes';
 import { registerAiIntelligenceRoutes } from './aiIntelligenceRoutes';
 import { registerEngagementRoutes, recordAnalyticsEventSql } from './engagementRoutes';
 import { registerModerationRoutes } from './moderationRoutes';
+import { registerMediaSearchRoutes } from './mediaSearchRoutes';
+import {
+  registerCommunityHubRoutes,
+  syncMedicalFacilityStatus,
+  upsertMedicalEntityFacilityDraft,
+} from './communityHubRoutes';
+import { registerMedicalSubscriptionRoutes } from './medicalSubscriptionRoutes';
+import { globalInlineMediaStore, registerInlineMediaRoutes } from './inlineMediaOptimizer';
 import {
   isUserPostingRestricted,
   screenPublishedContent,
@@ -712,6 +732,8 @@ function migrateAndSanitizeDb(parsed: PlatformDatabase): PlatformDatabase {
     parsed.config?.transportHarajPermissionSeeded !== true;
   const needsRealEstateSeed =
     parsed.config?.realEstatePermissionSeeded !== true;
+  const needsGranularV2Seed =
+    parsed.config?.granularPermissionsV2Seeded !== true;
   const entryPerms = {
     ...INITIAL_COMMISSION_CONFIG.roleEntryPermissions,
     ...(parsed.config?.roleEntryPermissions || {}),
@@ -751,6 +773,35 @@ function migrateAndSanitizeDb(parsed: PlatformDatabase): PlatformDatabase {
       'craftsman_portal',
     ];
   }
+  const V2_GRANULAR_KEYS: PermissionKey[] = [
+    'healthcare_directory',
+    'jobs_board',
+    'jobs_post',
+    'business_erp',
+    'manage_moderation',
+    'manage_ai_settings',
+  ];
+  for (const r of ROLE_ORDER) {
+    entryPerms[r] = needsGranularV2Seed
+      ? mergeMissingBaselinePermissions(entryPerms[r], r, V2_GRANULAR_KEYS)
+      : sanitizePermissionList(entryPerms[r]);
+    if (entryPerms[r]!.length === 0) {
+      entryPerms[r] = getDefaultPermissionsForRole(r);
+    }
+  }
+  if (needsGranularV2Seed) {
+    parsed.users.forEach((u) => {
+      if (u.role === 'admin') {
+        u.permissions = [...ALL_PERMISSIONS];
+      } else {
+        u.permissions = mergeMissingBaselinePermissions(
+          u.permissions,
+          u.role,
+          V2_GRANULAR_KEYS
+        );
+      }
+    });
+  }
   const defaultMultipliers: Record<TransportVehicleType, number> =
     INITIAL_COMMISSION_CONFIG.transportVehicleMultipliers ||
     DEFAULT_VEHICLE_MULTIPLIERS;
@@ -774,6 +825,7 @@ function migrateAndSanitizeDb(parsed: PlatformDatabase): PlatformDatabase {
     transportHarajPermissionSeeded: true,
     harajInitialSeeded: true,
     realEstatePermissionSeeded: true,
+    granularPermissionsV2Seeded: true,
     taxVatPercent:
       typeof parsed.config?.taxVatPercent === 'number'
         ? Math.min(30, Math.max(0, parsed.config.taxVatPercent))
@@ -1183,8 +1235,36 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     return run;
   }
 
-  const serverBuildId =
-    process.env.APP_BUILD_ID?.trim() || Math.floor(Date.now() / 1000).toString(36);
+  function resolveServerBuildId(): string {
+    const envBuildId = process.env.APP_BUILD_ID?.trim();
+    if (envBuildId) return envBuildId;
+    if (process.env.NODE_ENV === 'production') {
+      try {
+        const metaPath = path.resolve(process.cwd(), 'dist', 'build-meta.json');
+        if (fs.existsSync(metaPath)) {
+          const raw = fs.readFileSync(metaPath, 'utf8');
+          const parsed = JSON.parse(raw) as { buildId?: unknown };
+          if (typeof parsed?.buildId === 'string' && parsed.buildId.trim()) {
+            return parsed.buildId.trim();
+          }
+        }
+      } catch {
+        // Fallback to index.html digest below
+      }
+      try {
+        const indexPath = path.resolve(process.cwd(), 'dist', 'index.html');
+        if (fs.existsSync(indexPath)) {
+          const html = fs.readFileSync(indexPath);
+          return crypto.createHash('sha1').update(html).digest('hex').slice(0, 12);
+        }
+      } catch {
+        // Fallback to boot timestamp
+      }
+    }
+    return Math.floor(Date.now() / 1000).toString(36);
+  }
+
+  const serverBuildId = resolveServerBuildId();
   let stateRevision = 1;
   const sseClients = new Set<express.Response>();
 
@@ -2092,7 +2172,9 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
   });
 
   app.get('/api/sync/version', (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     res.json({
       revision: stateRevision,
       buildId: serverBuildId,
@@ -2238,7 +2320,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       const includeHaraj = !sections || sections.has('all') || sections.has('haraj');
       const includeRealEstate = !sections || sections.has('all') || sections.has('real_estate');
 
-      return {
+      const rawCatalogPayload = {
         revision: stateRevision,
         lite,
         categories: omitStatic ? undefined : getActivePublicCategories(),
@@ -2313,6 +2395,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           ),
         },
       };
+      return globalInlineMediaStore.externalizeInValue(rawCatalogPayload).value;
     });
 
     negotiateAndSendCachedPayload(req, res, entry, responseCache);
@@ -2531,7 +2614,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         scopes: requestedScopes,
         lite,
         omitStatic,
-        data: rawFullData,
+        data: globalInlineMediaStore.externalizeInValue(rawFullData).value,
       });
     });
   }
@@ -2923,12 +3006,23 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     res.json({
       needsAdminBootstrap: !hasAdminWithPassword,
       hasAdminAccount: adminUsers.length > 0,
-      adminIdentifierHint: adminUsers[0]?.username || adminUsers[0]?.phone || 'admin.demo',
+      adminIdentifierHint: !hasAdminWithPassword
+        ? adminUsers[0]?.username || adminUsers[0]?.phone || 'admin.demo'
+        : undefined,
     });
   });
 
-  // Reset Admin Bootstrap State (Re-enables one-time setup message)
-  app.post('/api/auth/reset-bootstrap', async (_req, res) => {
+  // Reset Admin Bootstrap State (Restricted to authenticated admin with manage_security)
+  app.post('/api/auth/reset-bootstrap', async (req, res) => {
+    const actor = enforcePermission(req, res, 'manage_security');
+    if (!actor) return;
+    if (actor.role !== 'admin') {
+      res.status(403).json({
+        error: 'هذا الإجراء محصور بحساب المدير العام فقط.',
+      });
+      return;
+    }
+    if (!checkRateLimit(req, res, 'reset-bootstrap', 4, 60_000, actor.id)) return;
     await withDbLock(() => {
       for (const u of db.users) {
         if (u.role === 'admin') {
@@ -2936,6 +3030,13 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           u.mustResetPassword = true;
         }
       }
+      appendAudit(
+        actor.name,
+        actor.role,
+        'إعادة تعيين حالة تهيئة كلمة مرور الإدارة',
+        actor.phone,
+        'critical'
+      );
       saveDb();
       res.json({ ok: true, message: 'تمت إعادة تعيين رسالة وضبط الإدارة لمرة واحدة بنجاح.' });
     });
@@ -5106,6 +5207,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       }
 
       const otpEntry = otpStore.get(normalizedPhone);
+      let otpVerified = false;
       if (db.config.requireWhatsappOtp) {
         if (
           !otpEntry ||
@@ -5145,11 +5247,21 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           });
           return;
         }
+        otpVerified = true;
       }
 
       const allowedRole: UserRole =
         body.role &&
-        ['customer', 'driver', 'merchant', 'craftsman'].includes(body.role)
+        [
+          'customer',
+          'driver',
+          'merchant',
+          'craftsman',
+          'hospital',
+          'clinic',
+          'pharmacy',
+          'medical_wholesaler',
+        ].includes(body.role)
           ? body.role
           : 'customer';
 
@@ -5163,9 +5275,27 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         return;
       }
 
+      const medicalValidation = validateMedicalRegistrationDocs({
+        role: allowedRole,
+        medicalEntityName: body.medicalEntityName,
+        medicalLicenseNumber: body.medicalLicenseNumber,
+        medicalDirectorName: body.medicalDirectorName,
+        medicalDocs: body.medicalDocs,
+      });
+      if (!medicalValidation.valid) {
+        res.status(400).json({ error: medicalValidation.error });
+        return;
+      }
+
+      const isMedicalEntity = isMedicalRole(allowedRole);
       const needsAdminApproval =
+        isMedicalEntity ||
         db.config.requireAdminApprovalForAll !== false ||
         allowedRole !== 'customer';
+
+      const sanitizedMedDocs = isMedicalEntity
+        ? sanitizeMedicalDocs(body.medicalDocs)
+        : undefined;
 
       const newUser: PlatformUser = {
         id: `usr-${Date.now()}`,
@@ -5190,7 +5320,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           typeof body.savedAddress === 'string'
             ? body.savedAddress.trim()
             : undefined,
-        whatsappVerified: true,
+        whatsappVerified: otpVerified,
         accountStatus: needsAdminApproval ? 'pending_approval' : 'active',
         walletBalance: 0,
         preferredWallet: body.preferredWallet || 'jaib',
@@ -5204,44 +5334,93 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           allowedRole === 'driver' ? body.vehicleDocsPhoto?.trim() : undefined,
         craftSpecialty:
           allowedRole === 'craftsman' ? body.craftSpecialty : undefined,
+        medicalEntityName: isMedicalEntity
+          ? String(body.medicalEntityName || body.name).trim()
+          : undefined,
+        medicalLicenseNumber: isMedicalEntity
+          ? String(body.medicalLicenseNumber || '').trim()
+          : undefined,
+        medicalDirectorName: isMedicalEntity
+          ? String(body.medicalDirectorName || '').trim()
+          : undefined,
+        medicalLicenseExpiry:
+          isMedicalEntity && typeof body.medicalLicenseExpiry === 'string'
+            ? body.medicalLicenseExpiry.trim()
+            : undefined,
+        medicalDocs: sanitizedMedDocs,
+        medicalSubscriptionStatus: isMedicalEntity ? 'under_review' : undefined,
         rating: 5.0,
         createdAt: new Date().toISOString(),
       };
 
       db.users.unshift(newUser);
 
-      if (allowedRole === 'merchant' || allowedRole === 'craftsman') {
+      if (
+        allowedRole === 'merchant' ||
+        allowedRole === 'craftsman' ||
+        (isMedicalEntity && shouldCreateMarketplaceStoreForMedicalRole(allowedRole))
+      ) {
+        const isWholesaler = allowedRole === 'medical_wholesaler';
+        const isPharmacy = allowedRole === 'pharmacy';
         const newStore: StoreVendor = {
           id: `store-${Date.now()}`,
           ownerId: newUser.id,
-          name:
-            allowedRole === 'craftsman'
+          name: isMedicalEntity
+            ? newUser.medicalEntityName || newUser.name
+            : allowedRole === 'craftsman'
               ? `${newUser.name} — ${newUser.craftSpecialty || 'خدمات مهنية'}`
               : `متجر ${newUser.name}`,
           vendorType: allowedRole === 'craftsman' ? 'craftsman' : 'store',
-          category:
-            allowedRole === 'craftsman'
-              ? newUser.craftSpecialty || 'صيانة ومهن تقنية'
-              : 'تجارة عامة',
+          storeType: isWholesaler ? 'wholesale_hub' : isPharmacy ? 'retail_market' : undefined,
+          displayLayout: isWholesaler ? 'table_wholesale' : undefined,
+          category: isWholesaler
+            ? 'جملة أدوية ومستلزمات طبية'
+            : isPharmacy
+              ? 'صيدليات ومستلزمات طبية'
+              : allowedRole === 'craftsman'
+                ? newUser.craftSpecialty || 'صيانة ومهن تقنية'
+                : 'تجارة عامة',
           governorate: newUser.governorate,
           district: newUser.district,
-          description: 'حساب مسجل وموثق عبر واتساب — جاهز لاستقبال الطلبات.',
-          image:
-            allowedRole === 'craftsman'
+          description: isWholesaler
+            ? 'مورد جملة أدوية ومستلزمات طبية معتمد للصيدليات والمستشفيات والعيادات.'
+            : isPharmacy
+              ? 'صيدلية مرخصة ومرتبطة بالسوق العام لبيع المستلزمات والمنتجات الطبية.'
+              : 'حساب مسجل وموثق عبر واتساب — جاهز لاستقبال الطلبات.',
+          image: isMedicalEntity
+            ? '/src/assets/images/hero_yemen_commerce_1794956798825.jpg'
+            : allowedRole === 'craftsman'
               ? '/src/assets/images/store_tech_craft_1794956799799.jpg'
               : '/src/assets/images/store_mocha_coffee_1794956799801.jpg',
           rating: 5.0,
           deliveryMinutes: 40,
           verified: false,
-          isOpen: true,
+          isOpen: !isMedicalEntity,
         };
         db.stores.unshift(newStore);
+      }
+
+      if (isMedicalEntity) {
+        const facType = getFacilityTypeForMedicalRole(allowedRole);
+        if (facType) {
+          void upsertMedicalEntityFacilityDraft({
+            ownerId: newUser.id,
+            name: newUser.medicalEntityName || newUser.name,
+            facilityType: facType,
+            governorate: newUser.governorate,
+            district: newUser.district,
+            address: newUser.savedAddress,
+            phone: newUser.phone,
+          });
+        }
       }
 
       appendAudit(
         newUser.name,
         newUser.role,
-        `تسجيل حساب جديد موثق عبر واتساب (${newUser.governorate} - ${newUser.district})`,
+        otpVerified
+          ? `تسجيل حساب جديد موثق عبر واتساب (${newUser.governorate} - ${newUser.district})`
+          : `تسجيل حساب جديد بدون تحقق واتساب (${newUser.governorate} - ${newUser.district})`,
         newUser.phone,
         'info'
       );
@@ -5716,7 +5895,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       }
       if (staffTitle !== undefined) targetUser.staffTitle = staffTitle;
       if (Array.isArray(permissions)) {
-        targetUser.permissions = [...permissions];
+        targetUser.permissions = sanitizePermissionList(permissions);
       }
       if (governorate) targetUser.governorate = governorate;
       if (district) targetUser.district = district;
@@ -5827,8 +6006,23 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       }
       if (staffTitle !== undefined) user.staffTitle = staffTitle;
       if (accountStatus === 'active') {
+        if (isMedicalRole(user.role)) {
+          user.medicalSubscriptionStatus = 'approved';
+          user.isVerified = true;
+          void syncMedicalFacilityStatus(user.id, { active: true, verified: true });
+        }
         db.stores.forEach((s) => {
-          if (s.ownerId === user.id) s.verified = true;
+          if (s.ownerId === user.id) {
+            s.verified = true;
+            if (isMedicalRole(user.role)) s.isOpen = true;
+          }
+        });
+      } else if (accountStatus === 'suspended' && isMedicalRole(user.role)) {
+        user.medicalSubscriptionStatus = 'rejected';
+        user.isVerified = false;
+        void syncMedicalFacilityStatus(user.id, { active: false, verified: false });
+        db.stores.forEach((s) => {
+          if (s.ownerId === user.id) s.isOpen = false;
         });
       }
 
@@ -6225,12 +6419,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           const effStatus = evaluateOfferEffectiveStatus(offer, product, Date.now());
           if (effStatus !== 'active') {
             offer.status = effStatus;
-            res.status(400).json({
-              error:
-                effStatus === 'scheduled'
-                  ? `لم يبدأ العرض بعد للصنف (${product.title}).`
-                  : `انتهى العرض أو نفذت كميته للصنف (${product.title}).`,
-            });
+            res.status(400).json({ error: `انتهى العرض أو نفذت كميته للصنف (${product.title}).` });
             return;
           }
           const prevOfferReq = requestedOfferQtyByOffer.get(offer.id) || 0;
@@ -8345,15 +8534,36 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         applyToExisting?: boolean;
       };
 
-      if (roleEntryPermissions) {
+      if (roleEntryPermissions && typeof roleEntryPermissions === 'object') {
+        const sanitizedMatrix: Partial<Record<UserRole, PermissionKey[]>> = {};
+        const actorPerms = new Set(getEffectivePermissions(actor));
+        for (const r of ROLE_ORDER) {
+          if (r === 'admin') {
+            sanitizedMatrix.admin = [...ALL_PERMISSIONS];
+            continue;
+          }
+          const incoming = roleEntryPermissions[r];
+          if (!Array.isArray(incoming)) continue;
+          const clean = sanitizePermissionList(incoming);
+          if (actor.role !== 'admin') {
+            const disallowed = clean.find((p) => !actorPerms.has(p));
+            if (disallowed) {
+              res.status(403).json({
+                error: `لا يمكنك منح صلاحية (${disallowed}) لدور (${r}) لأنها غير متوفرة في حسابك.`,
+              });
+              return;
+            }
+          }
+          sanitizedMatrix[r] = clean;
+        }
         db.config.roleEntryPermissions = {
           ...db.config.roleEntryPermissions,
-          ...roleEntryPermissions,
+          ...sanitizedMatrix,
         };
         if (applyToExisting) {
           db.users.forEach((u) => {
-            if (u.role !== 'admin' && roleEntryPermissions[u.role]) {
-              u.permissions = [...(roleEntryPermissions[u.role] || [])];
+            if (u.role !== 'admin' && sanitizedMatrix[u.role]) {
+              u.permissions = [...(sanitizedMatrix[u.role] || [])];
             }
           });
         }
@@ -8945,8 +9155,8 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
 
       let resolvedPermissions =
         Array.isArray(permissions) && permissions.length > 0
-          ? permissions
-          : getDefaultPermissionsForRole('staff');
+          ? sanitizePermissionList(permissions)
+          : getDefaultPermissionsForRole('staff', db.config.roleEntryPermissions);
       if (actor.role !== 'admin') {
         const actorPerms = new Set(getEffectivePermissions(actor));
         if (resolvedPermissions.some((p) => !actorPerms.has(p))) {
@@ -12152,6 +12362,51 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     mediaGenerator: options.mediaGenerator,
   });
 
+  registerInlineMediaRoutes(app, globalInlineMediaStore);
+
+  registerMediaSearchRoutes({
+    app,
+    requireActiveActor,
+    checkRateLimit,
+  });
+
+  registerCommunityHubRoutes({
+    app,
+    requireActiveActor,
+    getOptionalActor: resolveActor,
+    appendAudit,
+    dispatchNotification: (n) => {
+      dispatchPlatformNotification({
+        section: 'storefront',
+        eventType: n.type as any,
+        kind: 'system:alert',
+        title: n.title,
+        body: n.body,
+        targetUserIds: [n.userId],
+      });
+    },
+  });
+
+  registerMedicalSubscriptionRoutes({
+    app,
+    db,
+    withDbLock,
+    saveDb,
+    requireActiveActor,
+    enforcePermission,
+    appendAudit,
+    dispatchNotification: (n) => {
+      dispatchPlatformNotification({
+        section: 'storefront',
+        eventType: 'system_alert',
+        kind: 'system:alert',
+        title: n.title,
+        body: n.body,
+        targetUserIds: [n.userId],
+      });
+    },
+  });
+
   const liveBridgeDeps = {
     app,
     db,
@@ -12223,5 +12478,5 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     },
   });
 
-  return { app, db, sessionManager, saveDb, handleLiveAiUpgrade };
+  return { app, db, sessionManager, saveDb, handleLiveAiUpgrade, serverBuildId };
 }

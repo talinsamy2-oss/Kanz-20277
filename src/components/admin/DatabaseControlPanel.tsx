@@ -1578,9 +1578,9 @@ export const DatabaseControlPanel: React.FC<DatabaseControlPanelProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
         >
-          <div className="bg-white border border-indigo-300 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl text-right">
+          <div className="bg-white border border-indigo-300 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-2xl text-right">
             <div className="flex items-center gap-2 text-indigo-700 font-bold text-base border-b border-gray-100 pb-3">
               <AlertTriangle className="w-5 h-5 shrink-0" />
               <span>تأكيد استعادة قاعدة البيانات من SQL</span>

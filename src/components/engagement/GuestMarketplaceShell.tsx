@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck,
+  Briefcase,
   Building2,
   ChevronLeft,
   ChevronRight,
@@ -11,6 +12,7 @@ import {
   RotateCcw,
   Search,
   ShoppingBag,
+  Stethoscope,
   Store,
   Tag,
   X,
@@ -34,12 +36,21 @@ import {
 } from '../../utils/categoryEngine';
 import { BentoEngagementHub } from './BentoEngagementHub';
 import { GuestAuthSheet } from './GuestAuthModal';
-import { AppUpdateButton } from '../PWAInstallButton';
+import { AppManualUpdateControl, AppUpdateButton } from '../PWAInstallButton';
+import { HealthcareView } from '../HealthcareView';
+import { JobsView } from '../JobsView';
 import {
   formatCategoryLabel,
   formatStoreName,
   PORTAL_LABELS,
 } from '../../utils/arabicTextHelper';
+import {
+  getPreferredGridColumns,
+  LOCAL_SNAPSHOT_KEYS,
+  readLocalSnapshot,
+  setPreferredGridColumns,
+  writeLocalSnapshot,
+} from '../../services/localAppStorage';
 
 interface PublicCatalogPayload {
   categories?: PlatformCategory[];
@@ -58,6 +69,7 @@ interface GuestMarketplaceShellProps {
   AuthGatewayComponent: React.ComponentType<{
     governorates: YemenGovernorate[];
     config: CommissionConfig;
+    embedded?: boolean;
     onLoginSuccess: (user: PlatformUser, updatedConfig?: CommissionConfig, token?: string) => void;
     onRegisterSuccess: (user: PlatformUser, token?: string) => void;
   }>;
@@ -77,18 +89,18 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
   const [catalog, setCatalog] = useState<PublicCatalogPayload>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [section, setSection] = useState<'storefront' | 'haraj' | 'real_estate'>('storefront');
+  const [section, setSection] = useState<'storefront' | 'haraj' | 'real_estate' | 'healthcare' | 'jobs'>(() => {
+    if (typeof window === 'undefined') return 'storefront';
+    const q = new URLSearchParams(window.location.search).get('section');
+    if (q === 'haraj' || q === 'real_estate' || q === 'healthcare' || q === 'jobs') {
+      return q;
+    }
+    return 'storefront';
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
-  const [gridColumns, setGridColumns] = useState<3 | 4>(() => {
-    try {
-      const saved = window.localStorage.getItem('kanz_grid_columns');
-      return saved === '3' ? 3 : 4;
-    } catch {
-      return 4;
-    }
-  });
+  const [gridColumns, setGridColumns] = useState<3 | 4>(() => getPreferredGridColumns(4));
   const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(null);
   const [authSheetOpen, setAuthSheetOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<PendingGuestAction | null>(null);
@@ -97,31 +109,45 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
 
   const handleSetGridColumns = (cols: 3 | 4) => {
     setGridColumns(cols);
-    try {
-      window.localStorage.setItem('kanz_grid_columns', String(cols));
-    } catch {
-      // Ignore storage errors
-    }
+    setPreferredGridColumns(cols);
   };
 
-  const fetchCatalog = async () => {
-    setLoading(true);
+  const fetchCatalog = async (hasCachedSnapshot = false) => {
+    if (!hasCachedSnapshot) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const res = await fetch('/api/public/catalog?sections=all');
       if (!res.ok) throw new Error('تعذر تحميل الكتالوج العام');
       const data = (await res.json()) as PublicCatalogPayload;
       setCatalog(data);
+      void writeLocalSnapshot(LOCAL_SNAPSHOT_KEYS.publicCatalog, data, 15 * 60 * 1000);
     } catch {
-      setError('تعذر الاتصال بالسوق حالياً. تحقق من الاتصال وأعد المحاولة.');
+      if (!hasCachedSnapshot) {
+        setError('تعذر الاتصال بالسوق حالياً. تحقق من الاتصال وأعد المحاولة.');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    void fetchCatalog();
+    let active = true;
+    void (async () => {
+      const cached = await readLocalSnapshot<PublicCatalogPayload>(LOCAL_SNAPSHOT_KEYS.publicCatalog);
+      if (active && cached?.data) {
+        setCatalog(cached.data);
+        setLoading(false);
+        void fetchCatalog(true);
+      } else {
+        void fetchCatalog(false);
+      }
+    })();
     trackEngagementEvent('guest_visit', { categoryId: 'entry' });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const categories = useMemo(
@@ -129,19 +155,28 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
     [catalog.categories]
   );
 
-  // Preserve the user's top auto-scrolling categories carousel behavior
+  // Preserve the user's top auto-scrolling categories carousel behavior without clipping initial load
   useEffect(() => {
+    if (carouselRef.current) {
+      carouselRef.current.scrollLeft = 0;
+    }
     if (section !== 'storefront' || carouselPaused || categories.length === 0) return;
-    const id = window.setInterval(() => {
-      const el = carouselRef.current;
-      if (!el) return;
-      if (Math.abs(el.scrollLeft) >= el.scrollWidth - el.clientWidth - 20) {
-        el.scrollTo({ left: 0, behavior: 'smooth' });
-      } else {
-        el.scrollBy({ left: -240, behavior: 'smooth' });
-      }
-    }, 3200);
-    return () => window.clearInterval(id);
+    let intervalId: number | undefined;
+    const startDelay = window.setTimeout(() => {
+      intervalId = window.setInterval(() => {
+        const el = carouselRef.current;
+        if (!el) return;
+        if (Math.abs(el.scrollLeft) >= el.scrollWidth - el.clientWidth - 20) {
+          el.scrollTo({ left: 0, behavior: 'smooth' });
+        } else {
+          el.scrollBy({ left: -240, behavior: 'smooth' });
+        }
+      }, 4500);
+    }, 9000);
+    return () => {
+      window.clearTimeout(startDelay);
+      if (intervalId !== undefined) window.clearInterval(intervalId);
+    };
   }, [section, carouselPaused, categories.length]);
 
   const stores = catalog.stores || [];
@@ -245,7 +280,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
     >
       {/* Top 3-Zone Header Contract */}
       <header className="sticky top-0 z-40 bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border-b border-stone-200 dark:border-stone-800">
-        <div className="max-w-[1520px] mx-auto px-3.5 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
+        <div className="max-w-[1520px] mx-auto px-3.5 sm:px-6 h-16 flex items-center justify-between gap-3 lg:gap-6">
           <button
             type="button"
             onClick={() => {
@@ -259,7 +294,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             كنز اليمن
           </button>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-stone-600 dark:text-stone-300">
+          <nav className="hidden md:flex items-center gap-3.5 lg:gap-6 text-xs lg:text-sm font-semibold text-stone-600 dark:text-stone-300 overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => setSection('storefront')}
@@ -293,6 +328,30 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             >
               {PORTAL_LABELS.realEstate.full}
             </button>
+            <button
+              type="button"
+              data-testid="guest-nav-healthcare"
+              onClick={() => setSection('healthcare')}
+              className={`min-h-[40px] border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                section === 'healthcare'
+                  ? 'border-amber-700 text-stone-900 dark:text-stone-100'
+                  : 'border-transparent hover:text-stone-900 dark:hover:text-stone-100'
+              }`}
+            >
+              {PORTAL_LABELS.healthcare.full}
+            </button>
+            <button
+              type="button"
+              data-testid="guest-nav-jobs"
+              onClick={() => setSection('jobs')}
+              className={`min-h-[40px] border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                section === 'jobs'
+                  ? 'border-amber-700 text-stone-900 dark:text-stone-100'
+                  : 'border-transparent hover:text-stone-900 dark:hover:text-stone-100'
+              }`}
+            >
+              {PORTAL_LABELS.jobs.full}
+            </button>
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -311,7 +370,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
       </header>
 
       <main className="max-w-[1520px] mx-auto px-3.5 sm:px-6 pt-4 space-y-5">
-        {/* Search Row + External Reset Sort Control */}
+        {/* Search Row + External Reset Sort Control (Marketplace sections only) */}
+        {(section === 'storefront' || section === 'haraj' || section === 'real_estate') && (
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
           <form onSubmit={handleSearchSubmit} className="flex items-center gap-2 flex-1 min-w-[240px]">
             <div className="relative flex-1">
@@ -358,6 +418,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             </button>
           )}
         </div>
+        )}
 
         {/* Top Auto-Scrolling Categories Photo Carousel (Storefront) */}
         {section === 'storefront' && categories.length > 0 && (
@@ -400,7 +461,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             </div>
             <div
               ref={carouselRef}
-              className="flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overscroll-x-contain snap-x snap-mandatory pb-1 no-scrollbar"
+              dir="rtl"
+              className="flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overscroll-x-contain scroll-px-1 snap-x snap-mandatory pb-1 no-scrollbar"
             >
               <button
                 type="button"
@@ -509,6 +571,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             <BentoEngagementHub
               isGuest
               gridColumns={gridColumns}
+              todayPick={config.siteContent?.todayPick}
               products={products}
               stores={stores}
               harajCount={harajListings.length}
@@ -912,12 +975,35 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             )}
           </section>
         )}
+        {section === 'healthcare' && (
+          <div className="-mx-3.5 sm:-mx-6 -mt-4">
+            <HealthcareView
+              currentUser={null}
+              governorates={resolvedGovernorates}
+              onOpenAuth={() => openAuthPrompt('checkout', 'تسجيل الدخول لحجز موعد أو إضافة منشأة طبية')}
+            />
+          </div>
+        )}
+
+        {section === 'jobs' && (
+          <div className="-mx-3.5 sm:-mx-6 -mt-4">
+            <JobsView
+              currentUser={null}
+              governorates={resolvedGovernorates}
+              onOpenAuth={() => openAuthPrompt('checkout', 'تسجيل الدخول للتقديم على الوظيفة أو نشر إعلان')}
+            />
+          </div>
+        )}
+
+        <div className="pt-2 pb-2">
+          <AppManualUpdateControl mode="card" compact />
+        </div>
       </main>
 
       {/* Mobile Fixed Bottom Nav (<= 64px height) */}
       <nav
         aria-label="التنقل السفلي للضيف"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 grid grid-cols-4 h-16"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 grid grid-cols-6 h-16"
       >
         <button
           type="button"
@@ -926,8 +1012,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             section === 'storefront' ? 'text-amber-700 dark:text-amber-400' : 'text-stone-500'
           }`}
         >
-          <Store className="w-5 h-5" />
-          <span>{PORTAL_LABELS.storefront.short}</span>
+          <Store className="w-4 h-4" />
+          <span className="truncate max-w-full px-0.5">{PORTAL_LABELS.storefront.short}</span>
         </button>
         <button
           type="button"
@@ -936,8 +1022,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             section === 'haraj' ? 'text-amber-700 dark:text-amber-400' : 'text-stone-500'
           }`}
         >
-          <Tag className="w-5 h-5" />
-          <span>{PORTAL_LABELS.haraj.short}</span>
+          <Tag className="w-4 h-4" />
+          <span className="truncate max-w-full px-0.5">حراج</span>
         </button>
         <button
           type="button"
@@ -946,8 +1032,28 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             section === 'real_estate' ? 'text-amber-700 dark:text-amber-400' : 'text-stone-500'
           }`}
         >
-          <Building2 className="w-5 h-5" />
-          <span>{PORTAL_LABELS.realEstate.short}</span>
+          <Building2 className="w-4 h-4" />
+          <span className="truncate max-w-full px-0.5">{PORTAL_LABELS.realEstate.short}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('healthcare')}
+          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer ${
+            section === 'healthcare' ? 'text-emerald-700 dark:text-emerald-400' : 'text-stone-500'
+          }`}
+        >
+          <Stethoscope className="w-4 h-4" />
+          <span className="truncate max-w-full px-0.5">{PORTAL_LABELS.healthcare.short}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('jobs')}
+          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer ${
+            section === 'jobs' ? 'text-blue-700 dark:text-blue-400' : 'text-stone-500'
+          }`}
+        >
+          <Briefcase className="w-4 h-4" />
+          <span className="truncate max-w-full px-0.5">{PORTAL_LABELS.jobs.short}</span>
         </button>
         <button
           type="button"
@@ -968,10 +1074,10 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
           onClick={() => setSelectedProduct(null)}
         >
           <div
-            className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 overflow-hidden"
+            className="w-full max-w-lg max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="relative aspect-[16/10] bg-stone-100">
+            <div className="relative aspect-[16/10] max-h-[42dvh] w-full bg-stone-100 shrink-0">
               <img
                 src={selectedProduct.image || FALLBACK_IMG}
                 alt={selectedProduct.title}
@@ -990,7 +1096,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-5 space-y-3">
+            <div className="p-4 sm:p-5 space-y-3 overflow-y-auto flex-1 min-h-0 overscroll-contain kanz-safe-bottom">
               <div className="text-xs text-stone-500">
                 {formatStoreName(storeById.get(selectedProduct.storeId)?.name || 'متجر كنز')} · {formatCategoryLabel(selectedProduct.category)}
               </div>

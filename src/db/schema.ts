@@ -1313,6 +1313,123 @@ export const userEngagementStreaks = pgTable(
   }
 );
 
+export const healthcareFacilities = pgTable(
+  'healthcare_facilities',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull(),
+    name: text('name').notNull(),
+    facilityType: text('facility_type').notNull(),
+    governorate: text('governorate').notNull(),
+    district: text('district').notNull(),
+    address: text('address').notNull(),
+    phone: text('phone').notNull(),
+    whatsapp: text('whatsapp'),
+    description: text('description').notNull(),
+    specialties: jsonb('specialties').$type<string[]>().notNull(),
+    services: jsonb('services')
+      .$type<Array<{ id: string; name: string; priceYer?: number | null; durationMinutes?: number | null }>>()
+      .notNull(),
+    consultationFeeYer: integer('consultation_fee_yer').notNull().default(0),
+    workingHours: text('working_hours').notNull(),
+    emergency24h: boolean('emergency_24h').notNull().default(false),
+    verified: boolean('verified').notNull().default(false),
+    active: boolean('active').notNull().default(true),
+    rating: doublePrecision('rating').notNull().default(4.8),
+    image: text('image'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('hc_facilities_type_gov_idx').on(table.facilityType, table.governorate),
+    index('hc_facilities_active_idx').on(table.active),
+  ]
+);
+
+export const healthcareAppointments = pgTable(
+  'healthcare_appointments',
+  {
+    id: text('id').primaryKey(),
+    bookingCode: text('booking_code').notNull(),
+    facilityId: text('facility_id').notNull(),
+    facilityName: text('facility_name').notNull(),
+    userId: text('user_id').notNull(),
+    patientName: text('patient_name').notNull(),
+    patientPhone: text('patient_phone').notNull(),
+    patientAge: integer('patient_age'),
+    specialty: text('specialty').notNull(),
+    serviceName: text('service_name').notNull(),
+    appointmentDate: text('appointment_date').notNull(),
+    timeSlot: text('time_slot').notNull(),
+    notes: text('notes'),
+    feeYer: integer('fee_yer').notNull().default(0),
+    status: text('status').notNull().default('pending'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('hc_appointments_user_idx').on(table.userId),
+    index('hc_appointments_facility_idx').on(table.facilityId),
+  ]
+);
+
+export const jobListings = pgTable(
+  'job_listings',
+  {
+    id: text('id').primaryKey(),
+    posterId: text('poster_id').notNull(),
+    companyName: text('company_name').notNull(),
+    companyLogo: text('company_logo'),
+    title: text('title').notNull(),
+    category: text('category').notNull(),
+    workType: text('work_type').notNull(),
+    governorate: text('governorate').notNull(),
+    district: text('district'),
+    salaryMinYer: integer('salary_min_yer'),
+    salaryMaxYer: integer('salary_max_yer'),
+    salaryNegotiable: boolean('salary_negotiable').notNull().default(true),
+    description: text('description').notNull(),
+    requirements: jsonb('requirements').$type<string[]>().notNull(),
+    contactPhone: text('contact_phone'),
+    contactEmail: text('contact_email'),
+    deadline: text('deadline'),
+    verified: boolean('verified').notNull().default(false),
+    status: text('status').notNull().default('open'),
+    applicantsCount: integer('applicants_count').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('job_listings_status_cat_idx').on(table.status, table.category),
+    index('job_listings_gov_idx').on(table.governorate),
+  ]
+);
+
+export const jobApplications = pgTable(
+  'job_applications',
+  {
+    id: text('id').primaryKey(),
+    jobId: text('job_id').notNull(),
+    jobTitle: text('job_title').notNull(),
+    companyName: text('company_name').notNull(),
+    applicantUserId: text('applicant_user_id').notNull(),
+    fullName: text('full_name').notNull(),
+    phone: text('phone').notNull(),
+    email: text('email'),
+    city: text('city').notNull(),
+    experienceYears: integer('experience_years').notNull().default(0),
+    coverMessage: text('cover_message').notNull(),
+    resumeUrl: text('resume_url'),
+    status: text('status').notNull().default('submitted'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('job_applications_unique_idx').on(table.jobId, table.applicantUserId),
+    index('job_applications_applicant_idx').on(table.applicantUserId),
+  ]
+);
+
 // Drizzle Relations
 export const usersRelations = relations(users, ({ many }) => ({
   stores: many(stores),
