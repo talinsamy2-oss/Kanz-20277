@@ -1418,13 +1418,24 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
       ) {
         const fetchRes = spawnSync(
           'git',
-          ['-C', stageDir, 'fetch', '--depth=50', 'origin', `refs/heads/${syncCfg.branch}`],
-          { encoding: 'utf8', shell: false, timeout: 45000, env }
+          [
+            '-C',
+            stageDir,
+            'fetch',
+            'origin',
+            `+refs/heads/${syncCfg.branch}:refs/remotes/origin/${syncCfg.branch}`,
+          ],
+          { encoding: 'utf8', shell: false, timeout: 60000, env }
         );
         if (fetchRes.status !== 0) {
-          throw new Error(
-            redactGitSecret(fetchRes.stderr || 'تعذر جلب آخر تحديثات المستودع.', token)
-          );
+          const fetchError = redactGitSecret(fetchRes.stderr || fetchRes.stdout || 'تعذر جلب آخر تحديثات المستودع.', token);
+          if (/401|authentication failed|invalid username|could not read password/i.test(fetchError)) {
+            throw new Error('تعذر جلب آخر تحديثات المستودع بسبب فشل المصادقة (401). أدخل توكن GitHub صالحاً ثم أعد حفظ إعدادات المستودع.');
+          }
+          if (/403|permission denied|resource not accessible/i.test(fetchError)) {
+            throw new Error('تعذر جلب آخر تحديثات المستودع بسبب رفض GitHub للصلاحية (403). تأكد أن التوكن يملك صلاحية القراءة والكتابة للمستودع.');
+          }
+          throw new Error(`تعذر جلب آخر تحديثات المستودع. ${fetchError.trim().slice(0, 500)}`);
         }
 
         const mergeRes = spawnSync(
