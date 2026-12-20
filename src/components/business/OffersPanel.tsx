@@ -9,6 +9,7 @@ import type { BusinessCommonProps } from './businessTypes';
 
 const OFFER_STATUS_LABELS: Record<BusinessOffer['status'], string> = {
   draft: 'مسودة (غير منشور)',
+  scheduled: 'مجدول (لم يبدأ بعد)',
   active: 'نشط ومنشور',
   paused: 'متوقف مؤقتاً',
   expired: 'منتهي المدة',

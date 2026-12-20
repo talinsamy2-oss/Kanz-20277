@@ -1547,6 +1547,7 @@ test('Store-Exclusive Offers & Exact Expiration Timestamp Enforcement', async (t
 
   const prod = ctx.db.products.find((p) => p.storeId === 'st-1')!;
   const pastIso = new Date(Date.now() - 3600_000).toISOString();
+  const futureStartIso = new Date(Date.now() + 2 * 3600_000).toISOString();
   const futureIso = new Date(Date.now() + 2 * 3600_000).toISOString();
 
   // 1. Reject creating a published offer with a past expiration timestamp
@@ -1594,6 +1595,72 @@ test('Store-Exclusive Offers & Exact Expiration Timestamp Enforcement', async (t
   assert.equal(pubOffersRes.status, 200);
   const pubOffersData = await pubOffersRes.json();
   assert.ok(pubOffersData.offers.some((o: { id: string; storeId: string }) => o.id === offer.id && o.storeId === 'st-1'));
+
+  // 3a. A published offer with a future start time stays hidden and cannot be purchased.
+  const scheduledOfferRes = await fetch(`${ctx.baseUrl}/api/business/st-1/offers`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${merch1Token}`,
+    },
+    body: JSON.stringify({
+      productId: prod.id,
+      title: 'عرض يبدأ لاحقاً',
+      offerPrice: Math.max(100, prod.price - 600),
+      maxQuantity: 5,
+      startsAt: futureStartIso,
+      endsAt: new Date(Date.now() + 4 * 3600_000).toISOString(),
+      publishedToStorefront: true,
+      isFlashDeal: true,
+    }),
+  });
+  assert.equal(scheduledOfferRes.status, 201);
+  const { offer: scheduledOffer } = await scheduledOfferRes.json();
+  assert.equal(scheduledOffer.status, 'scheduled');
+
+  const scheduledPublicRes = await fetch(`${ctx.baseUrl}/api/public/offers`);
+  const scheduledPublicData = await scheduledPublicRes.json();
+  assert.ok(!scheduledPublicData.offers.some((o: { id: string }) => o.id === scheduledOffer.id));
+  const scheduledFeedRes = await fetch(`${ctx.baseUrl}/api/engagement/feed`);
+  const scheduledFeedData = await scheduledFeedRes.json();
+  assert.ok(!scheduledFeedData.flashDeals.some((deal: { id: string }) => deal.id === scheduledOffer.id));
+
+  const scheduledOrderRes = await fetch(`${ctx.baseUrl}/api/orders`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cust1Token}`,
+    },
+    body: JSON.stringify({
+      customerName: 'عميل تجربة',
+      customerPhone: '771223344',
+      storeId: 'st-1',
+      dropoffGovernorate: 'صنعاء',
+      dropoffDistrict: 'السبعين',
+      dropoffAddress: 'شارع تعز',
+      items: [{
+        productId: prod.id,
+        title: prod.title,
+        qty: 1,
+        unitPrice: scheduledOffer.offerPrice,
+        offerId: scheduledOffer.id,
+      }],
+      paymentMethod: 'cod',
+      payFromWallet: false,
+    }),
+  });
+  assert.equal(scheduledOrderRes.status, 400);
+  assert.match((await scheduledOrderRes.json()).error, /لم يبدأ العرض بعد/);
+
+  const scheduledDbOffer = ctx.db.businessOffers.find((o) => o.id === scheduledOffer.id)!;
+  scheduledDbOffer.startsAt = pastIso;
+  const startedPublicRes = await fetch(`${ctx.baseUrl}/api/public/offers`);
+  const startedPublicData = await startedPublicRes.json();
+  assert.ok(startedPublicData.offers.some((o: { id: string }) => o.id === scheduledOffer.id));
+  const startedFeedRes = await fetch(`${ctx.baseUrl}/api/engagement/feed`);
+  const startedFeedData = await startedFeedRes.json();
+  const startedDeal = startedFeedData.flashDeals.find((deal: { id: string }) => deal.id === scheduledOffer.id);
+  assert.equal(startedDeal?.dealPrice, scheduledOffer.offerPrice);
 
   // 4. Customer cannot apply Store 1 offer when ordering under Store 2
   const st2ProdRes = await fetch(`${ctx.baseUrl}/api/business/st-b2b-2/products`, {

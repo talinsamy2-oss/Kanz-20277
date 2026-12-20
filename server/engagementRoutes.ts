@@ -1,6 +1,6 @@
 import type express from 'express';
 import crypto from 'node:crypto';
-import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lte, lt, sql } from 'drizzle-orm';
 import { db as sqlDb, isSqlConfigured } from '../src/db/index';
 import {
   analyticsEvents,
@@ -28,6 +28,7 @@ import {
   resolvePeriodKey,
   scorePersonalizedProduct,
 } from '../src/utils/engagementEngine';
+import { evaluateOfferEffectiveStatus } from '../src/utils/businessEngine';
 
 export interface EngagementRouteDeps {
   app: express.Express;
@@ -501,7 +502,12 @@ export function registerEngagementRoutes(deps: EngagementRouteDeps): void {
         deals = await sqlDb
           .select()
           .from(flashDeals)
-          .where(and(eq(flashDeals.active, true), gte(flashDeals.endsAt, nowIso)))
+          .where(and(
+            eq(flashDeals.active, true),
+            lte(flashDeals.startsAt, nowIso),
+            gte(flashDeals.endsAt, nowIso),
+            lt(flashDeals.claimedQty, flashDeals.allocatedQty)
+          ))
           .orderBy(flashDeals.endsAt)
           .limit(8);
 
@@ -553,6 +559,37 @@ export function registerEngagementRoutes(deps: EngagementRouteDeps): void {
         // Fallback gracefully to catalog-derived preview
       }
     }
+
+    const nowMs = Date.now();
+    const storeById = new Map((db.stores || []).map((store) => [store.id, store]));
+    const productById = new Map((db.products || []).map((product) => [product.id, product]));
+    for (const offer of db.businessOffers || []) {
+      if (!offer.isFlashDeal || !offer.publishedToStorefront) continue;
+      const product = productById.get(offer.productId);
+      const store = storeById.get(offer.storeId);
+      if (!product || !store?.isOpen || product.inStock === false) continue;
+      if (evaluateOfferEffectiveStatus(offer, product, nowMs) !== 'active') continue;
+      deals.push({
+        id: offer.id,
+        storeId: store.id,
+        storeName: store.name,
+        productId: product.id,
+        title: offer.title,
+        image: product.image || store.image || '',
+        originalPrice: offer.originalPrice,
+        dealPrice: offer.offerPrice,
+        allocatedQty: offer.maxQuantity,
+        claimedQty: offer.soldQuantity,
+        startsAt: offer.startsAt,
+        endsAt: offer.endsAt,
+        active: true,
+        createdAt: offer.createdAt,
+        updatedAt: offer.updatedAt,
+      });
+    }
+    deals = deals
+      .sort((a, b) => Date.parse(a.endsAt) - Date.parse(b.endsAt))
+      .slice(0, 8);
 
     const recentCategories = new Map<string, number>();
     const recentProductIds = new Set<string>();

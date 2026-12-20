@@ -106,6 +106,10 @@ interface RepoTestResult {
   recentCommitsCount?: number;
   pendingCommitsCount?: number;
   isSameAsSaved?: boolean;
+  hasServerToken?: boolean;
+  canPull?: boolean;
+  canPush?: boolean;
+  permissionsSource?: 'github-api' | 'git-read' | 'unknown';
   error?: string;
 }
 
@@ -453,6 +457,9 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
     setFeedback(null);
     setTestResult(null);
     try {
+      const tokenOk = await persistPendingTokenIfNeeded();
+      if (!tokenOk) return;
+
       const res = await fetch('/api/admin/vscodroid/test', {
         method: 'POST',
         headers: {
@@ -478,6 +485,19 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
         return;
       }
       setTestResult(data);
+      if (data.canPush === false) {
+        setFeedback({
+          type: 'error',
+          message: 'المستودع قابل للقراءة، لكن التوكن لا يملك صلاحية الرفع أو لا يملك وصولاً لهذا المستودع.',
+        });
+      } else if (data.reachable) {
+        setFeedback({
+          type: 'success',
+          message: data.canPush
+            ? 'اختبار الربط نجح: التوكن قادر على السحب والرفع.'
+            : 'اختبار السحب نجح، وسيتم التحقق من الرفع عند أول عملية رفع.',
+        });
+      }
       if (data.repoUrl) {
         setRepoInput(data.repoUrl);
       }
@@ -804,6 +824,31 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
                   </span>
                 )}
               </div>
+
+              {testResult.reachable && (
+                <div className="flex flex-wrap gap-2 pt-1 border-t border-[#A7F3D0]/70">
+                  <span className="rounded-lg border border-[#A7F3D0] bg-white/80 px-2 py-1 text-[11px] font-bold">
+                    سحب: {testResult.canPull !== false ? 'متاح' : 'غير متاح'}
+                  </span>
+                  <span
+                    className={`rounded-lg border px-2 py-1 text-[11px] font-bold ${
+                      testResult.canPush === true
+                        ? 'border-[#A7F3D0] bg-white/80 text-[#065F46]'
+                        : testResult.canPush === false
+                          ? 'border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
+                          : 'border-[#D1CEC5] bg-[#FAF9F6] text-[#475569]'
+                    }`}
+                  >
+                    رفع: {testResult.canPush === true
+                      ? 'متاح'
+                      : testResult.canPush === false
+                        ? 'غير متاح للتوكن'
+                        : testResult.hasServerToken
+                          ? 'سيتم التحقق عند الرفع'
+                          : 'يتطلب توكن كتابة'}
+                  </span>
+                </div>
+              )}
 
               {testResult.reachable ? (
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 border-t border-[#A7F3D0]/70">

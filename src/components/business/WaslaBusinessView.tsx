@@ -10,6 +10,7 @@ import {
   FileText,
   Film,
   LayoutDashboard,
+  Megaphone,
   Package,
   Printer,
   Receipt,
@@ -54,6 +55,7 @@ import { InvoicesPanel } from './InvoicesPanel';
 import { ContactsPanel, StocktakePanel } from './StocktakeAndContactsPanel';
 import { FinanceReportsPanel } from './FinanceReportsPanel';
 import { OffersPanel } from './OffersPanel';
+import { CampaignsPanel } from './CampaignsPanel';
 import { WholesalePanel } from './WholesalePanel';
 import { StoreManagerControlPanel } from './StoreManagerControlPanel';
 import { VouchersPanel } from './VouchersPanel';
@@ -460,6 +462,12 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
         allowed: canPerm('manage_offers'),
       },
       {
+        id: 'campaigns',
+        label: 'التسويق والقصص',
+        icon: <Megaphone className="w-4 h-4" />,
+        allowed: canPerm('manage_offers'),
+      },
+      {
         id: 'wholesale',
         label: 'كنز جملة',
         icon: <Building2 className="w-4 h-4" />,
@@ -846,6 +854,16 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
                   <span>إضافة عرض</span>
                 </button>
               )}
+              {canPerm('manage_offers') && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('campaigns')}
+                  className="min-h-[54px] p-3 bg-[#FEF3C7]/45 text-[#121619] border border-[#D4A459] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#FEF3C7]/75 cursor-pointer"
+                >
+                  <Megaphone className="w-4 h-4 shrink-0 text-[#B4741E]" />
+                  <span>التسويق والقصص</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setCreativeStudioOpen(true)}
@@ -1157,6 +1175,21 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
 
       {workspace && activeTab === 'offers' && (
         <OffersPanel
+          workspace={workspace}
+          currentUser={currentUser}
+          categories={categories}
+          governorates={governorates}
+          isOnline={isOnline}
+          onRefresh={refreshAll}
+          onApiRequest={apiRequest}
+          onQueueOffline={handleQueueOffline}
+          onSuccessToast={showToastSuccess}
+          onErrorToast={showToastError}
+        />
+      )}
+
+      {workspace && activeTab === 'campaigns' && (
+        <CampaignsPanel
           workspace={workspace}
           currentUser={currentUser}
           categories={categories}

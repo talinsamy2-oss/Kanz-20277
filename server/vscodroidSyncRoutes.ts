@@ -741,6 +741,27 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
     const latencyMs = Math.max(1, Date.now() - startedAt);
     const latestCommit = inspection.recentCommits[0] || null;
 
+    let canPull = inspection.remoteReachable;
+    let canPush: boolean | undefined;
+    let permissionsSource: 'github-api' | 'git-read' | 'unknown' = 'unknown';
+    const token = String(process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
+    if (token && inspection.remoteReachable) {
+      try {
+        const repoMetadata = await fetchGitHubJson<{
+          permissions?: { pull?: boolean; push?: boolean };
+        }>(
+          `https://api.github.com/repos/${encodeURIComponent(parsedRepo.owner)}/${encodeURIComponent(parsedRepo.repo)}`
+        );
+        canPull = repoMetadata.permissions?.pull !== false;
+        canPush = repoMetadata.permissions?.push === true;
+        permissionsSource = 'github-api';
+      } catch {
+        permissionsSource = 'git-read';
+      }
+    } else if (inspection.remoteReachable) {
+      permissionsSource = 'git-read';
+    }
+
     res.json({
       ok: inspection.remoteReachable,
       reachable: inspection.remoteReachable,
@@ -753,6 +774,10 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
       latestCommit,
       recentCommitsCount: inspection.recentCommits.length,
       pendingCommitsCount: inspection.pendingCommitsCount,
+      hasServerToken: Boolean(token),
+      canPull,
+      canPush,
+      permissionsSource,
       isSameAsSaved:
         saved.repoUrl === parsedRepo.gitUrl && saved.branch === cleanBranch,
       error: inspection.remoteReachable
@@ -1420,12 +1445,24 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
         );
       }
       if (finalPushRes.status !== 0) {
+        const finalPushError = redactGitSecret(
+          `${finalPushRes.stderr || ''}\n${finalPushRes.stdout || ''}`,
+          token
+        );
+        if (/401|authentication failed|invalid username|could not read password/i.test(finalPushError)) {
+          throw new Error('فشل المصادقة مع GitHub (401). أدخل توكن GitHub صالحاً ثم أعد حفظ إعدادات المستودع.');
+        }
+        if (/403|permission denied|resource not accessible|write access/i.test(finalPushError)) {
+          throw new Error('رفض GitHub الرفع (403). امنح التوكن صلاحية Contents: Read and write، وتأكد أنه مخوّل للوصول إلى المستودع والفرع.');
+        }
+        if (/protected branch|GH013|rule violations/i.test(finalPushError)) {
+          throw new Error('الفرع محمي بقواعد GitHub ولا يقبل الرفع المباشر. استخدم فرعاً غير محمي أو أنشئ Pull Request ثم اسحب النتيجة من الواجهة.');
+        }
+        if (/fetch first|non-fast-forward|rejected/i.test(finalPushError)) {
+          throw new Error('تقدّم المستودع بعيداً عن النسخة المحلية وتعذر دمج التغيير تلقائياً. نفّذ سحب التحديثات أولاً وحل التعارضات ثم أعد الرفع.');
+        }
         throw new Error(
-          redactGitSecret(
-            finalPushRes.stderr ||
-              'فشل رفع التحديثات إلى المستودع على GitHub — تأكد من صلاحية GITHUB_TOKEN على المستودع.',
-            token
-          )
+          `فشل رفع التحديثات إلى GitHub. ${finalPushError.trim().slice(0, 500) || 'تحقق من التوكن والفرع وصلاحية المستودع.'}`
         );
       }
 

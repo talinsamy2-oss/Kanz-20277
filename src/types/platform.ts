@@ -1280,6 +1280,7 @@ export interface BusinessExpense {
 
 export type BusinessOfferStatus =
   | 'draft'
+  | 'scheduled'
   | 'active'
   | 'paused'
   | 'expired'
@@ -1300,6 +1301,7 @@ export interface BusinessOffer {
   endsAt: string;
   status: BusinessOfferStatus;
   publishedToStorefront: boolean;
+  isFlashDeal?: boolean;
   terms?: string;
   createdByUserId: string;
   createdAt: string;
