@@ -87,12 +87,18 @@ export function generateChallengeId(prefix: 'WA' | 'WR' | 'WL' = 'WA'): string {
 let persistentSecretCache = '';
 
 export function getServerSigningSecret(explicitSecret?: string): string {
-  if (explicitSecret && explicitSecret.trim().length >= 16) {
-    return explicitSecret.trim();
+  const candidate = explicitSecret?.trim() || process.env.SESSION_SECRET?.trim();
+  if (candidate) {
+    if (process.env.NODE_ENV === 'production' && candidate.length < 32) {
+      throw new Error('SESSION_SECRET must contain at least 32 characters in production.');
+    }
+    if (candidate.length < 16) {
+      throw new Error('SESSION_SECRET must contain at least 16 characters.');
+    }
+    return candidate;
   }
-  const envSecret = process.env.SESSION_SECRET?.trim();
-  if (envSecret && envSecret.length >= 16) {
-    return envSecret;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('SESSION_SECRET is required in production.');
   }
   if (persistentSecretCache) {
     return persistentSecretCache;
@@ -115,15 +121,9 @@ export function getServerSigningSecret(explicitSecret?: string): string {
     persistentSecretCache = generated;
     return persistentSecretCache;
   } catch {
-    // Fallback if file system is read-only
-    if (!ephemeralSecretCache) {
-      ephemeralSecretCache = 'kanz_yemen_stable_session_secret_fallback_2026_key!!';
-    }
-    return ephemeralSecretCache;
+    throw new Error('Unable to create a persistent session secret. Configure SESSION_SECRET.');
   }
 }
-
-let ephemeralSecretCache = 'kanz_yemen_stable_session_secret_fallback_2026_key!!';
 
 export function hashOtpCode(params: {
   phone: string;
@@ -317,7 +317,7 @@ export function setSessionCookie(
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'HttpOnly',
     'Path=/',
-    isHttps ? 'SameSite=None' : 'SameSite=Lax',
+    'SameSite=Lax',
     `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
   ];
   if (isHttps) {
@@ -337,7 +337,7 @@ export function clearSessionCookie(
     `${SESSION_COOKIE_NAME}=`,
     'HttpOnly',
     'Path=/',
-    isHttps ? 'SameSite=None' : 'SameSite=Lax',
+    'SameSite=Lax',
     'Max-Age=0',
   ];
   if (isHttps) {

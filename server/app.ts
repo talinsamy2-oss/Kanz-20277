@@ -1692,11 +1692,36 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
 
   const app = express();
   app.disable('x-powered-by');
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(self), microphone=(self)');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https: wss:; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+
+    if (req.path.startsWith('/api/')) {
+      res.setHeader('Cache-Control', 'no-store, private');
+    }
+
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      const origin = req.header('origin');
+      if (origin) {
+        let originUrl: URL;
+        try {
+          originUrl = new URL(origin);
+        } catch {
+          res.status(403).json({ error: 'طلب من أصل غير صالح.' });
+          return;
+        }
+        const forwardedHost = req.header('x-forwarded-host')?.split(',')[0].trim();
+        const expectedHost = forwardedHost || req.header('host');
+        if (!expectedHost || originUrl.host !== expectedHost) {
+          res.status(403).json({ error: 'تم رفض الطلب من مصدر خارجي.' });
+          return;
+        }
+      }
+    }
     next();
   });
   app.use(

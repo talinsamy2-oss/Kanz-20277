@@ -357,12 +357,9 @@ export function evaluateContentSafety(
         flags: ['سعر عبثي مرتفع جداً'],
       };
     }
-    // Nominal 1-9 YER pricing on Haraj or Real Estate is typically spam/clickbait
-    if (
-      (input.targetType === 'haraj' || input.targetType === 'real_estate') &&
-      input.price < 50
-    ) {
-      flags.push('سعر رمزي مشبوه أقل من 50 ر.ي');
+    // Nominal 1-9 YER pricing is typically spam/clickbait across marketplace listings.
+    if (input.price < 10) {
+      flags.push('سعر رمزي مشبوه أقل من 10 ر.ي');
     }
   }
 
