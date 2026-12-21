@@ -364,6 +364,9 @@ export function evaluateContentSafety(
     ) {
       flags.push('سعر رمزي مشبوه أقل من 50 ر.ي');
     }
+    if (input.targetType === 'product' && input.price < 50) {
+      flags.push('سعر منتج رمزي مشبوه أقل من 50 ر.ي');
+    }
   }
 
   // 9. Suspicious off-platform redirect/phishing links

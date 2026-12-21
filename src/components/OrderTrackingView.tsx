@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   MapPin,
   Send,
@@ -46,7 +46,7 @@ import { buildPlatformOrderPdfSpec, type PdfDocumentSpec } from '../utils/pdfExp
 import { mergeSiteContent } from '../utils/siteContentEngine';
 import { resolveAppShellMode } from '../utils/storefrontLayoutEngine';
 import { DocumentExportModal } from './business/DocumentExportModal';
-import { LiveOrderGoogleMap } from './LiveOrderGoogleMap';
+import { LiveOrderMap } from './LiveOrderMap';
 import { FourPartyEscrowCard } from './FourPartyEscrowCard';
 import { QrPinBadge } from './QrPinBadge';
 import { UnifiedFilterBar, type UnifiedFilterChip } from './UnifiedFilterBar';
@@ -60,7 +60,6 @@ interface OrderTrackingViewProps {
   chatMessages: ChatMessage[];
   currentUser: PlatformUser | null;
   supportNumber: string;
-  mapsApiKey?: string;
   onSendMessage: (orderId: string, text: string) => Promise<void>;
   onConfirmReceipt: (orderId: string, rating: number) => Promise<void>;
   onDisputeOrder?: (orderId: string, reason: string) => Promise<void>;
@@ -91,7 +90,6 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
   chatMessages,
   currentUser,
   supportNumber,
-  mapsApiKey = '',
   onSendMessage,
   onConfirmReceipt,
   onDisputeOrder,
@@ -207,6 +205,21 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
       null
     );
   }, [filteredOrders, scopedOrders, selectedOrderId, searchMatchedOrder]);
+
+  useEffect(() => {
+    if (!onRefreshNow || !activeOrder ||
+      activeOrder.status === 'delivered' || activeOrder.status === 'cancelled') {
+      return;
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (!document.hidden) {
+        void onRefreshNow();
+      }
+    }, 5000);
+
+    return () => window.clearInterval(intervalId);
+  }, [activeOrder?.id, activeOrder?.status, onRefreshNow]);
 
   const orderMessages = useMemo(() => {
     if (!activeOrder) return [];
@@ -831,7 +844,7 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
             </div>
 
             <div className="space-y-3">
-              <LiveOrderGoogleMap order={activeOrder} apiKey={mapsApiKey} />
+              <LiveOrderMap order={activeOrder} />
 
               <div className="bg-[#121619] rounded-xl p-3.5 border border-[#272D33] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#CBD5E1]">
                 <div className="space-y-1 min-w-0">

@@ -30,8 +30,10 @@ import {
 import type {
   AppShellModeId,
   CurrencyConfig,
+  PermissionKey,
   PlatformUser,
   SiteContentConfig,
+  UserRole,
   SupportedCurrencyCode,
 } from '../types/platform';
 import {
@@ -65,6 +67,7 @@ interface AppWorkspaceShellProps {
   onPrefetchSection?: (section: AppSection) => void;
   currentUser: PlatformUser;
   hasBusinessAccess: boolean;
+  roleEntryPermissions?: Partial<Record<UserRole, PermissionKey[]>>;
   onOpenAuth: () => void;
   onOpenAiAssistant: () => void;
   onOpenStoreNotifications?: () => void;
@@ -99,6 +102,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
   onPrefetchSection,
   currentUser,
   hasBusinessAccess,
+  roleEntryPermissions,
   onOpenAuth,
   onOpenAiAssistant,
   onOpenStoreNotifications,
@@ -176,28 +180,42 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         label: 'المتاجر والخدمات',
         group: 'markets',
         icon: <Store className="w-4 h-4 shrink-0" />,
-        allowed: hasPermission(currentUser, 'view_storefront'),
+        allowed: hasPermission(currentUser, 'view_storefront', roleEntryPermissions),
       },
       {
         id: 'transport',
         label: 'النقل والتوصيل',
         group: 'markets',
         icon: <Truck className="w-4 h-4 shrink-0" />,
-        allowed: hasPermission(currentUser, 'direct_transport'),
+        allowed: hasPermission(currentUser, 'direct_transport', roleEntryPermissions),
       },
       {
         id: 'haraj',
         label: 'بيع وشراء',
         group: 'markets',
         icon: <Tag className="w-4 h-4 shrink-0" />,
-        allowed: hasPermission(currentUser, 'haraj_market'),
+        allowed: hasPermission(currentUser, 'haraj_market', roleEntryPermissions),
       },
       {
         id: 'real_estate',
         label: 'العقارات',
         group: 'markets',
         icon: <Building2 className="w-4 h-4 shrink-0" />,
-        allowed: hasPermission(currentUser, 'real_estate_market'),
+        allowed: hasPermission(currentUser, 'real_estate_market', roleEntryPermissions),
+      },
+      {
+        id: 'healthcare',
+        label: 'المستشفيات والعيادات',
+        group: 'markets',
+        icon: <Stethoscope className="w-4 h-4 shrink-0" />,
+        allowed: true,
+      },
+      {
+        id: 'jobs',
+        label: 'الوظائف',
+        group: 'markets',
+        icon: <Briefcase className="w-4 h-4 shrink-0" />,
+        allowed: true,
       },
       {
         id: 'healthcare',
@@ -218,7 +236,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         label: 'طلباتي',
         group: 'markets',
         icon: <PackageSearch className="w-4 h-4 shrink-0" />,
-        allowed: hasPermission(currentUser, 'track_orders'),
+        allowed: hasPermission(currentUser, 'track_orders', roleEntryPermissions),
       },
       {
         id: 'merchant',
@@ -226,7 +244,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         group: 'portals',
         icon: <Briefcase className="w-4 h-4 shrink-0" />,
         allowed:
-          hasPermission(currentUser, 'merchant_portal') &&
+          hasPermission(currentUser, 'merchant_portal', roleEntryPermissions) &&
           currentUser.role !== 'craftsman',
       },
       {
@@ -242,7 +260,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         group: 'portals',
         icon: <Wrench className="w-4 h-4 shrink-0" />,
         allowed:
-          hasPermission(currentUser, 'craftsman_portal') ||
+          hasPermission(currentUser, 'craftsman_portal', roleEntryPermissions) ||
           currentUser.role === 'craftsman',
       },
       {
@@ -266,14 +284,14 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         label: 'طلبات التوصيل',
         group: 'portals',
         icon: <Compass className="w-4 h-4 shrink-0" />,
-        allowed: hasPermission(currentUser, 'driver_portal'),
+        allowed: hasPermission(currentUser, 'driver_portal', roleEntryPermissions),
       },
       {
         id: 'admin',
         label: 'لوحة التحكم',
         group: 'admin',
         icon: <Shield className="w-4 h-4 shrink-0" />,
-        allowed: hasPermission(currentUser, 'admin_dashboard'),
+        allowed: hasPermission(currentUser, 'admin_dashboard', roleEntryPermissions),
       },
     ];
     return all.filter((item) => item.allowed);
