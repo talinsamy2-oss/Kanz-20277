@@ -882,6 +882,7 @@ export const INITIAL_COMMISSION_CONFIG: CommissionConfig = {
     clinic: getDefaultPermissionsForRole('clinic'),
     pharmacy: getDefaultPermissionsForRole('pharmacy'),
     medical_wholesaler: getDefaultPermissionsForRole('medical_wholesaler'),
+    doctor: getDefaultPermissionsForRole('doctor'),
     staff: getDefaultPermissionsForRole('staff'),
     admin: getDefaultPermissionsForRole('admin'),
   },

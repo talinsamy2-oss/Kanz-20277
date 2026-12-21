@@ -92,11 +92,54 @@ export const PendingApprovalView: React.FC<PendingApprovalViewProps> = ({
               {roleDef.workspaceLabelAr}
             </span>
           </div>
+          {user.email && (
+            <div className="flex justify-between gap-2">
+              <span className="text-[#4B5563]">البريد الإلكتروني:</span>
+              <span className="font-mono-num font-semibold text-[#121619]">
+                {user.email}
+              </span>
+            </div>
+          )}
+          {user.role === 'merchant' && user.storeName && (
+            <div className="flex justify-between gap-2">
+              <span className="text-[#4B5563]">اسم المتجر:</span>
+              <span className="font-semibold text-[#121619]">
+                {user.storeName}
+                {user.storeCategory ? ` · ${user.storeCategory}` : ''}
+              </span>
+            </div>
+          )}
+          {user.role === 'driver' && (user.vehicleType || user.vehiclePlateNumber) && (
+            <div className="flex justify-between gap-2">
+              <span className="text-[#4B5563]">المركبة واللوحة:</span>
+              <span className="font-semibold text-[#121619]">
+                {user.vehicleType || 'مركبة توصيل'}
+                {user.vehiclePlateNumber ? ` · ${user.vehiclePlateNumber}` : ''}
+              </span>
+            </div>
+          )}
+          {user.role === 'craftsman' && (user.craftSpecialty || user.workshopName) && (
+            <div className="flex justify-between gap-2">
+              <span className="text-[#4B5563]">التخصص / الورشة:</span>
+              <span className="font-semibold text-[#121619]">
+                {user.workshopName ? `${user.workshopName} — ` : ''}
+                {user.craftSpecialty || 'خدمات مهنية'}
+              </span>
+            </div>
+          )}
           {isMedical && user.medicalEntityName && (
             <div className="flex justify-between gap-2">
               <span className="text-[#4B5563]">اسم المنشأة:</span>
               <span className="font-semibold text-[#121619]">
                 {user.medicalEntityName}
+              </span>
+            </div>
+          )}
+          {isMedical && user.medicalEntityPhone && (
+            <div className="flex justify-between gap-2">
+              <span className="text-[#4B5563]">هاتف المنشأة / الطوارئ:</span>
+              <span className="font-mono-num font-semibold text-[#121619]">
+                {user.medicalEntityPhone}
               </span>
             </div>
           )}
@@ -123,6 +166,14 @@ export const PendingApprovalView: React.FC<PendingApprovalViewProps> = ({
               {user.governorate} · {user.district}
             </span>
           </div>
+          {user.savedAddress && (
+            <div className="flex justify-between gap-2">
+              <span className="text-[#4B5563]">العنوان:</span>
+              <span className="font-semibold text-[#121619] truncate">
+                {user.savedAddress}
+              </span>
+            </div>
+          )}
           <div className="flex justify-between gap-2">
             <span className="text-[#4B5563]">الحالة الحالية:</span>
             <span

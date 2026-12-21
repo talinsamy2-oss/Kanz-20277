@@ -72,6 +72,7 @@ export const PORTAL_LABELS = {
   realEstate: { full: 'العقارات', short: 'العقارات' },
   healthcare: { full: 'المستشفيات والعيادات', short: 'الصحة' },
   medical: { full: 'بوابتي الطبية', short: 'الطبية' },
+  doctor: { full: 'بوابة الطبيب', short: 'الطبيب' },
   jobs: { full: 'الوظائف', short: 'الوظائف' },
   transport: { full: 'النقل والتوصيل', short: 'النقل' },
   orders: { full: 'طلباتي', short: 'طلباتي' },

@@ -1,27 +1,40 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { getAuthBearerHeaders } from '../services/localAppStorage';
 import {
+  AlertCircle,
   BadgeCheck,
   Briefcase,
   Building2,
   Calendar,
   CheckCircle2,
+  Clock,
   ExternalLink,
+  GraduationCap,
+  Mail,
   MapPin,
   Phone,
   Plus,
+  RefreshCw,
   Search,
   Send,
+  Share2,
+  Sparkles,
   Trash2,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import type { PlatformUser } from '../types/platform';
 import {
+  DEFAULT_JOBS_SECTION_CONFIG,
+  JOB_APPROVAL_STATUS_LABELS,
   JOB_APP_STATUS_LABELS,
   JOB_CATEGORY_LABELS,
+  JOB_PAYMENT_STATUS_LABELS,
   JOB_STATUS_LABELS,
   JOB_WORK_TYPE_LABELS,
+  computeJobExpiryIso,
+  computeJobFeeSummary,
   formatSalarySummary,
   type JobApplication,
   type JobApplicationStatus,
@@ -29,6 +42,7 @@ import {
   type JobListing,
   type JobStatus,
   type JobWorkType,
+  type JobsSectionConfig,
 } from '../utils/communityHubEngine';
 import { WebMediaSearchModal } from './media/WebMediaSearchModal';
 
@@ -40,6 +54,13 @@ export interface JobsViewProps {
 
 function getAuthHeaders(): Record<string, string> {
   return getAuthBearerHeaders({ 'Content-Type': 'application/json' });
+}
+
+function formatDateShort(iso?: string): string {
+  if (!iso) return 'غير محدد';
+  const raw = iso.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  return raw;
 }
 
 const APP_STATUS_STYLES: Record<JobApplicationStatus, string> = {
@@ -56,6 +77,8 @@ export const JobsView: React.FC<JobsViewProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'browse' | 'my_apps' | 'posted'>('browse');
   const [jobs, setJobs] = useState<JobListing[]>([]);
+  const [myPostedJobs, setMyPostedJobs] = useState<JobListing[]>([]);
+  const [jobsConfig, setJobsConfig] = useState<JobsSectionConfig>(DEFAULT_JOBS_SECTION_CONFIG);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -65,6 +88,11 @@ export const JobsView: React.FC<JobsViewProps> = ({
   const [selectedCat, setSelectedCat] = useState<'all' | JobCategory>('all');
   const [selectedWorkType, setSelectedWorkType] = useState<'all' | JobWorkType>('all');
   const [selectedGov, setSelectedGov] = useState('all');
+  const [quickFilter, setQuickFilter] = useState<'all' | 'featured' | 'closing_soon'>('all');
+  const [sortBy, setSortBy] = useState<'newest' | 'deadline' | 'salary'>('newest');
+
+  // Detail modal
+  const [detailJob, setDetailJob] = useState<JobListing | null>(null);
 
   // Applications
   const [myApps, setMyApps] = useState<JobApplication[]>([]);
@@ -88,7 +116,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
   const [jobTitle, setJobTitle] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [companyLogo, setCompanyLogo] = useState('');
-  const [jobCat, setJobCat] = useState<JobCategory>('sales');
+  const [jobCat, setJobCat] = useState<JobCategory>('admin');
   const [jobWorkType, setJobWorkType] = useState<JobWorkType>('full_time');
   const [jobGov, setJobGov] = useState('أمانة العاصمة');
   const [jobDistrict, setJobDistrict] = useState('');
@@ -97,9 +125,14 @@ export const JobsView: React.FC<JobsViewProps> = ({
   const [salaryNegotiable, setSalaryNegotiable] = useState(true);
   const [jobDesc, setJobDesc] = useState('');
   const [jobReqs, setJobReqs] = useState('');
+  const [jobExperience, setJobExperience] = useState('');
+  const [jobEducation, setJobEducation] = useState('');
   const [jobPhone, setJobPhone] = useState('');
   const [jobEmail, setJobEmail] = useState('');
-  const [jobDeadline, setJobDeadline] = useState('');
+  const [jobDurationDays, setJobDurationDays] = useState<number>(30);
+  const [jobFeatured, setJobFeatured] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<'wallet' | 'transfer_ref'>('wallet');
+  const [paymentRef, setPaymentRef] = useState('');
   const [postingJob, setPostingJob] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
   const [webSearchOpen, setWebSearchOpen] = useState(false);
@@ -109,6 +142,13 @@ export const JobsView: React.FC<JobsViewProps> = ({
   const [jobApplicants, setJobApplicants] = useState<JobApplication[]>([]);
   const [loadingApplicants, setLoadingApplicants] = useState(false);
   const [confirmDeleteJobId, setConfirmDeleteJobId] = useState<string | null>(null);
+
+  // Renew modal
+  const [renewJob, setRenewJob] = useState<JobListing | null>(null);
+  const [renewDuration, setRenewDuration] = useState<number>(30);
+  const [renewFeatured, setRenewFeatured] = useState(false);
+  const [renewBusy, setRenewBusy] = useState(false);
+  const [renewError, setRenewError] = useState<string | null>(null);
 
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'staff';
 
@@ -126,14 +166,38 @@ export const JobsView: React.FC<JobsViewProps> = ({
         credentials: 'include',
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'تعذر تحميل إعلانات الوظائف.');
+      if (!res.ok) {
+        setError(data.error || 'تعذر تحميل قائمة الوظائف.');
+        return;
+      }
       setJobs(Array.isArray(data.jobs) ? data.jobs : []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذر الاتصال بالخادم.');
+      if (data.config) {
+        setJobsConfig(data.config);
+        setJobDurationDays(data.config.defaultDurationDays || 30);
+        setRenewDuration(data.config.defaultDurationDays || 30);
+      }
+    } catch {
+      setError('تعذر الاتصال بالخادم.');
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const fetchMyPostedJobs = useCallback(async () => {
+    if (!currentUser) return;
+    try {
+      const res = await fetch('/api/jobs?mine=true', {
+        headers: getAuthHeaders(),
+        credentials: 'include',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data.jobs)) {
+        setMyPostedJobs(data.jobs);
+      }
+    } catch {
+      // ignore
+    }
+  }, [currentUser]);
 
   const fetchMyApps = useCallback(async () => {
     if (!currentUser) return;
@@ -144,9 +208,11 @@ export const JobsView: React.FC<JobsViewProps> = ({
         credentials: 'include',
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok && Array.isArray(data.applications)) setMyApps(data.applications);
+      if (res.ok && Array.isArray(data.applications)) {
+        setMyApps(data.applications);
+      }
     } catch {
-      // silent transient
+      // ignore
     } finally {
       setLoadingApps(false);
     }
@@ -158,38 +224,92 @@ export const JobsView: React.FC<JobsViewProps> = ({
 
   useEffect(() => {
     if (activeTab === 'my_apps' && currentUser) void fetchMyApps();
-  }, [activeTab, currentUser, fetchMyApps]);
+    if (activeTab === 'posted' && currentUser) void fetchMyPostedJobs();
+  }, [activeTab, currentUser, fetchMyApps, fetchMyPostedJobs]);
 
   const govOptions = useMemo(() => {
-    const set = new Set<string>(governorates.map((g) => g.name));
-    for (const j of jobs) if (j.governorate) set.add(j.governorate);
+    const set = new Set<string>(['أمانة العاصمة', 'عدن', 'تعز', 'حضرموت', 'إب', 'الحديدة', 'ذمار', 'مأرب']);
+    governorates.forEach((g) => set.add(g.name));
+    jobs.forEach((j) => set.add(j.governorate));
     return Array.from(set);
   }, [governorates, jobs]);
 
+  const publicJobs = useMemo(
+    () =>
+      jobs.filter(
+        (j) =>
+          !j.isExpired &&
+          j.status !== 'closed' &&
+          j.approvalStatus !== 'pending_review' &&
+          j.approvalStatus !== 'rejected'
+      ),
+    [jobs]
+  );
+
   const filteredJobs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return jobs.filter((j) => {
-      if (activeTab === 'posted') {
-        if (!currentUser) return false;
-        if (!isAdmin && j.posterId !== currentUser.id) return false;
-      }
+    const result = publicJobs.filter((j) => {
       if (selectedCat !== 'all' && j.category !== selectedCat) return false;
       if (selectedWorkType !== 'all' && j.workType !== selectedWorkType) return false;
       if (selectedGov !== 'all' && j.governorate !== selectedGov) return false;
+      if (quickFilter === 'featured' && !j.featured) return false;
+      if (
+        quickFilter === 'closing_soon' &&
+        (j.daysRemaining === null || j.daysRemaining === undefined || j.daysRemaining > 3)
+      ) {
+        return false;
+      }
       if (q) {
-        const hay = [j.title, j.companyName, j.description, j.governorate, j.requirements.join(' ')]
-          .join(' ')
-          .toLowerCase();
+        const hay = `${j.title} ${j.companyName} ${j.governorate} ${j.district || ''} ${j.description} ${j.requirements.join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [jobs, activeTab, currentUser, isAdmin, selectedCat, selectedWorkType, selectedGov, searchQuery]);
 
-  const openJobsCount = useMemo(() => jobs.filter((j) => j.status === 'open').length, [jobs]);
-  const remoteJobsCount = useMemo(
-    () => jobs.filter((j) => j.status === 'open' && j.workType === 'remote').length,
-    [jobs]
+    return [...result].sort((a, b) => {
+      if (Boolean(a.featured) !== Boolean(b.featured)) return a.featured ? -1 : 1;
+      if (sortBy === 'deadline') {
+        return (a.daysRemaining ?? 9999) - (b.daysRemaining ?? 9999);
+      }
+      if (sortBy === 'salary') {
+        return (b.salaryMaxYer ?? b.salaryMinYer ?? 0) - (a.salaryMaxYer ?? a.salaryMinYer ?? 0);
+      }
+      return Date.parse(b.createdAt) - Date.parse(a.createdAt);
+    });
+  }, [publicJobs, selectedCat, selectedWorkType, selectedGov, quickFilter, searchQuery, sortBy]);
+
+  const kpiStats = useMemo(() => {
+    const active = publicJobs.filter((j) => j.status === 'open').length;
+    const closingSoon = publicJobs.filter(
+      (j) => j.daysRemaining !== null && j.daysRemaining !== undefined && j.daysRemaining <= 3
+    ).length;
+    const remote = publicJobs.filter((j) => j.workType === 'remote').length;
+    return { active, closingSoon, remote };
+  }, [publicJobs]);
+
+  const postFeeSummary = useMemo(
+    () =>
+      computeJobFeeSummary({
+        config: jobsConfig,
+        featured: jobFeatured,
+        isAdmin,
+      }),
+    [jobsConfig, jobFeatured, isAdmin]
+  );
+
+  const computedExpiryPreview = useMemo(
+    () => formatDateShort(computeJobExpiryIso(jobDurationDays)),
+    [jobDurationDays]
+  );
+
+  const renewFeeSummary = useMemo(
+    () =>
+      computeJobFeeSummary({
+        config: jobsConfig,
+        featured: renewFeatured,
+        isAdmin,
+      }),
+    [jobsConfig, renewFeatured, isAdmin]
   );
 
   const openApplyModal = (job: JobListing) => {
@@ -197,11 +317,12 @@ export const JobsView: React.FC<JobsViewProps> = ({
       onOpenAuth();
       return;
     }
+    setDetailJob(null);
     setApplyJob(job);
     setAppFullName(currentUser.name || '');
     setAppPhone(currentUser.phone || '');
     setAppEmail(currentUser.email || '');
-    setAppCity(currentUser.governorate || job.governorate || 'أمانة العاصمة');
+    setAppCity(currentUser.governorate || 'أمانة العاصمة');
     setAppExp('1');
     setAppMessage('');
     setAppResumeUrl('');
@@ -215,7 +336,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
     setApplying(true);
     setApplyError(null);
     try {
-      const res = await fetch(`/api/jobs/${encodeURIComponent(applyJob.id)}/apply`, {
+      const res = await fetch(`/api/jobs/${applyJob.id}/apply`, {
         method: 'POST',
         headers: getAuthHeaders(),
         credentials: 'include',
@@ -240,7 +361,6 @@ export const JobsView: React.FC<JobsViewProps> = ({
           j.id === applyJob.id ? { ...j, applicantsCount: j.applicantsCount + 1 } : j
         )
       );
-      flashNotice(`تم إرسال طلبك لوظيفة "${applyJob.title}" بنجاح.`);
     } catch {
       setApplyError('تعذر الاتصال بالخادم.');
     } finally {
@@ -248,7 +368,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
     }
   };
 
-  const handleCreateJob = async (e: React.FormEvent) => {
+  const handlePostJob = async (e: React.FormEvent) => {
     e.preventDefault();
     setPostingJob(true);
     setPostError(null);
@@ -270,9 +390,17 @@ export const JobsView: React.FC<JobsViewProps> = ({
           salaryNegotiable,
           description: jobDesc,
           requirements: jobReqs,
+          experienceRequired: jobExperience,
+          educationLevel: jobEducation,
           contactPhone: jobPhone,
           contactEmail: jobEmail,
-          deadline: jobDeadline,
+          durationDays: jobDurationDays,
+          featured: jobFeatured,
+          paymentMethod: postFeeSummary.totalFeeYer > 0 ? paymentMethod : 'free',
+          paymentRef:
+            postFeeSummary.totalFeeYer > 0 && paymentMethod === 'transfer_ref'
+              ? paymentRef
+              : undefined,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -280,20 +408,27 @@ export const JobsView: React.FC<JobsViewProps> = ({
         setPostError(data.error || 'تعذر نشر إعلان الوظيفة.');
         return;
       }
-      setJobs((prev) => [data.job, ...prev]);
+      const created: JobListing = data.job;
       setPostModalOpen(false);
       setJobTitle('');
-      setCompanyName('');
       setCompanyLogo('');
       setJobDistrict('');
       setSalaryMin('');
       setSalaryMax('');
       setJobDesc('');
       setJobReqs('');
-      setJobPhone('');
-      setJobEmail('');
-      setJobDeadline('');
-      flashNotice('تم نشر إعلان الوظيفة بنجاح وأصبح متاحاً للمتقدمين.');
+      setJobExperience('');
+      setJobEducation('');
+      setPaymentRef('');
+      setJobFeatured(false);
+      void fetchJobs();
+      void fetchMyPostedJobs();
+      if (created.approvalStatus === 'pending_review') {
+        flashNotice('تم استلام إعلان الوظيفة بنجاح وهو الآن بانتظار مراجعة الإدارة واعتماد الدفع.');
+        setActiveTab('posted');
+      } else {
+        flashNotice('تم نشر إعلان الوظيفة بنجاح وأصبح ظاهراً للمتقدمين.');
+      }
     } catch {
       setPostError('تعذر الاتصال بالخادم.');
     } finally {
@@ -301,49 +436,82 @@ export const JobsView: React.FC<JobsViewProps> = ({
     }
   };
 
-  const handleToggleJobStatus = async (job: JobListing, status: JobStatus) => {
+  const handleRenewJob = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renewJob) return;
+    setRenewBusy(true);
+    setRenewError(null);
     try {
-      const res = await fetch(`/api/jobs/${encodeURIComponent(job.id)}`, {
+      const res = await fetch(`/api/jobs/${renewJob.id}/renew`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({
+          durationDays: renewDuration,
+          featured: renewFeatured,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setRenewError(data.error || 'تعذر تجديد الإعلان.');
+        return;
+      }
+      setRenewJob(null);
+      void fetchJobs();
+      void fetchMyPostedJobs();
+      flashNotice('تم تجديد مدة عرض الإعلان بنجاح.');
+    } catch {
+      setRenewError('تعذر الاتصال بالخادم.');
+    } finally {
+      setRenewBusy(false);
+    }
+  };
+
+  const handleUpdateJobStatus = async (jobId: string, status: JobStatus) => {
+    try {
+      const res = await fetch(`/api/jobs/${jobId}`, {
         method: 'PATCH',
         headers: getAuthHeaders(),
         credentials: 'include',
         body: JSON.stringify({ status }),
       });
       if (res.ok) {
-        setJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, status } : j)));
-        flashNotice('تم تحديث حالة الوظيفة.');
+        setJobs((prev) => prev.map((j) => (j.id === jobId ? { ...j, status } : j)));
+        setMyPostedJobs((prev) => prev.map((j) => (j.id === jobId ? { ...j, status } : j)));
+        flashNotice('تم تحديث حالة الإعلان.');
       }
     } catch {
-      flashNotice('تعذر تحديث الحالة.');
+      flashNotice('تعذر تحديث حالة الإعلان.');
     }
   };
 
   const handleDeleteJob = async (jobId: string) => {
     try {
-      const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
+      const res = await fetch(`/api/jobs/${jobId}`, {
         method: 'DELETE',
         headers: getAuthHeaders(),
         credentials: 'include',
       });
       if (res.ok) {
         setJobs((prev) => prev.filter((j) => j.id !== jobId));
+        setMyPostedJobs((prev) => prev.filter((j) => j.id !== jobId));
         setConfirmDeleteJobId(null);
         flashNotice('تم حذف إعلان الوظيفة.');
       }
     } catch {
-      flashNotice('تعذر الحذف.');
+      flashNotice('تعذر حذف الإعلان.');
     }
   };
 
-  const openApplicants = async (job: JobListing) => {
+  const openInspectApplicants = async (job: JobListing) => {
     setInspectJob(job);
-    setJobApplicants([]);
     setLoadingApplicants(true);
+    setJobApplicants([]);
     try {
-      const res = await fetch(
-        `/api/jobs/applications?scope=owner&jobId=${encodeURIComponent(job.id)}`,
-        { headers: getAuthHeaders(), credentials: 'include' }
-      );
+      const res = await fetch(`/api/jobs/applications?scope=employer&jobId=${job.id}`, {
+        headers: getAuthHeaders(),
+        credentials: 'include',
+      });
       const data = await res.json().catch(() => ({}));
       if (res.ok && Array.isArray(data.applications)) {
         setJobApplicants(data.applications);
@@ -355,12 +523,9 @@ export const JobsView: React.FC<JobsViewProps> = ({
     }
   };
 
-  const handleUpdateApplicantStatus = async (
-    appId: string,
-    status: JobApplicationStatus
-  ) => {
+  const handleUpdateApplicantStatus = async (appId: string, status: JobApplicationStatus) => {
     try {
-      const res = await fetch(`/api/jobs/applications/${encodeURIComponent(appId)}/status`, {
+      const res = await fetch(`/api/jobs/applications/${appId}/status`, {
         method: 'PATCH',
         headers: getAuthHeaders(),
         credentials: 'include',
@@ -371,8 +536,49 @@ export const JobsView: React.FC<JobsViewProps> = ({
         flashNotice('تم تحديث حالة المتقدم.');
       }
     } catch {
-      flashNotice('تعذر التحديث.');
+      flashNotice('تعذر تحديث حالة المتقدم.');
     }
+  };
+
+  const handleShareJob = async (job: JobListing) => {
+    const text = `${job.title} — ${job.companyName} (${job.governorate}) | آخر موعد: ${formatDateShort(job.expiresAt || job.deadline)}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: job.title, text });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(text);
+        flashNotice('تم نسخ تفاصيل الوظيفة للمشاركة.');
+      }
+    } catch {
+      // cancelled
+    }
+  };
+
+  const renderRemainingBadge = (job: JobListing) => {
+    if (job.isExpired) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold">
+          منتهية
+        </span>
+      );
+    }
+    const d = job.daysRemaining;
+    if (d === null || d === undefined) {
+      return <span className="text-[11px] text-[#6B7280]">مفتوح</span>;
+    }
+    if (d <= 3) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-300 text-[11px] font-bold tabular-nums">
+          <Clock className="w-3 h-3" />
+          {d === 1 ? 'آخر يوم' : `${d} أيام`}
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0E7C5B] tabular-nums">
+        {d} يوم متبقي
+      </span>
+    );
   };
 
   return (
@@ -381,62 +587,94 @@ export const JobsView: React.FC<JobsViewProps> = ({
       data-testid="jobs-view"
       className="max-w-[1440px] mx-auto px-3.5 sm:px-6 py-4 sm:py-6 space-y-5"
     >
-      {/* Header Banner */}
-      <div className="rounded-2xl bg-gradient-to-l from-[#1E293B] via-[#0F172A] to-[#1D4ED8] text-white p-5 sm:p-7 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Editorial YemenHR-style Header */}
+      <div className="rounded-2xl bg-[#121619] text-[#F5F2EB] border border-[#272D33] p-5 sm:p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-2 max-w-2xl">
-          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300">
+          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#D4A459]">
             <Briefcase className="w-4 h-4" />
-            <span>بوابة الوظائف والتوظيف في كنز اليمن</span>
+            <span>بوابة الوظائف الرسمية • سوق العمل اليمني</span>
           </div>
-          <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold leading-tight">
-            الوظائف والفرص المهنية لجميع التخصصات
+          <h1 className="text-xl sm:text-2xl lg:text-[28px] font-extrabold leading-tight">
+            إعلانات الوظائف والفرص المهنية في اليمن
           </h1>
-          <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
-            اكتشف أحدث فرص العمل في المستشفيات، الشركات، المتاجر، التقنية، التوصيل، المحاسبة، والمهن الحرفية وقدّم مباشرة أو انشر وظيفة جديدة لمنشأتك.
+          <p className="text-xs sm:text-sm text-[#CBD5E1] leading-relaxed">
+            قائمة محدثة يومياً للوظائف في الشركات والمستشفيات والمنظمات والمتاجر، مرتبة بتاريخ النشر وآخر موعد للتقديم.
           </p>
-          <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-semibold text-slate-100 tabular-nums">
-            <span>{openJobsCount} وظيفة مفتوحة الآن</span>
-            <span>{remoteJobsCount} فرصة عمل عن بُعد</span>
+
+          <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-semibold tabular-nums">
+            <span className="inline-flex items-center gap-1.5 text-emerald-300">
+              <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              {kpiStats.active} وظيفة نشطة
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-amber-300">
+              <Clock className="w-3.5 h-3.5" />
+              {kpiStats.closingSoon} تنتهي قريباً
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-[#CBD5E1]">
+              {kpiStats.remote} عمل عن بُعد
+            </span>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (!currentUser) {
-              onOpenAuth();
-              return;
-            }
-            setPostModalOpen(true);
-          }}
-          className="min-h-[46px] px-5 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#121619] text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer shadow-xs"
-        >
-          <Plus className="w-4 h-4" />
-          <span>أضف إعلان وظيفة</span>
-        </button>
+        <div className="flex flex-col items-stretch sm:items-end gap-1.5 shrink-0">
+          <button
+            type="button"
+            data-testid="open-post-job-btn"
+            onClick={() => {
+              if (!currentUser) {
+                onOpenAuth();
+                return;
+              }
+              setJobGov(currentUser.governorate || 'أمانة العاصمة');
+              setJobPhone(currentUser.phone || '');
+              setCompanyName(
+                currentUser.storeName || currentUser.medicalEntityName || currentUser.name || ''
+              );
+              setPostError(null);
+              setPostModalOpen(true);
+            }}
+            className="min-h-[46px] px-5 rounded-xl bg-[#0E7C5B] hover:bg-[#0B664A] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+          >
+            <Plus className="w-4 h-4" />
+            <span>نشر إعلان وظيفة</span>
+          </button>
+          <span className="text-[11px] text-[#CBD5E1] text-center sm:text-left tabular-nums">
+            {jobsConfig.enabled
+              ? isAdmin && jobsConfig.allowFreeForAdmins
+                ? 'النشر مجاني لحساب الإدارة'
+                : jobsConfig.postingFeeYer > 0
+                  ? `رسوم النشر: ${jobsConfig.postingFeeYer.toLocaleString('en-US')} ر.ي • مدة افتراضية ${jobsConfig.defaultDurationDays} يوم`
+                  : `نشر مجاني • مدة العرض ${jobsConfig.defaultDurationDays} يوم`
+              : 'النشر متوقف مؤقتاً من الإدارة'}
+          </span>
+        </div>
       </div>
 
       {notice && (
         <div className="rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 text-xs sm:text-sm font-semibold flex items-center justify-between gap-2">
           <span>{notice}</span>
-          <button type="button" onClick={() => setNotice(null)} aria-label="إغلاق" className="cursor-pointer">
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="text-emerald-700 cursor-pointer"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* Tabs */}
+      {/* Sub-navigation Tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-[#E2DFD7] pb-3">
         <button
           type="button"
           onClick={() => setActiveTab('browse')}
-          className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-bold border transition-colors cursor-pointer ${
+          className={`min-h-[40px] px-4 rounded-lg text-xs sm:text-sm font-bold border transition-colors cursor-pointer ${
             activeTab === 'browse'
               ? 'bg-[#121619] text-white border-[#121619]'
               : 'bg-white text-[#374151] border-[#D1CEC5] hover:bg-[#FAF9F6]'
           }`}
         >
-          تصفح الوظائف ({openJobsCount})
+          جميع الوظائف المتاحة ({publicJobs.length})
         </button>
         <button
           type="button"
@@ -447,411 +685,653 @@ export const JobsView: React.FC<JobsViewProps> = ({
             }
             setActiveTab('my_apps');
           }}
-          className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-bold border transition-colors cursor-pointer ${
+          className={`min-h-[40px] px-4 rounded-lg text-xs sm:text-sm font-bold border transition-colors cursor-pointer ${
             activeTab === 'my_apps'
               ? 'bg-[#121619] text-white border-[#121619]'
               : 'bg-white text-[#374151] border-[#D1CEC5] hover:bg-[#FAF9F6]'
           }`}
         >
-          طلباتي الوظيفية
+          طلباتي المرسلة
         </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (!currentUser) {
-              onOpenAuth();
-              return;
-            }
-            setActiveTab('posted');
-          }}
-          className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-bold border transition-colors cursor-pointer ${
-            activeTab === 'posted'
-              ? 'bg-[#121619] text-white border-[#121619]'
-              : 'bg-white text-[#374151] border-[#D1CEC5] hover:bg-[#FAF9F6]'
-          }`}
-        >
-          إعلاناتي الوظيفية
-        </button>
+        {currentUser && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('posted')}
+            className={`min-h-[40px] px-4 rounded-lg text-xs sm:text-sm font-bold border transition-colors cursor-pointer ${
+              activeTab === 'posted'
+                ? 'bg-[#121619] text-white border-[#121619]'
+                : 'bg-white text-[#374151] border-[#D1CEC5] hover:bg-[#FAF9F6]'
+            }`}
+          >
+            وظائفي المنشورة ({myPostedJobs.length})
+          </button>
+        )}
       </div>
 
-      {/* Browse / Posted Jobs */}
-      {(activeTab === 'browse' || activeTab === 'posted') && (
+      {/* BROWSE TAB (YemenHR-style Structured Board) */}
+      {activeTab === 'browse' && (
         <div className="space-y-4">
-          {/* Filters */}
-          <div className="rounded-2xl bg-white border border-[#E2DFD7] p-3.5 sm:p-4 space-y-3">
+          {/* Search & Filter Panel */}
+          <div className="rounded-xl bg-white border border-[#E2DFD7] p-3.5 space-y-3 shadow-xs">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
-              <div className="relative md:col-span-6">
-                <Search className="w-4 h-4 text-[#6B7280] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <div className="relative md:col-span-5">
+                <Search className="w-4 h-4 text-[#6B7280] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="ابحث بالمسمى الوظيفي، اسم الشركة، أو المهارة..."
-                  className="w-full min-h-[44px] pr-10 pl-3 rounded-xl border border-[#D1CEC5] text-sm bg-[#FAF9F6] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
+                  placeholder="ابحث بالمسمى الوظيفي، الجهة المعلنة، أو التخصص..."
+                  className="w-full min-h-[42px] pr-9 pl-3 rounded-lg border border-[#D1CEC5] text-sm bg-[#FAF9F6] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0E7C5B]"
                 />
               </div>
-              <select
-                value={selectedCat}
-                onChange={(e) => setSelectedCat(e.target.value as 'all' | JobCategory)}
-                aria-label="تصفية حسب المجال"
-                className="md:col-span-3 min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm bg-[#FAF9F6]"
-              >
-                <option value="all">جميع المجالات</option>
-                {(Object.keys(JOB_CATEGORY_LABELS) as JobCategory[]).map((k) => (
-                  <option key={k} value={k}>
-                    {JOB_CATEGORY_LABELS[k]}
-                  </option>
-                ))}
-              </select>
+
               <select
                 value={selectedGov}
                 onChange={(e) => setSelectedGov(e.target.value)}
-                aria-label="تصفية حسب المحافظة"
-                className="md:col-span-3 min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm bg-[#FAF9F6]"
+                aria-label="المحافظة"
+                className="md:col-span-2 min-h-[42px] px-2.5 rounded-lg border border-[#D1CEC5] text-xs sm:text-sm bg-[#FAF9F6]"
               >
-                <option value="all">جميع المحافظات</option>
+                <option value="all">كل المحافظات</option>
                 {govOptions.map((g) => (
                   <option key={g} value={g}>
                     {g}
                   </option>
                 ))}
               </select>
+
+              <select
+                value={selectedCat}
+                onChange={(e) => setSelectedCat(e.target.value as 'all' | JobCategory)}
+                aria-label="القطاع"
+                className="md:col-span-2 min-h-[42px] px-2.5 rounded-lg border border-[#D1CEC5] text-xs sm:text-sm bg-[#FAF9F6]"
+              >
+                <option value="all">كل القطاعات</option>
+                {(Object.keys(JOB_CATEGORY_LABELS) as JobCategory[]).map((c) => (
+                  <option key={c} value={c}>
+                    {JOB_CATEGORY_LABELS[c]}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={selectedWorkType}
+                onChange={(e) => setSelectedWorkType(e.target.value as 'all' | JobWorkType)}
+                aria-label="نوع الدوام"
+                className="md:col-span-3 min-h-[42px] px-2.5 rounded-lg border border-[#D1CEC5] text-xs sm:text-sm bg-[#FAF9F6]"
+              >
+                <option value="all">كل أنواع الدوام</option>
+                {(Object.keys(JOB_WORK_TYPE_LABELS) as JobWorkType[]).map((w) => (
+                  <option key={w} value={w}>
+                    {JOB_WORK_TYPE_LABELS[w]}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-              <button
-                type="button"
-                onClick={() => setSelectedWorkType('all')}
-                className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold border whitespace-nowrap shrink-0 cursor-pointer ${
-                  selectedWorkType === 'all'
-                    ? 'bg-[#121619] text-white border-[#121619]'
-                    : 'bg-white text-[#4B5563] border-[#D1CEC5]'
-                }`}
-              >
-                جميع أنواع الدوام
-              </button>
-              {(Object.keys(JOB_WORK_TYPE_LABELS) as JobWorkType[]).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setSelectedWorkType(k)}
-                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold border whitespace-nowrap shrink-0 cursor-pointer ${
-                    selectedWorkType === k
-                      ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
-                      : 'bg-white text-[#4B5563] border-[#D1CEC5]'
-                  }`}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#F0EDE6]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'all', label: 'الكل' },
+                  { id: 'featured', label: 'وظائف مميزة' },
+                  { id: 'closing_soon', label: 'تنتهي خلال 3 أيام' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setQuickFilter(opt.id as 'all' | 'featured' | 'closing_soon')}
+                    className={`px-3 py-1.5 rounded-md text-xs font-bold border transition cursor-pointer ${
+                      quickFilter === opt.id
+                        ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
+                        : 'bg-[#FAF9F6] text-[#374151] border-[#D1CEC5] hover:bg-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 text-xs">
+                <span className="text-[#5B646D] font-semibold">الترتيب:</span>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as 'newest' | 'deadline' | 'salary')}
+                  className="px-2.5 py-1.5 rounded-md border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold"
                 >
-                  {JOB_WORK_TYPE_LABELS[k]}
-                </button>
-              ))}
+                  <option value="newest">الأحدث نشراً</option>
+                  <option value="deadline">الأقرب إغلاقاً</option>
+                  <option value="salary">الأعلى راتباً</option>
+                </select>
+              </div>
             </div>
           </div>
 
+          {error && (
+            <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-800 p-4 text-sm font-medium">
+              {error}
+            </div>
+          )}
+
           {loading ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {[1, 2, 3, 4].map((i) => (
-                <div key={i} className="h-52 rounded-2xl kanz-skeleton border border-[#E2DFD7]" />
+            <div className="rounded-xl border border-[#E2DFD7] bg-white overflow-hidden">
+              {[1, 2, 3, 4].map((n) => (
+                <div
+                  key={n}
+                  className="h-20 border-b border-[#F0EDE6] animate-pulse bg-[#FAFAF8]"
+                />
               ))}
             </div>
-          ) : error ? (
-            <div className="rounded-2xl bg-rose-50 border border-rose-200 p-6 text-center text-sm text-rose-800 space-y-3">
-              <p>{error}</p>
-              <button
-                type="button"
-                onClick={() => void fetchJobs()}
-                className="min-h-[40px] px-4 rounded-xl bg-rose-700 text-white text-xs font-bold cursor-pointer"
-              >
-                إعادة المحاولة
-              </button>
-            </div>
           ) : filteredJobs.length === 0 ? (
-            <div className="rounded-2xl bg-white border border-[#E2DFD7] p-10 text-center space-y-2">
-              <Briefcase className="w-10 h-10 text-[#9CA3AF] mx-auto" />
-              <div className="text-sm font-bold text-[#121619]">لا توجد وظائف مطابقة حالياً</div>
-              <p className="text-xs text-[#4B5563]">جرّب توسيع الفلاتر أو أضف إعلان وظيفة جديداً.</p>
+            <div className="rounded-xl bg-white border border-[#E2DFD7] p-10 text-center space-y-2">
+              <Briefcase className="w-9 h-9 text-[#9CA3AF] mx-auto" />
+              <div className="text-base font-bold text-[#121619]">
+                لا توجد وظائف مطابقة لخيارات البحث حالياً
+              </div>
+              <p className="text-xs text-[#4B5563]">
+                جرّب مسح بعض الفلاتر أو العودة لاحقاً لمتابعة الإعلانات الجديدة.
+              </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {filteredJobs.map((job) => {
-                const canManage = Boolean(
-                  currentUser && (isAdmin || job.posterId === currentUser.id)
-                );
-                return (
-                  <article
-                    key={job.id}
-                    className="rounded-2xl bg-white border border-[#E2DFD7] p-4 sm:p-5 flex flex-col gap-3 hover:border-[#1D4ED8]/60 transition-colors"
-                  >
-                    <div className="flex items-start gap-3">
-                      <div className="w-14 h-14 rounded-xl bg-[#F2EFE9] border border-[#E2DFD7] overflow-hidden shrink-0 flex items-center justify-center">
-                        {job.companyLogo ? (
-                          <img
-                            src={job.companyLogo}
-                            alt={job.companyName}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <Building2 className="w-6 h-6 text-[#6B7280]" />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-start justify-between gap-2">
-                          <h2 className="text-sm sm:text-base font-extrabold text-[#121619] leading-snug">
-                            {job.title}
-                          </h2>
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-[11px] font-bold shrink-0 border ${
-                              job.status === 'open'
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                : 'bg-stone-100 text-stone-600 border-stone-200'
-                            }`}
-                          >
-                            {JOB_STATUS_LABELS[job.status]}
-                          </span>
-                        </div>
-                        <div className="text-xs font-semibold text-[#374151] flex items-center gap-1.5">
-                          <span className="truncate">{job.companyName}</span>
-                          {job.verified && (
-                            <BadgeCheck className="w-4 h-4 text-[#0E7C5B] shrink-0" aria-label="جهة موثقة" />
+            <div className="rounded-xl bg-white border border-[#E2DFD7] overflow-hidden shadow-xs">
+              {/* Desktop YemenHR-style Table Header */}
+              <div className="hidden lg:grid lg:grid-cols-12 items-center gap-3 px-4 py-3 bg-[#121619] text-[#F5F2EB] text-xs font-bold border-b border-[#272D33]">
+                <div className="col-span-4">المسمى الوظيفي والجهة المعلنة</div>
+                <div className="col-span-2">المحافظة / القطاع</div>
+                <div className="col-span-1">الدوام</div>
+                <div className="col-span-1">النشر</div>
+                <div className="col-span-2">آخر موعد / المتبقي</div>
+                <div className="col-span-2 text-center">الإجراء</div>
+              </div>
+
+              {/* Job Rows */}
+              <div className="divide-y divide-[#ECE8DF]">
+                {filteredJobs.map((job) => {
+                  const isFeatured = Boolean(job.featured);
+                  return (
+                    <article
+                      key={job.id}
+                      onClick={() => setDetailJob(job)}
+                      className={`group grid grid-cols-1 lg:grid-cols-12 items-start lg:items-center gap-3 px-4 py-3.5 transition-colors cursor-pointer ${
+                        isFeatured
+                          ? 'bg-[#FFFDF7] hover:bg-[#FFF9EA] border-r-4 border-r-[#D4A459]'
+                          : 'bg-white hover:bg-[#F8FAF9] border-r-4 border-r-transparent'
+                      }`}
+                    >
+                      {/* Title & Company */}
+                      <div className="lg:col-span-4 flex items-start gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-lg border border-[#E2DFD7] bg-[#F5F2EB] overflow-hidden shrink-0 flex items-center justify-center">
+                          {job.companyLogo ? (
+                            <img
+                              src={job.companyLogo}
+                              alt={job.companyName}
+                              loading="lazy"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Building2 className="w-5 h-5 text-[#0E7C5B]" />
                           )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#4B5563]">
-                          <span className="inline-flex items-center gap-1">
-                            <MapPin className="w-3.5 h-3.5 text-[#0E7C5B]" />
-                            {job.governorate}
-                            {job.district ? ` · ${job.district}` : ''}
-                          </span>
-                          <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-800 font-bold">
-                            {JOB_CATEGORY_LABELS[job.category]}
-                          </span>
-                          <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-bold">
-                            {JOB_WORK_TYPE_LABELS[job.workType]}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <p className="text-xs text-[#4B5563] line-clamp-2 leading-relaxed">
-                      {job.description}
-                    </p>
-
-                    {job.requirements.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {job.requirements.slice(0, 4).map((req) => (
-                          <span
-                            key={req}
-                            className="px-2 py-0.5 rounded-md bg-[#FAF9F6] border border-[#E2DFD7] text-[11px] text-[#374151]"
-                          >
-                            {req}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="mt-auto pt-3 border-t border-[#F2EFE9] flex flex-wrap items-center justify-between gap-2.5">
-                      <div className="space-y-0.5">
-                        <div className="text-xs sm:text-sm font-extrabold text-[#0E7C5B] tabular-nums">
-                          {formatSalarySummary(job)}
-                        </div>
-                        <div className="text-[11px] text-[#6B7280] flex items-center gap-3 tabular-nums">
-                          <span className="inline-flex items-center gap-1">
-                            <Users className="w-3 h-3" />
-                            {job.applicantsCount} متقدم
-                          </span>
-                          {job.deadline && (
-                            <span className="inline-flex items-center gap-1">
-                              <Calendar className="w-3 h-3" />
-                              حتى {job.deadline}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {canManage && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => void openApplicants(job)}
-                              className="min-h-[38px] px-2.5 rounded-lg bg-[#EEF2FF] border border-[#C7D2FE] text-[#3730A3] text-[11px] font-bold cursor-pointer"
-                            >
-                              المتقدمون ({job.applicantsCount})
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleToggleJobStatus(
-                                  job,
-                                  job.status === 'open' ? 'closed' : 'open'
-                                )
-                              }
-                              className="min-h-[38px] px-2.5 rounded-lg border border-[#D1CEC5] text-[11px] font-bold cursor-pointer"
-                            >
-                              {job.status === 'open' ? 'إغلاق' : 'إعادة فتح'}
-                            </button>
-                            {confirmDeleteJobId === job.id ? (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteJob(job.id)}
-                                  className="min-h-[38px] px-2 rounded-lg bg-rose-600 text-white text-[11px] font-bold cursor-pointer"
-                                >
-                                  تأكيد
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteJobId(null)}
-                                  className="min-h-[38px] px-2 rounded-lg bg-gray-100 text-[11px] font-bold cursor-pointer"
-                                >
-                                  إلغاء
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteJobId(job.id)}
-                                aria-label="حذف الوظيفة"
-                                className="min-w-[38px] min-h-[38px] rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <h2 className="text-sm font-extrabold text-[#121619] group-hover:text-[#0E7C5B] transition-colors leading-snug">
+                              {job.title}
+                            </h2>
+                            {isFeatured && (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#92400E] bg-[#FEF3C7] border border-[#FCD34D] px-1.5 py-0.5 rounded">
+                                <Sparkles className="w-2.5 h-2.5" />
+                                مميزة
+                              </span>
                             )}
-                          </>
-                        )}
-                        {job.contactPhone && (
-                          <a
-                            href={`tel:${job.contactPhone}`}
-                            aria-label={`اتصال بـ ${job.companyName}`}
-                            className="min-w-[40px] min-h-[40px] rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] flex items-center justify-center text-[#121619]"
-                          >
-                            <Phone className="w-4 h-4" />
-                          </a>
-                        )}
-                        <button
-                          type="button"
-                          disabled={job.status !== 'open'}
-                          onClick={() => openApplyModal(job)}
-                          className="min-h-[40px] px-4 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] disabled:bg-stone-300 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          <span>{job.status === 'open' ? 'قدّم الآن' : 'مغلقة'}</span>
-                        </button>
+                          </div>
+                          <div className="flex items-center gap-1 text-xs font-semibold text-[#4B5563] truncate">
+                            <span className="truncate">{job.companyName}</span>
+                            {job.verified && (
+                              <BadgeCheck className="w-3.5 h-3.5 text-[#0E7C5B] shrink-0" />
+                            )}
+                          </div>
+                          <div className="text-[11px] font-bold text-[#0E7C5B] tabular-nums lg:hidden">
+                            {formatSalarySummary(job)}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </article>
-                );
-              })}
+
+                      {/* Location & Sector */}
+                      <div className="lg:col-span-2 text-xs space-y-0.5">
+                        <div className="flex items-center gap-1 font-semibold text-[#121619]">
+                          <MapPin className="w-3.5 h-3.5 text-[#0E7C5B] shrink-0" />
+                          <span>
+                            {job.governorate}
+                            {job.district ? ` - ${job.district}` : ''}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#5B646D]">
+                          {JOB_CATEGORY_LABELS[job.category]}
+                        </div>
+                      </div>
+
+                      {/* Work Type */}
+                      <div className="lg:col-span-1 text-xs">
+                        <span className="inline-block px-2 py-0.5 rounded bg-[#F4F2EC] text-[#121619] border border-[#E2DFD7] text-[11px] font-bold">
+                          {JOB_WORK_TYPE_LABELS[job.workType]}
+                        </span>
+                      </div>
+
+                      {/* Posted Date */}
+                      <div className="hidden lg:block lg:col-span-1 text-[11px] text-[#4B5563] font-mono-num">
+                        {formatDateShort(job.createdAt)}
+                      </div>
+
+                      {/* Deadline / Expiry / Days Left */}
+                      <div className="lg:col-span-2 flex lg:flex-col items-center lg:items-start justify-between gap-1 text-xs">
+                        <div className="flex items-center gap-1 text-[#121619] font-mono-num font-semibold text-[11px]">
+                          <Calendar className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
+                          <span>{formatDateShort(job.expiresAt || job.deadline)}</span>
+                        </div>
+                        {renderRemainingBadge(job)}
+                      </div>
+
+                      {/* Action */}
+                      <div className="lg:col-span-2 flex items-center justify-between lg:justify-center gap-2 pt-2 lg:pt-0 border-t lg:border-t-0 border-[#F0EDE6] w-full">
+                        <span className="text-[11px] text-[#5B646D] lg:hidden tabular-nums">
+                          {job.applicantsCount} متقدم
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDetailJob(job);
+                            }}
+                            className="min-h-[36px] px-3 rounded-lg border border-[#D1CEC5] hover:bg-[#FAF9F6] text-xs font-bold text-[#121619] cursor-pointer"
+                          >
+                            التفاصيل
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openApplyModal(job);
+                            }}
+                            className="min-h-[36px] px-3 rounded-lg bg-[#0E7C5B] hover:bg-[#0B664A] text-white text-xs font-bold cursor-pointer"
+                          >
+                            تقديم
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
       )}
 
-      {/* My Applications Tab */}
+      {/* MY APPLICATIONS TAB */}
       {activeTab === 'my_apps' && (
         <div className="space-y-3">
           {loadingApps ? (
-            <div className="h-40 rounded-2xl kanz-skeleton border border-[#E2DFD7]" />
+            <div className="p-8 text-center text-sm text-[#4B5563]">جاري تحميل طلباتك...</div>
           ) : myApps.length === 0 ? (
-            <div className="rounded-2xl bg-white border border-[#E2DFD7] p-10 text-center text-sm text-[#4B5563]">
-              لم تتقدم على أي وظيفة بعد. تصفّح الوظائف المتاحة وقدّم الآن!
+            <div className="rounded-xl bg-white border border-[#E2DFD7] p-8 text-center space-y-2">
+              <Briefcase className="w-8 h-8 text-[#9CA3AF] mx-auto" />
+              <div className="text-sm font-bold">لم تقدّم على أي وظيفة بعد</div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              {myApps.map((app) => (
-                <div
-                  key={app.id}
-                  className="rounded-2xl bg-white border border-[#E2DFD7] p-4 space-y-2.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-extrabold text-[#121619]">{app.jobTitle}</h3>
-                      <div className="text-xs text-[#4B5563]">{app.companyName}</div>
-                    </div>
-                    <span
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold shrink-0 ${APP_STATUS_STYLES[app.status]}`}
-                    >
-                      {JOB_APP_STATUS_LABELS[app.status]}
-                    </span>
+            myApps.map((app) => (
+              <div
+                key={app.id}
+                className="rounded-xl bg-white border border-[#E2DFD7] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <div className="text-sm font-extrabold text-[#121619]">{app.jobTitle}</div>
+                  <div className="text-xs text-[#4B5563]">
+                    {app.companyName} · {app.city} · خبرة {app.experienceYears} سنوات
                   </div>
-                  <p className="text-xs text-[#4B5563] line-clamp-2">{app.coverMessage}</p>
-                  <div className="text-[11px] text-[#6B7280] flex items-center justify-between">
-                    <span>المدينة: {app.city}</span>
-                    <span className="tabular-nums">
-                      تاريخ التقديم: {app.createdAt.slice(0, 10)}
-                    </span>
+                  <div className="text-[11px] text-[#6B7280] font-mono-num">
+                    تاريخ التقديم: {formatDateShort(app.createdAt)}
                   </div>
                 </div>
-              ))}
-            </div>
+                <span
+                  className={`px-3 py-1 rounded-lg border text-xs font-bold self-start sm:self-center ${APP_STATUS_STYLES[app.status]}`}
+                >
+                  {JOB_APP_STATUS_LABELS[app.status]}
+                </span>
+              </div>
+            ))
           )}
         </div>
       )}
 
-      {/* Apply Modal */}
-      {applyJob && (
+      {/* MY POSTED JOBS TAB */}
+      {activeTab === 'posted' && (
+        <div className="space-y-3">
+          {myPostedJobs.length === 0 ? (
+            <div className="rounded-xl bg-white border border-[#E2DFD7] p-8 text-center space-y-2">
+              <Briefcase className="w-8 h-8 text-[#9CA3AF] mx-auto" />
+              <div className="text-sm font-bold">لا توجد وظائف منشورة من حسابك بعد</div>
+            </div>
+          ) : (
+            myPostedJobs.map((job) => (
+              <div
+                key={job.id}
+                className="rounded-xl bg-white border border-[#E2DFD7] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+              >
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-extrabold text-[#121619]">{job.title}</span>
+                    {job.featured && (
+                      <span className="text-[10px] font-bold bg-[#FEF3C7] text-[#92400E] border border-[#FCD34D] px-2 py-0.5 rounded">
+                        مميزة
+                      </span>
+                    )}
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#F4F2EC] text-[#121619] border border-[#D1CEC5]">
+                      {JOB_STATUS_LABELS[job.status]}
+                    </span>
+                    <span
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded border ${
+                        job.approvalStatus === 'pending_review'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : job.approvalStatus === 'rejected'
+                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                            : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      }`}
+                    >
+                      {JOB_APPROVAL_STATUS_LABELS[job.approvalStatus || 'approved']}
+                    </span>
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-50 text-slate-700 border border-slate-200">
+                      {JOB_PAYMENT_STATUS_LABELS[job.paymentStatus || 'free']}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-[#4B5563]">
+                    <span>{job.companyName}</span>
+                    <span>• {job.governorate}</span>
+                    <span className="font-mono-num">
+                      • ينتهي: {formatDateShort(job.expiresAt || job.deadline)}
+                    </span>
+                    <span>• {renderRemainingBadge(job)}</span>
+                    <span className="font-semibold text-[#0E7C5B]">
+                      • {job.applicantsCount} متقدم
+                    </span>
+                  </div>
+
+                  {job.adminNote && (
+                    <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 inline-flex items-center gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>ملاحظة الإدارة: {job.adminNote}</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void openInspectApplicants(job)}
+                    className="min-h-[38px] px-3 rounded-lg bg-[#0E7C5B]/10 text-[#0E7C5B] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    <span>المتقدمون ({job.applicantsCount})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRenewJob(job);
+                      setRenewDuration(jobsConfig.defaultDurationDays || 30);
+                      setRenewFeatured(Boolean(job.featured));
+                      setRenewError(null);
+                    }}
+                    className="min-h-[38px] px-3 rounded-lg border border-[#D4A459] bg-[#FEF9EC] text-[#92400E] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>تجديد المدة</span>
+                  </button>
+                  <select
+                    value={job.status}
+                    onChange={(e) => void handleUpdateJobStatus(job.id, e.target.value as JobStatus)}
+                    className="min-h-[38px] px-2.5 rounded-lg border border-[#D1CEC5] text-xs font-bold bg-white"
+                  >
+                    <option value="open">متاحة</option>
+                    <option value="paused">موقوفة</option>
+                    <option value="closed">مغلقة</option>
+                  </select>
+                  {confirmDeleteJobId === job.id ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteJob(job.id)}
+                        className="min-h-[38px] px-2.5 rounded-lg bg-rose-600 text-white text-xs font-bold cursor-pointer"
+                      >
+                        تأكيد
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteJobId(null)}
+                        className="min-h-[38px] px-2.5 rounded-lg border border-[#D1CEC5] text-xs cursor-pointer"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteJobId(job.id)}
+                      className="min-h-[38px] w-[38px] rounded-lg border border-rose-200 text-rose-600 flex items-center justify-center cursor-pointer"
+                      aria-label="حذف الإعلان"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* JOB DETAIL MODAL */}
+      {detailJob && (
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`التقديم على ${applyJob.title}`}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setApplyJob(null);
-          }}
-          className="fixed inset-0 z-[110] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3"
+          onClick={() => setDetailJob(null)}
         >
           <div
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white border border-[#E2DFD7] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-white border border-[#E2DFD7] shadow-2xl flex flex-col overflow-hidden"
           >
-            <div className="px-4 sm:px-5 py-3.5 border-b border-[#E2DFD7] bg-[#FAF9F6] flex items-center justify-between shrink-0">
-              <div className="min-w-0">
-                <h3 className="text-sm sm:text-base font-extrabold text-[#121619] truncate">
-                  التقديم على الوظيفة
-                </h3>
-                <p className="text-xs text-[#4B5563] truncate">
-                  {applyJob.title} · {applyJob.companyName}
+            <div className="sticky top-0 bg-[#121619] text-[#F5F2EB] px-5 py-4 flex items-start justify-between gap-3 z-10">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base sm:text-lg font-extrabold leading-snug">
+                    {detailJob.title}
+                  </h3>
+                  {detailJob.featured && (
+                    <span className="text-[10px] font-bold bg-[#D4A459] text-[#121619] px-2 py-0.5 rounded">
+                      وظيفة مميزة
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 text-xs text-[#CBD5E1]">
+                  <span>{detailJob.companyName}</span>
+                  {detailJob.verified && <BadgeCheck className="w-4 h-4 text-[#34D399]" />}
+                  <span>• {detailJob.governorate}{detailJob.district ? ` - ${detailJob.district}` : ''}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailJob(null)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-5">
+              {/* Key Metadata Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div className="rounded-xl bg-[#FAFAF8] border border-[#E2DFD7] p-3">
+                  <div className="text-[#6B7280] mb-0.5">نوع الدوام</div>
+                  <div className="font-bold text-[#121619]">{JOB_WORK_TYPE_LABELS[detailJob.workType]}</div>
+                </div>
+                <div className="rounded-xl bg-[#FAFAF8] border border-[#E2DFD7] p-3">
+                  <div className="text-[#6B7280] mb-0.5">القطاع</div>
+                  <div className="font-bold text-[#121619]">{JOB_CATEGORY_LABELS[detailJob.category]}</div>
+                </div>
+                <div className="rounded-xl bg-[#FAFAF8] border border-[#E2DFD7] p-3">
+                  <div className="text-[#6B7280] mb-0.5">تاريخ النشر</div>
+                  <div className="font-bold text-[#121619] font-mono-num">{formatDateShort(detailJob.createdAt)}</div>
+                </div>
+                <div className="rounded-xl bg-[#FAFAF8] border border-[#E2DFD7] p-3">
+                  <div className="text-[#6B7280] mb-0.5">تاريخ الانتهاء</div>
+                  <div className="font-bold text-[#B45309] font-mono-num">
+                    {formatDateShort(detailJob.expiresAt || detailJob.deadline)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#0E7C5B]/8 border border-[#0E7C5B]/20 px-4 py-3">
+                <div>
+                  <div className="text-[11px] text-[#065F46] font-semibold">الراتب المتوقع</div>
+                  <div className="text-sm font-extrabold text-[#0E7C5B] tabular-nums">
+                    {formatSalarySummary(detailJob)}
+                  </div>
+                </div>
+                <div className="text-left space-y-1">
+                  {renderRemainingBadge(detailJob)}
+                  <div className="text-[11px] text-[#4B5563] tabular-nums">
+                    {detailJob.applicantsCount} متقدم حتى الآن
+                  </div>
+                </div>
+              </div>
+
+              {(detailJob.experienceRequired || detailJob.educationLevel) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  {detailJob.experienceRequired && (
+                    <div className="flex items-center gap-2 rounded-lg border border-[#E2DFD7] px-3 py-2">
+                      <Briefcase className="w-4 h-4 text-[#0E7C5B] shrink-0" />
+                      <span><strong>الخبرة:</strong> {detailJob.experienceRequired}</span>
+                    </div>
+                  )}
+                  {detailJob.educationLevel && (
+                    <div className="flex items-center gap-2 rounded-lg border border-[#E2DFD7] px-3 py-2">
+                      <GraduationCap className="w-4 h-4 text-[#0E7C5B] shrink-0" />
+                      <span><strong>المؤهل:</strong> {detailJob.educationLevel}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <h4 className="text-sm font-extrabold text-[#121619]">الوصف الوظيفي والمهام</h4>
+                <p className="text-sm text-[#374151] leading-relaxed whitespace-pre-line">
+                  {detailJob.description}
                 </p>
+              </div>
+
+              {detailJob.requirements.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="text-sm font-extrabold text-[#121619]">الشروط والمتطلبات</h4>
+                  <ul className="space-y-1.5 text-sm text-[#374151] list-disc pr-5">
+                    {detailJob.requirements.map((r) => (
+                      <li key={r}>{r}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {(detailJob.contactPhone || detailJob.contactEmail) && (
+                <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-[#ECE8DF] text-xs">
+                  {detailJob.contactPhone && (
+                    <a
+                      href={`tel:${detailJob.contactPhone}`}
+                      className="inline-flex items-center gap-1.5 text-[#0E7C5B] font-bold hover:underline font-mono-num"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      {detailJob.contactPhone}
+                    </a>
+                  )}
+                  {detailJob.contactEmail && (
+                    <a
+                      href={`mailto:${detailJob.contactEmail}`}
+                      className="inline-flex items-center gap-1.5 text-[#0E7C5B] font-bold hover:underline"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      {detailJob.contactEmail}
+                    </a>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => openApplyModal(detailJob)}
+                  className="flex-1 min-h-[46px] rounded-xl bg-[#0E7C5B] hover:bg-[#0B664A] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>التقديم على هذه الوظيفة</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleShareJob(detailJob)}
+                  className="min-h-[46px] px-4 rounded-xl border border-[#D1CEC5] hover:bg-[#FAF9F6] text-sm font-bold text-[#121619] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span>مشاركة</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* APPLY MODAL */}
+      {applyJob && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3"
+          onClick={() => setApplyJob(null)}
+        >
+          <div
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white border border-[#E2DFD7] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 bg-white border-b border-[#E2DFD7] px-5 py-4 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-base font-extrabold text-[#121619] truncate">
+                  التقديم: {applyJob.title}
+                </h3>
+                <p className="text-xs text-[#4B5563] truncate">{applyJob.companyName}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setApplyJob(null)}
-                aria-label="إغلاق"
-                className="min-w-[40px] min-h-[40px] rounded-xl border border-[#E2DFD7] bg-white flex items-center justify-center cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-black/5 cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             {applyDone ? (
-              <div className="p-6 text-center space-y-4 kanz-safe-bottom">
+              <div className="p-6 text-center space-y-3">
                 <CheckCircle2 className="w-12 h-12 text-[#0E7C5B] mx-auto" />
-                <h4 className="text-base font-extrabold text-[#121619]">
-                  تم إرسال طلبك بنجاح
-                </h4>
+                <div className="text-lg font-extrabold text-[#121619]">تم إرسال طلبك بنجاح</div>
                 <p className="text-xs text-[#4B5563]">
-                  يمكنك متابعة حالة قبول طلبك من تبويب «طلباتي الوظيفية».
+                  يمكنك متابعة حالة الطلب من تبويب «طلباتي المرسلة».
                 </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setApplyJob(null);
-                    setActiveTab('my_apps');
-                  }}
-                  className="min-h-[42px] px-5 rounded-xl bg-[#0E7C5B] text-white text-xs font-bold cursor-pointer"
+                  onClick={() => setApplyJob(null)}
+                  className="min-h-[42px] px-6 rounded-xl bg-[#121619] text-white text-sm font-bold cursor-pointer"
                 >
-                  عرض طلباتي
+                  حسناً
                 </button>
               </div>
             ) : (
-              <form
-                onSubmit={handleSubmitApplication}
-                className="p-4 sm:p-5 space-y-3 overflow-y-auto flex-1 min-h-0 overscroll-contain kanz-safe-bottom"
-              >
+              <form onSubmit={handleSubmitApplication} className="p-5 space-y-3">
                 {applyError && (
-                  <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-700 p-3 text-xs font-semibold">
+                  <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2 text-xs font-semibold">
                     {applyError}
                   </div>
                 )}
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-bold mb-1">الاسم الكامل *</label>
@@ -860,7 +1340,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
                       required
                       value={appFullName}
                       onChange={(e) => setAppFullName(e.target.value)}
-                      className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm"
+                      className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm"
                     />
                   </div>
                   <div>
@@ -870,20 +1350,19 @@ export const JobsView: React.FC<JobsViewProps> = ({
                       required
                       value={appPhone}
                       onChange={(e) => setAppPhone(e.target.value)}
-                      placeholder="77xxxxxxx"
-                      className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm font-mono-num"
+                      className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm font-mono-num"
                     />
                   </div>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold mb-1">المدينة / المحافظة</label>
+                    <label className="block text-xs font-bold mb-1">المحافظة / المدينة *</label>
                     <input
                       type="text"
+                      required
                       value={appCity}
                       onChange={(e) => setAppCity(e.target.value)}
-                      className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm"
+                      className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm"
                     />
                   </div>
                   <div>
@@ -894,53 +1373,46 @@ export const JobsView: React.FC<JobsViewProps> = ({
                       max={50}
                       value={appExp}
                       onChange={(e) => setAppExp(e.target.value)}
-                      className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold mb-1">البريد (اختياري)</label>
-                    <input
-                      type="email"
-                      value={appEmail}
-                      onChange={(e) => setAppEmail(e.target.value)}
-                      className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm"
+                      className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm"
                     />
                   </div>
                 </div>
-
                 <div>
-                  <label className="block text-xs font-bold mb-1">
-                    نبذة عن خبراتك ومهاراتك *
-                  </label>
-                  <textarea
-                    rows={3}
-                    required
-                    value={appMessage}
-                    onChange={(e) => setAppMessage(e.target.value)}
-                    placeholder="اكتب باختصار أبرز خبراتك ومؤهلاتك المناسبة لهذه الوظيفة..."
-                    className="w-full px-3 py-2 rounded-xl border border-[#D1CEC5] text-sm"
+                  <label className="block text-xs font-bold mb-1">البريد الإلكتروني (اختياري)</label>
+                  <input
+                    type="email"
+                    value={appEmail}
+                    onChange={(e) => setAppEmail(e.target.value)}
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm"
                   />
                 </div>
-
                 <div>
-                  <label className="block text-xs font-bold mb-1">
-                    رابط السيرة الذاتية أو معرض الأعمال (اختياري، https://)
-                  </label>
+                  <label className="block text-xs font-bold mb-1">رابط السيرة الذاتية https:// (اختياري)</label>
                   <input
                     type="url"
+                    dir="ltr"
                     value={appResumeUrl}
                     onChange={(e) => setAppResumeUrl(e.target.value)}
                     placeholder="https://drive.google.com/..."
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm"
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm"
                   />
                 </div>
-
+                <div>
+                  <label className="block text-xs font-bold mb-1">رسالة التقديم ونبذة عن خبرتك *</label>
+                  <textarea
+                    required
+                    rows={3}
+                    value={appMessage}
+                    onChange={(e) => setAppMessage(e.target.value)}
+                    className="w-full p-3 rounded-lg border border-[#D1CEC5] text-sm"
+                  />
+                </div>
                 <button
                   type="submit"
                   disabled={applying}
-                  className="w-full min-h-[46px] rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-sm font-bold disabled:opacity-60 cursor-pointer"
+                  className="w-full min-h-[44px] rounded-xl bg-[#0E7C5B] hover:bg-[#0B664A] text-white text-sm font-bold disabled:opacity-60 cursor-pointer"
                 >
-                  {applying ? 'جاري الإرسال...' : 'إرسال طلب التوظيف'}
+                  {applying ? 'جاري إرسال الطلب...' : 'إرسال طلب التقديم'}
                 </button>
               </form>
             )}
@@ -948,39 +1420,36 @@ export const JobsView: React.FC<JobsViewProps> = ({
         </div>
       )}
 
-      {/* Post New Job Modal */}
+      {/* POST JOB MODAL (With Fees, Duration Presets, Expiry Preview & Payment Method) */}
       {postModalOpen && (
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="نشر إعلان وظيفة جديدة"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPostModalOpen(false);
-          }}
-          className="fixed inset-0 z-[110] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3"
+          onClick={() => setPostModalOpen(false)}
         >
           <form
-            onSubmit={handleCreateJob}
+            onSubmit={handlePostJob}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-white border border-[#E2DFD7] shadow-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white border border-[#E2DFD7] shadow-2xl"
           >
-            <div className="px-4 sm:px-5 py-3.5 border-b border-[#E2DFD7] bg-[#FAF9F6] flex items-center justify-between shrink-0">
-              <h3 className="text-sm sm:text-base font-extrabold text-[#121619]">
-                نشر إعلان وظيفة جديد
-              </h3>
+            <div className="sticky top-0 bg-white border-b border-[#E2DFD7] px-5 py-4 flex items-center justify-between z-10">
+              <div>
+                <h3 className="text-base font-extrabold text-[#121619]">نشر إعلان وظيفة جديد</h3>
+                <p className="text-xs text-[#5B646D]">
+                  حدد تفاصيل الوظيفة، مدة عرض الإعلان، وخيار التمييز.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setPostModalOpen(false)}
-                aria-label="إغلاق"
-                className="min-w-[40px] min-h-[40px] rounded-xl border border-[#E2DFD7] bg-white flex items-center justify-center cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-black/5 cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 sm:p-5 space-y-3.5 overflow-y-auto flex-1 min-h-0 overscroll-contain kanz-safe-bottom">
+            <div className="p-5 space-y-4">
               {postError && (
-                <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-700 p-3 text-xs font-semibold">
+                <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2 text-xs font-semibold">
                   {postError}
                 </div>
               )}
@@ -993,34 +1462,33 @@ export const JobsView: React.FC<JobsViewProps> = ({
                     required
                     value={jobTitle}
                     onChange={(e) => setJobTitle(e.target.value)}
-                    placeholder="مثال: محاسب مالي / ممرضة / سائق توصيل"
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm"
+                    placeholder="مثال: محاسب مالي / صيدلي"
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">اسم الشركة أو الجهة *</label>
+                  <label className="block text-xs font-bold mb-1">اسم الجهة / الشركة *</label>
                   <input
                     type="text"
                     required
                     value={companyName}
                     onChange={(e) => setCompanyName(e.target.value)}
-                    placeholder="مثال: مستشفى / متجر / شركة..."
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm"
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-bold mb-1">المجال</label>
+                  <label className="block text-xs font-bold mb-1">القطاع</label>
                   <select
                     value={jobCat}
                     onChange={(e) => setJobCat(e.target.value as JobCategory)}
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm bg-white"
+                    className="w-full min-h-[42px] px-2.5 rounded-lg border border-[#D1CEC5] text-sm bg-white"
                   >
-                    {(Object.keys(JOB_CATEGORY_LABELS) as JobCategory[]).map((k) => (
-                      <option key={k} value={k}>
-                        {JOB_CATEGORY_LABELS[k]}
+                    {(Object.keys(JOB_CATEGORY_LABELS) as JobCategory[]).map((c) => (
+                      <option key={c} value={c}>
+                        {JOB_CATEGORY_LABELS[c]}
                       </option>
                     ))}
                   </select>
@@ -1030,11 +1498,11 @@ export const JobsView: React.FC<JobsViewProps> = ({
                   <select
                     value={jobWorkType}
                     onChange={(e) => setJobWorkType(e.target.value as JobWorkType)}
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm bg-white"
+                    className="w-full min-h-[42px] px-2.5 rounded-lg border border-[#D1CEC5] text-sm bg-white"
                   >
-                    {(Object.keys(JOB_WORK_TYPE_LABELS) as JobWorkType[]).map((k) => (
-                      <option key={k} value={k}>
-                        {JOB_WORK_TYPE_LABELS[k]}
+                    {(Object.keys(JOB_WORK_TYPE_LABELS) as JobWorkType[]).map((w) => (
+                      <option key={w} value={w}>
+                        {JOB_WORK_TYPE_LABELS[w]}
                       </option>
                     ))}
                   </select>
@@ -1044,11 +1512,9 @@ export const JobsView: React.FC<JobsViewProps> = ({
                   <select
                     value={jobGov}
                     onChange={(e) => setJobGov(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm bg-white"
+                    className="w-full min-h-[42px] px-2.5 rounded-lg border border-[#D1CEC5] text-sm bg-white"
                   >
-                    {Array.from(
-                      new Set(['أمانة العاصمة', 'عدن', 'تعز', 'حضرموت', 'إب', 'الحديدة', ...govOptions])
-                    ).map((g) => (
+                    {govOptions.map((g) => (
                       <option key={g} value={g}>
                         {g}
                       </option>
@@ -1059,14 +1525,45 @@ export const JobsView: React.FC<JobsViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
+                  <label className="block text-xs font-bold mb-1">المديرية / الحي</label>
+                  <input
+                    type="text"
+                    value={jobDistrict}
+                    onChange={(e) => setJobDistrict(e.target.value)}
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold mb-1">الخبرة المطلوبة</label>
+                  <input
+                    type="text"
+                    value={jobExperience}
+                    onChange={(e) => setJobExperience(e.target.value)}
+                    placeholder="مثال: سنتان"
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold mb-1">المؤهل العلمي</label>
+                  <input
+                    type="text"
+                    value={jobEducation}
+                    onChange={(e) => setJobEducation(e.target.value)}
+                    placeholder="بكالوريوس..."
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
                   <label className="block text-xs font-bold mb-1">الحد الأدنى للراتب (ر.ي)</label>
                   <input
                     type="number"
                     min={0}
                     value={salaryMin}
                     onChange={(e) => setSalaryMin(e.target.value)}
-                    placeholder="اختياري"
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm"
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm"
                   />
                 </div>
                 <div>
@@ -1076,22 +1573,12 @@ export const JobsView: React.FC<JobsViewProps> = ({
                     min={0}
                     value={salaryMax}
                     onChange={(e) => setSalaryMax(e.target.value)}
-                    placeholder="اختياري"
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">آخر موعد للتقديم</label>
-                  <input
-                    type="date"
-                    value={jobDeadline}
-                    onChange={(e) => setJobDeadline(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm"
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm"
                   />
                 </div>
               </div>
 
-              <label className="inline-flex items-center gap-2 text-xs font-bold text-[#121619] cursor-pointer">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
                 <input
                   type="checkbox"
                   checked={salaryNegotiable}
@@ -1102,180 +1589,356 @@ export const JobsView: React.FC<JobsViewProps> = ({
               </label>
 
               <div>
-                <label className="block text-xs font-bold mb-1">شعار أو صورة الجهة (اختياري)</label>
-                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={companyLogo}
-                    onChange={(e) => setCompanyLogo(e.target.value)}
-                    placeholder="https://..."
-                    className="flex-1 min-w-[160px] min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setWebSearchOpen(true)}
-                    className="min-h-[44px] px-3 rounded-xl bg-[#EEF2FF] border border-[#C7D2FE] text-[#3730A3] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                  >
-                    <Search className="w-3.5 h-3.5" />
-                    <span>بحث صورة Google</span>
-                  </button>
-                </div>
-              </div>
-
-              <div>
                 <label className="block text-xs font-bold mb-1">الوصف الوظيفي والمهام *</label>
                 <textarea
-                  rows={3}
                   required
+                  rows={3}
                   value={jobDesc}
                   onChange={(e) => setJobDesc(e.target.value)}
-                  placeholder="اشرح تفاصيل الدور الوظيفي والمهام اليومية..."
-                  className="w-full px-3 py-2 rounded-xl border border-[#D1CEC5] text-sm"
+                  className="w-full p-3 rounded-lg border border-[#D1CEC5] text-sm"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1">
-                  المتطلبات والمؤهلات (مفصولة بفاصلة)
-                </label>
+                <label className="block text-xs font-bold mb-1">المتطلبات والشروط (مفصولة بفاصلة)</label>
                 <input
                   type="text"
                   value={jobReqs}
                   onChange={(e) => setJobReqs(e.target.value)}
-                  placeholder="بكالوريوس، خبرة سنة، إجادة الحاسوب..."
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm"
+                  placeholder="خبرة سنتين، إجادة الحاسوب، تحمل ضغط العمل..."
+                  className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold mb-1">هاتف التواصل (اختياري)</label>
+                  <label className="block text-xs font-bold mb-1">هاتف التواصل</label>
                   <input
                     type="tel"
                     value={jobPhone}
                     onChange={(e) => setJobPhone(e.target.value)}
-                    placeholder="77xxxxxxx"
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm font-mono-num"
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm font-mono-num"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">البريد الإلكتروني (اختياري)</label>
+                  <label className="block text-xs font-bold mb-1">بريد استقبال الطلبات</label>
                   <input
                     type="email"
                     value={jobEmail}
                     onChange={(e) => setJobEmail(e.target.value)}
-                    placeholder="hr@company.com"
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm"
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-[#D1CEC5] text-sm"
                   />
                 </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={companyLogo}
+                  onChange={(e) => setCompanyLogo(e.target.value)}
+                  placeholder="رابط شعار الشركة (اختياري)"
+                  className="flex-1 min-h-[40px] px-3 rounded-lg border border-[#D1CEC5] text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setWebSearchOpen(true)}
+                  className="min-h-[40px] px-3 rounded-lg border border-[#D1CEC5] text-xs font-bold cursor-pointer"
+                >
+                  بحث شعار
+                </button>
+              </div>
+
+              {/* Duration & Expiry + Featured + Fee Breakdown */}
+              <div className="rounded-xl border border-[#D4A459]/50 bg-[#FFFDF7] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-sm font-extrabold text-[#121619]">
+                    مدة عرض الإعلان وتاريخ الانتهاء
+                  </div>
+                  <span className="text-xs font-bold text-[#0E7C5B] font-mono-num">
+                    ينتهي تلقائياً بتاريخ: {computedExpiryPreview}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {jobsConfig.allowedDurationsDays.map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setJobDurationDays(d)}
+                      className={`px-3.5 py-2 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                        jobDurationDays === d
+                          ? 'bg-[#121619] text-white border-[#121619]'
+                          : 'bg-white text-[#121619] border-[#D1CEC5]'
+                      }`}
+                    >
+                      {d} يوم
+                    </button>
+                  ))}
+                </div>
+
+                <label className="flex items-start gap-2.5 p-2.5 rounded-lg bg-white border border-[#FCD34D] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={jobFeatured}
+                    onChange={(e) => setJobFeatured(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-[#D4A459]"
+                  />
+                  <div className="text-xs">
+                    <div className="font-extrabold text-[#92400E]">
+                      تثبيت وتمييز الإعلان في أعلى قائمة الوظائف
+                    </div>
+                    <div className="text-[#5B646D]">
+                      {isAdmin && jobsConfig.allowFreeForAdmins
+                        ? 'مجاني لحساب الإدارة'
+                        : `+${jobsConfig.featuredFeeYer.toLocaleString('en-US')} ر.ي`}
+                    </div>
+                  </div>
+                </label>
+
+                {/* Pricing Summary */}
+                <div className="rounded-lg bg-white border border-[#E2DFD7] p-3 text-xs space-y-1.5">
+                  <div className="flex justify-between">
+                    <span className="text-[#5B646D]">رسوم نشر الإعلان ({jobDurationDays} يوم)</span>
+                    <span className="font-bold font-mono-num">
+                      {postFeeSummary.feeYer.toLocaleString('en-US')} ر.ي
+                    </span>
+                  </div>
+                  {jobFeatured && (
+                    <div className="flex justify-between">
+                      <span className="text-[#5B646D]">رسوم التمييز والتثبيت بالأعلى</span>
+                      <span className="font-bold font-mono-num">
+                        {postFeeSummary.featuredFeeYer.toLocaleString('en-US')} ر.ي
+                      </span>
+                    </div>
+                  )}
+                  <div className="pt-1.5 border-t border-[#ECE8DF] flex justify-between text-sm font-extrabold">
+                    <span>الإجمالي المطلوب</span>
+                    <span className="text-[#0E7C5B] font-mono-num">
+                      {postFeeSummary.totalFeeYer === 0
+                        ? 'مجاني'
+                        : `${postFeeSummary.totalFeeYer.toLocaleString('en-US')} ر.ي`}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Payment Method */}
+                {postFeeSummary.totalFeeYer > 0 && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-bold text-[#121619]">طريقة سداد رسوم النشر:</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {jobsConfig.allowWalletPayment && (
+                        <button
+                          type="button"
+                          onClick={() => setPaymentMethod('wallet')}
+                          className={`p-2.5 rounded-lg border text-right text-xs cursor-pointer ${
+                            paymentMethod === 'wallet'
+                              ? 'border-[#0E7C5B] bg-[#0E7C5B]/10 font-bold'
+                              : 'border-[#D1CEC5] bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <Wallet className="w-4 h-4 text-[#0E7C5B]" />
+                            <span>خصم من رصيد المحفظة</span>
+                          </div>
+                          <div className="text-[11px] text-[#5B646D] mt-0.5 font-mono-num">
+                            رصيدك: {Math.round(currentUser?.walletBalance || 0).toLocaleString('en-US')} ر.ي
+                          </div>
+                        </button>
+                      )}
+                      {jobsConfig.allowManualTransferRef && (
+                        <button
+                          type="button"
+                          onClick={() => setPaymentMethod('transfer_ref')}
+                          className={`p-2.5 rounded-lg border text-right text-xs cursor-pointer ${
+                            paymentMethod === 'transfer_ref'
+                              ? 'border-[#0E7C5B] bg-[#0E7C5B]/10 font-bold'
+                              : 'border-[#D1CEC5] bg-white'
+                          }`}
+                        >
+                          <div>سداد بحوالة / سند تحويل</div>
+                          <div className="text-[11px] text-[#5B646D] mt-0.5">
+                            يُنشر بعد تأكيد الإدارة للرقم
+                          </div>
+                        </button>
+                      )}
+                    </div>
+
+                    {paymentMethod === 'transfer_ref' && (
+                      <input
+                        type="text"
+                        required
+                        value={paymentRef}
+                        onChange={(e) => setPaymentRef(e.target.value)}
+                        placeholder="أدخل رقم الحوالة أو سند التحويل المالي..."
+                        className="w-full min-h-[40px] px-3 rounded-lg border border-[#D1CEC5] text-xs font-mono-num bg-white"
+                      />
+                    )}
+                  </div>
+                )}
+
+                {jobsConfig.requireAdminApproval && !isAdmin && (
+                  <p className="text-[11px] text-amber-900 font-semibold">
+                    ملاحظة: تخضع إعلانات الوظائف لمراجعة الإدارة قبل الظهور للجمهور.
+                  </p>
+                )}
               </div>
 
               <button
                 type="submit"
                 disabled={postingJob}
-                className="w-full min-h-[46px] rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-sm font-bold disabled:opacity-60 cursor-pointer"
+                className="w-full min-h-[46px] rounded-xl bg-[#0E7C5B] hover:bg-[#0B664A] text-white text-sm font-extrabold disabled:opacity-60 cursor-pointer"
               >
-                {postingJob ? 'جاري النشر...' : 'نشر إعلان الوظيفة'}
+                {postingJob
+                  ? 'جاري معالجة ونشر الإعلان...'
+                  : postFeeSummary.totalFeeYer > 0
+                    ? `تأكيد ونشر الوظيفة (${postFeeSummary.totalFeeYer.toLocaleString('en-US')} ر.ي)`
+                    : 'نشر إعلان الوظيفة'}
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Applicants Modal (for poster/admin) */}
-      {inspectJob && (
+      {/* RENEW JOB MODAL */}
+      {renewJob && (
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`المتقدمون لوظيفة ${inspectJob.title}`}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setInspectJob(null);
-          }}
-          className="fixed inset-0 z-[110] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3"
+          onClick={() => setRenewJob(null)}
         >
-          <div
+          <form
+            onSubmit={handleRenewJob}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl max-h-[90dvh] rounded-t-3xl sm:rounded-2xl bg-white border border-[#E2DFD7] shadow-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-md rounded-2xl bg-white border border-[#E2DFD7] shadow-2xl p-5 space-y-4"
           >
-            <div className="px-4 sm:px-5 py-3.5 border-b border-[#E2DFD7] bg-[#FAF9F6] flex items-center justify-between shrink-0">
-              <div className="min-w-0">
-                <h3 className="text-sm sm:text-base font-extrabold text-[#121619] truncate">
-                  المتقدمون للوظيفة
-                </h3>
-                <p className="text-xs text-[#4B5563] truncate">{inspectJob.title}</p>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold">تجديد مدة عرض الوظيفة</h3>
+                <p className="text-xs text-[#5B646D]">{renewJob.title}</p>
               </div>
-              <button
-                type="button"
-                onClick={() => setInspectJob(null)}
-                aria-label="إغلاق"
-                className="min-w-[40px] min-h-[40px] rounded-xl border border-[#E2DFD7] bg-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-5 h-5" />
+              <button type="button" onClick={() => setRenewJob(null)} className="cursor-pointer">
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 sm:p-5 space-y-3 overflow-y-auto flex-1 min-h-0 overscroll-contain kanz-safe-bottom">
+            {renewError && (
+              <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2 text-xs font-semibold">
+                {renewError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              {jobsConfig.allowedDurationsDays.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setRenewDuration(d)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                    renewDuration === d
+                      ? 'bg-[#121619] text-white border-[#121619]'
+                      : 'bg-white border-[#D1CEC5]'
+                  }`}
+                >
+                  +{d} يوم
+                </button>
+              ))}
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={renewFeatured}
+                onChange={(e) => setRenewFeatured(e.target.checked)}
+                className="w-4 h-4 accent-[#D4A459]"
+              />
+              <span>تمييز الإعلان في أعلى القائمة</span>
+            </label>
+
+            <div className="rounded-lg bg-[#FAFAF8] border border-[#E2DFD7] p-3 flex justify-between text-xs font-bold">
+              <span>إجمالي رسوم التجديد</span>
+              <span className="text-[#0E7C5B] font-mono-num">
+                {renewFeeSummary.totalFeeYer === 0
+                  ? 'مجاني'
+                  : `${renewFeeSummary.totalFeeYer.toLocaleString('en-US')} ر.ي`}
+              </span>
+            </div>
+
+            <button
+              type="submit"
+              disabled={renewBusy}
+              className="w-full min-h-[44px] rounded-xl bg-[#0E7C5B] text-white text-sm font-bold disabled:opacity-60 cursor-pointer"
+            >
+              {renewBusy ? 'جاري التجديد...' : 'تأكيد التجديد الآن'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* INSPECT APPLICANTS MODAL */}
+      {inspectJob && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3"
+          onClick={() => setInspectJob(null)}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white border border-[#E2DFD7] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 bg-white border-b border-[#E2DFD7] px-5 py-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-extrabold">المتقدمون: {inspectJob.title}</h3>
+                <p className="text-xs text-[#5B646D]">{jobApplicants.length} متقدم</p>
+              </div>
+              <button type="button" onClick={() => setInspectJob(null)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
               {loadingApplicants ? (
-                <div className="h-32 rounded-xl kanz-skeleton" />
+                <div className="p-6 text-center text-sm text-[#4B5563]">جاري التحميل...</div>
               ) : jobApplicants.length === 0 ? (
-                <div className="py-10 text-center text-sm text-[#4B5563]">
-                  لا يوجد متقدمون لهذه الوظيفة حتى الآن.
-                </div>
+                <div className="p-6 text-center text-sm text-[#4B5563]">لا يوجد متقدمون بعد.</div>
               ) : (
                 jobApplicants.map((app) => (
                   <div
                     key={app.id}
-                    className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3.5 space-y-2"
+                    className="rounded-xl border border-[#E2DFD7] bg-[#FAFAF8] p-4 space-y-2"
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <div className="text-sm font-extrabold text-[#121619]">{app.fullName}</div>
-                        <div className="text-xs text-[#4B5563]">
-                          {app.city} · خبرة {app.experienceYears} سنوات ·{' '}
-                          <span className="font-mono-num">{app.phone}</span>
+                        <div className="text-sm font-extrabold">{app.fullName}</div>
+                        <div className="text-xs text-[#4B5563] font-mono-num">
+                          {app.phone} • {app.city} • خبرة {app.experienceYears} سنوات
                         </div>
                       </div>
-                      <span
-                        className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold shrink-0 ${APP_STATUS_STYLES[app.status]}`}
+                      <select
+                        value={app.status}
+                        onChange={(e) =>
+                          void handleUpdateApplicantStatus(
+                            app.id,
+                            e.target.value as JobApplicationStatus
+                          )
+                        }
+                        className="min-h-[36px] px-2 rounded-lg border border-[#D1CEC5] text-xs font-bold bg-white"
                       >
-                        {JOB_APP_STATUS_LABELS[app.status]}
-                      </span>
+                        <option value="submitted">تم الاستلام</option>
+                        <option value="shortlisted">مؤهل للمقابلة</option>
+                        <option value="accepted">مقبول</option>
+                        <option value="rejected">مرفوض</option>
+                      </select>
                     </div>
                     <p className="text-xs text-[#374151] leading-relaxed">{app.coverMessage}</p>
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      {app.resumeUrl && (
-                        <a
-                          href={app.resumeUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="min-h-[34px] px-2.5 rounded-lg bg-white border border-[#D1CEC5] text-[11px] font-bold inline-flex items-center gap-1"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                          <span>عرض السيرة الذاتية</span>
-                        </a>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void handleUpdateApplicantStatus(app.id, 'shortlisted')}
-                        className="min-h-[34px] px-2.5 rounded-lg bg-sky-700 text-white text-[11px] font-bold cursor-pointer"
+                    {app.resumeUrl && (
+                      <a
+                        href={app.resumeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-bold text-[#0E7C5B] hover:underline"
                       >
-                        تأهيل للمقابلة
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleUpdateApplicantStatus(app.id, 'accepted')}
-                        className="min-h-[34px] px-2.5 rounded-lg bg-[#0E7C5B] text-white text-[11px] font-bold cursor-pointer"
-                      >
-                        قبول
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleUpdateApplicantStatus(app.id, 'rejected')}
-                        className="min-h-[34px] px-2.5 rounded-lg border border-rose-200 text-rose-700 bg-white text-[11px] font-bold cursor-pointer"
-                      >
-                        رفض
-                      </button>
-                    </div>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>عرض السيرة الذاتية</span>
+                      </a>
+                    )}
                   </div>
                 ))
               )}
@@ -1287,7 +1950,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
       <WebMediaSearchModal
         isOpen={webSearchOpen}
         initialMode="image"
-        initialQuery={companyName || jobTitle || 'شعار شركة'}
+        initialQuery={companyName || 'company logo'}
         onClose={() => setWebSearchOpen(false)}
         onSelectImage={(url) => setCompanyLogo(url)}
       />

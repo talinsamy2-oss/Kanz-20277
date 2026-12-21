@@ -40,6 +40,26 @@ export const CATEGORY_PRESET_IMAGES: {
     url: '/src/assets/images/haraj_wooden_sofa_1795634362983.jpg',
   },
   {
+    id: 'fashion',
+    label: 'الأزياء والملابس',
+    url: '/src/assets/images/cat_yemen_fashion_1797884525081.jpg',
+  },
+  {
+    id: 'restaurant',
+    label: 'المطاعم والمأكولات',
+    url: '/src/assets/images/cat_yemen_restaurant_1797884523549.jpg',
+  },
+  {
+    id: 'perfume',
+    label: 'العطور والعود والهدايا',
+    url: '/src/assets/images/cat_yemen_perfume_1797884523899.jpg',
+  },
+  {
+    id: 'grocery',
+    label: 'السوبر ماركت والتموينات',
+    url: '/src/assets/images/cat_yemen_grocery_1797884524113.jpg',
+  },
+  {
     id: 'market',
     label: 'السوق التراثي العام',
     url: '/src/assets/images/hero_yemen_commerce_1794956798825.jpg',
@@ -60,7 +80,10 @@ const BUILTIN_CATEGORY_IMAGE_BY_ID: Record<string, string> = {
   'cat-headphones': '/src/assets/images/haraj_solar_inverter_1795634364843.jpg',
   'cat-cars': '/src/assets/images/haraj_sedan_car_1795634363287.jpg',
   'cat-sports': '/src/assets/images/hero_yemen_commerce_1794956798825.jpg',
-  'cat-clothing': '/src/assets/images/store_mocha_coffee_1794956799801.jpg',
+  'cat-clothing': '/src/assets/images/cat_yemen_fashion_1797884525081.jpg',
+  'cat-restaurants': '/src/assets/images/cat_yemen_restaurant_1797884523549.jpg',
+  'cat-perfumes': '/src/assets/images/cat_yemen_perfume_1797884523899.jpg',
+  'cat-grocery': '/src/assets/images/cat_yemen_grocery_1797884524113.jpg',
   'cat-library': '/src/assets/images/hero_yemen_commerce_1794956798825.jpg',
 };
 
@@ -415,10 +438,22 @@ export function validateCategoryPayload(
 
 function resolveKeywordCategoryImage(name: string): string | undefined {
   const n = normalizeCategoryText(name);
+  if (n.includes('مطعم') || n.includes('ماكول') || n.includes('مأكول') || n.includes('وجب') || n.includes('مندي')) {
+    return '/src/assets/images/cat_yemen_restaurant_1797884523549.jpg';
+  }
+  if (n.includes('ازياء') || n.includes('أزياء') || n.includes('ملابس') || n.includes('عباي') || n.includes('ثوب') || n.includes('موض')) {
+    return '/src/assets/images/cat_yemen_fashion_1797884525081.jpg';
+  }
+  if (n.includes('عطر') || n.includes('عطور') || n.includes('بخور') || n.includes('عود') || n.includes('هداي') || n.includes('هدي')) {
+    return '/src/assets/images/cat_yemen_perfume_1797884523899.jpg';
+  }
+  if (n.includes('سوبر') || n.includes('ماركت') || n.includes('بقال') || n.includes('تموين') || n.includes('مواد غذ')) {
+    return '/src/assets/images/cat_yemen_grocery_1797884524113.jpg';
+  }
   if (n.includes('بن') || n.includes('قهو') || n.includes('قشر') || n.includes('مشروب')) {
     return '/src/assets/images/store_mocha_coffee_1794956799801.jpg';
   }
-  if (n.includes('عسل') || n.includes('تموين') || n.includes('غذ') || n.includes('بهار') || n.includes('مطعم')) {
+  if (n.includes('عسل') || n.includes('غذ') || n.includes('بهار')) {
     return '/src/assets/images/store_sidr_honey_1794956799738.jpg';
   }
   if (n.includes('حرف') || n.includes('يدوي') || n.includes('فض') || n.includes('نسيج')) {
@@ -453,21 +488,22 @@ export function resolveCategoryLiveImage(
   const mainId = category.parentId ? category.parentId : category.id;
   const subId = category.parentId ? category.id : 'all';
 
+  const byKeyword = resolveKeywordCategoryImage(category.name);
+
   for (const prod of products) {
     if (matchesCategorySelection(prod, catScope, mainId, subId, storeById.get(prod.storeId))) {
       const safeProdImg = sanitizeSafeMediaUrl(prod.image, '');
-      if (safeProdImg) return safeProdImg;
+      if (safeProdImg && safeProdImg !== DEFAULT_CATEGORY_FALLBACK_IMAGE) return safeProdImg;
     }
   }
 
   for (const st of stores) {
     if (matchesCategorySelection(st, catScope, mainId, subId)) {
       const safeStoreImg = sanitizeSafeMediaUrl(st.coverImage || st.image, '');
-      if (safeStoreImg) return safeStoreImg;
+      if (safeStoreImg && safeStoreImg !== DEFAULT_CATEGORY_FALLBACK_IMAGE) return safeStoreImg;
     }
   }
 
-  const byKeyword = resolveKeywordCategoryImage(category.name);
   if (byKeyword) return byKeyword;
 
   return DEFAULT_CATEGORY_FALLBACK_IMAGE;

@@ -22,6 +22,7 @@ import {
   Store,
   Tag,
   Truck,
+  UserCheck,
   Wrench,
   X,
   Zap,
@@ -245,6 +246,22 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
           currentUser.role === 'craftsman',
       },
       {
+        id: 'medical',
+        label: 'بوابة المنشأة الطبية',
+        group: 'portals',
+        icon: <Stethoscope className="w-4 h-4 shrink-0" />,
+        allowed: hasPermission(currentUser, 'medical_portal'),
+      },
+      {
+        id: 'doctor',
+        label: 'بوابة الطبيب والاستشارات',
+        group: 'portals',
+        icon: <UserCheck className="w-4 h-4 shrink-0" />,
+        allowed:
+          hasPermission(currentUser, 'doctor_portal') ||
+          currentUser.role === 'doctor',
+      },
+      {
         id: 'driver',
         label: 'طلبات التوصيل',
         group: 'portals',
@@ -287,6 +304,15 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
   const roleLabel = useMemo(() => {
     if (currentUser.role === 'admin' || currentUser.role === 'staff') {
       return 'الإدارة المركزية';
+    }
+    if (currentUser.role === 'doctor') return 'بوابة الطبيب / المستشار';
+    if (
+      currentUser.role === 'hospital' ||
+      currentUser.role === 'clinic' ||
+      currentUser.role === 'pharmacy' ||
+      currentUser.role === 'medical_wholesaler'
+    ) {
+      return 'حساب منشأة طبية';
     }
     if (currentUser.role === 'driver') return 'حساب كابتن';
     if (currentUser.role === 'craftsman') return 'حساب مهني';

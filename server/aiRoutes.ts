@@ -51,6 +51,18 @@ import { getVisibleOrdersForUser, hasPermission } from '../src/utils/permissions
 import type { PlatformDatabase } from './app';
 import { sanitizePlainText } from './security';
 import {
+  createDevNote,
+  deleteDevNote,
+  getDevNotesSummary,
+  listDevNotes,
+  updateDevNote,
+} from './devNotesStore';
+import type {
+  DevNoteCategory,
+  DevNotePriority,
+  DevNoteStatus,
+} from '../src/lib/devNotesCore';
+import {
   INTERFACE_AI_LIBRARIES,
   mapScreenToAiInterfaceDomain,
   sanitizePrivateAiConfigUpdate,
@@ -68,14 +80,20 @@ import {
 import {
   mergeTrainedRulesBatch,
   sanitizeSovereignTrainingInput,
+  validateImportedTrainingEntries,
   type SovereignTrainingInput,
 } from '../src/lib/ai/sovereignNlpCore';
 import { mergeSovereignTrainingPack } from '../src/lib/ai/sovereignTrainingPacks';
+import type { HealthcareFacility, JobListing } from '../src/utils/communityHubEngine';
 import {
+  dismissSovereignKnowledgeGap,
+  evaluateSovereignModelAccuracy,
   findTopSovereignKnowledgeContext,
   generateSovereignAdPoster,
   generateSovereignAdVideo,
   getSovereignModelSummary,
+  listSovereignKnowledgeGaps,
+  recordSovereignKnowledgeGap,
   runSovereignLocalAssistant,
   SOVEREIGN_MODEL_ID,
 } from './sovereignAiEngine';
@@ -179,6 +197,10 @@ interface RegisterAiRoutesDeps {
   ) => void;
   mediaDir?: string;
   mediaGenerator?: ProductAiMediaGenerator;
+  getCommunitySnapshot?: () => Promise<{
+    facilities: HealthcareFacility[];
+    jobs: JobListing[];
+  }>;
 }
 
 const VALID_MODES = new Set<AiAssistantMode>([
@@ -938,6 +960,7 @@ export function registerAiRoutes({
   appendAudit,
   mediaDir,
   mediaGenerator,
+  getCommunitySnapshot,
 }: RegisterAiRoutesDeps): void {
   const runLocked = async <T>(fn: () => T | Promise<T>): Promise<T> => {
     if (withDbLock) {
@@ -1780,6 +1803,187 @@ export function registerAiRoutes({
     });
   });
 
+  app.get('/api/ai/sovereign/gaps', (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (
+      actor.role !== 'admin' &&
+      actor.role !== 'staff' &&
+      !hasPermission(actor, 'admin_dashboard') &&
+      !hasPermission(actor, 'manage_security')
+    ) {
+      res.status(403).json({
+        error: 'مراجعة فجوات المعرفة للنموذج السيادي مخصصة للإدارة فقط.',
+      });
+      return;
+    }
+    res.json({
+      gaps: listSovereignKnowledgeGaps(),
+    });
+  });
+
+  app.post('/api/ai/sovereign/gaps/report', (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (!checkRateLimit(req, res, 'ai-sovereign-gap-report', 15, 60_000, actor.id)) {
+      return;
+    }
+    const body = (req.body || {}) as {
+      query?: string;
+      domain?: AiInterfaceDomain | 'all';
+      replyPreview?: string;
+      note?: string;
+      source?: 'user_feedback' | 'kanz_live';
+    };
+    const query = sanitizePlainText(String(body.query || ''), 240);
+    if (query.length < 4) {
+      res.status(400).json({ error: 'يرجى تحديد السؤال أو الرسالة المطلوب تحسين إجابتها.' });
+      return;
+    }
+    const gap = recordSovereignKnowledgeGap({
+      query,
+      domain: body.domain || 'all',
+      source: body.source === 'kanz_live' ? 'kanz_live' : 'user_feedback',
+      confidencePercent: 25,
+      replyPreview: typeof body.replyPreview === 'string' ? body.replyPreview.slice(0, 220) : undefined,
+      note: typeof body.note === 'string' ? sanitizePlainText(body.note, 220) : `بلاغ تحسين من ${actor.role}`,
+    });
+    res.json({ ok: true, gap });
+  });
+
+  app.delete('/api/ai/sovereign/gaps/:id', (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (
+      actor.role !== 'admin' &&
+      actor.role !== 'staff' &&
+      !hasPermission(actor, 'admin_dashboard') &&
+      !hasPermission(actor, 'manage_security')
+    ) {
+      res.status(403).json({ error: 'حذف فجوات المعرفة مخصص للإدارة فقط.' });
+      return;
+    }
+    dismissSovereignKnowledgeGap(req.params.id);
+    res.json({ ok: true, gaps: listSovereignKnowledgeGaps() });
+  });
+
+  app.post('/api/ai/sovereign/evaluate', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (
+      actor.role !== 'admin' &&
+      actor.role !== 'staff' &&
+      !hasPermission(actor, 'admin_dashboard') &&
+      !hasPermission(actor, 'manage_security')
+    ) {
+      res.status(403).json({
+        error: 'تشغيل اختبار الدقة المعياري للنموذج السيادي مخصص للإدارة فقط.',
+      });
+      return;
+    }
+    if (!checkRateLimit(req, res, 'ai-sovereign-eval', 12, 60_000, actor.id)) {
+      return;
+    }
+    const communitySnapshot = getCommunitySnapshot
+      ? await getCommunitySnapshot().catch(() => ({ facilities: [], jobs: [] }))
+      : undefined;
+    const evaluation = evaluateSovereignModelAccuracy({
+      db,
+      actor,
+      communitySnapshot,
+    });
+    appendAudit(
+      actor.name,
+      actor.role,
+      `تشغيل اختبار الدقة المعياري للنموذج السيادي (${evaluation.passedCases}/${evaluation.totalCases})`,
+      `نسبة النجاح ${evaluation.passRatePercent}%`,
+      'info'
+    );
+    res.json(evaluation);
+  });
+
+  app.get('/api/ai/sovereign/export', (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (
+      actor.role !== 'admin' &&
+      actor.role !== 'staff' &&
+      !hasPermission(actor, 'admin_dashboard') &&
+      !hasPermission(actor, 'manage_security')
+    ) {
+      res.status(403).json({
+        error: 'تصدير قواعد التدريب السيادية مخصص للإدارة فقط.',
+      });
+      return;
+    }
+    res.json({
+      schemaVersion: 1,
+      modelId: SOVEREIGN_MODEL_ID,
+      exportedAt: new Date().toISOString(),
+      entries: db.sovereignTrainingEntries || [],
+    });
+  });
+
+  app.post('/api/ai/sovereign/import', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (
+      actor.role !== 'admin' &&
+      actor.role !== 'staff' &&
+      !hasPermission(actor, 'admin_dashboard') &&
+      !hasPermission(actor, 'manage_security')
+    ) {
+      res.status(403).json({
+        error: 'استيراد قواعد التدريب السيادية مخصص للإدارة فقط.',
+      });
+      return;
+    }
+    const bodyObj =
+      req.body && typeof req.body === 'object'
+        ? (req.body as { payload?: unknown; overwrite?: boolean })
+        : {};
+    const importPayload = 'payload' in bodyObj ? bodyObj.payload : req.body;
+    const check = validateImportedTrainingEntries(importPayload);
+    if (!check.valid) {
+      res.status(400).json({ error: check.error || 'ملف الاستيراد غير صالح.' });
+      return;
+    }
+    const overwrite = Boolean(bodyObj.overwrite);
+    let addedCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+    await runLocked(() => {
+      const merged = mergeTrainedRulesBatch({
+        existing: Array.isArray(db.sovereignTrainingEntries)
+          ? db.sovereignTrainingEntries
+          : [],
+        incoming: check.entries,
+        idPrefix: 'sov-imp',
+        overwriteMatchedQuestions: overwrite,
+      });
+      db.sovereignTrainingEntries = merged.entries;
+      addedCount = merged.addedCount;
+      updatedCount = merged.updatedCount;
+      skippedCount = merged.skippedCount;
+      appendAudit(
+        actor.name,
+        actor.role,
+        'استيراد قواعد تدريب للنموذج السيادي من ملف JSON',
+        `إضافة: ${addedCount} · تحديث: ${updatedCount} · متخطى: ${skippedCount + check.rejectedCount}`,
+        'info'
+      );
+      saveDb?.();
+    });
+    res.json({
+      success: true,
+      addedCount,
+      updatedCount,
+      skippedCount: skippedCount + check.rejectedCount,
+      summary: getSovereignModelSummary(db),
+      entries: db.sovereignTrainingEntries || [],
+    });
+  });
+
   const geminiTtsCooldownUntil = new Map<string, number>();
   const isGeminiTtsRateLimited = (err: unknown): boolean => {
     const raw = err instanceof Error ? err.message : String(err || '');
@@ -2324,6 +2528,9 @@ export function registerAiRoutes({
         (actor.role === 'admin' ||
           actor.role === 'staff' ||
           hasPermission(actor, 'admin_dashboard'));
+      const communitySnapshot = getCommunitySnapshot
+        ? await getCommunitySnapshot().catch(() => ({ facilities: [], jobs: [] }))
+        : undefined;
       const sovRes = runSovereignLocalAssistant({
         db,
         actor,
@@ -2338,7 +2545,24 @@ export function registerAiRoutes({
         personaName: activePersona.name,
         hasImageAttachment: Boolean(imageAttachment),
         matchAllDomains: canTestAllDomains,
+        communitySnapshot,
       });
+      // Automatically record low-confidence queries so Admin can close knowledge gaps
+      if (
+        !sovRes.matchedRule &&
+        (sovRes.confidencePercent ?? 0) < 40 &&
+        interfaceDomain === 'storefront' &&
+        mode === 'customer_chat' &&
+        cleanPrompt.length >= 6
+      ) {
+        recordSovereignKnowledgeGap({
+          query: cleanPrompt,
+          domain: interfaceDomain,
+          source: 'low_confidence',
+          confidencePercent: sovRes.confidencePercent ?? 0,
+          replyPreview: sovRes.reply.slice(0, 200),
+        });
+      }
       appendAudit(
         actor.name,
         actor.role,
@@ -2926,6 +3150,124 @@ export function registerAiRoutes({
         error: mapped.message,
       });
     }
+  });
+
+  app.get('/api/dev-notes', (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    const isAdminOrStaff =
+      actor.role === 'admin' ||
+      actor.role === 'staff' ||
+      hasPermission(actor, 'admin_dashboard');
+
+    const status = typeof req.query.status === 'string' && req.query.status !== 'all'
+      ? (req.query.status as DevNoteStatus)
+      : undefined;
+    const category = typeof req.query.category === 'string' && req.query.category !== 'all'
+      ? (req.query.category as DevNoteCategory)
+      : undefined;
+    const priority = typeof req.query.priority === 'string' && req.query.priority !== 'all'
+      ? (req.query.priority as DevNotePriority)
+      : undefined;
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+
+    const notes = listDevNotes({
+      authorId: isAdminOrStaff ? undefined : actor.id,
+      status,
+      category,
+      priority,
+      search,
+    });
+    const summary = getDevNotesSummary(isAdminOrStaff ? undefined : actor.id);
+    res.json({ notes, summary, canManageAll: isAdminOrStaff });
+  });
+
+  app.post('/api/dev-notes', (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (!checkRateLimit(req, res, 'dev-note-create', 25, 60_000, actor.id)) {
+      return;
+    }
+    const created = createDevNote({
+      input: req.body,
+      authorId: actor.id,
+      authorName: actor.name,
+      authorRole: actor.role,
+    });
+    if (!created.ok) {
+      res.status(400).json({ error: created.error });
+      return;
+    }
+    appendAudit(
+      actor.name,
+      actor.role,
+      `تسجيل ملاحظة تطوير: ${created.note.title.slice(0, 60)}`,
+      created.note.category,
+      'info'
+    );
+    const isAdminOrStaff =
+      actor.role === 'admin' ||
+      actor.role === 'staff' ||
+      hasPermission(actor, 'admin_dashboard');
+    res.status(201).json({
+      note: created.note,
+      notes: isAdminOrStaff ? created.notes : listDevNotes({ authorId: actor.id }),
+      summary: getDevNotesSummary(isAdminOrStaff ? undefined : actor.id),
+    });
+  });
+
+  app.patch('/api/dev-notes/:id', (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (
+      actor.role !== 'admin' &&
+      actor.role !== 'staff' &&
+      !hasPermission(actor, 'admin_dashboard')
+    ) {
+      res.status(403).json({ error: 'تحديث حالة ملاحظات التطوير مخصص لمدير النظام والموظفين المخوّلين فقط.' });
+      return;
+    }
+    const id = sanitizePlainText(String(req.params.id || ''), 80);
+    const result = updateDevNote(id, req.body);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    appendAudit(
+      actor.name,
+      actor.role,
+      `تحديث ملاحظة تطوير: ${result.note.title.slice(0, 50)} -> ${result.note.status}`,
+      result.note.id,
+      'info'
+    );
+    res.json({ note: result.note, notes: result.notes, summary: result.summary });
+  });
+
+  app.delete('/api/dev-notes/:id', (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (
+      actor.role !== 'admin' &&
+      actor.role !== 'staff' &&
+      !hasPermission(actor, 'admin_dashboard')
+    ) {
+      res.status(403).json({ error: 'حذف ملاحظات التطوير مخصص لمدير النظام فقط.' });
+      return;
+    }
+    const id = sanitizePlainText(String(req.params.id || ''), 80);
+    const result = deleteDevNote(id);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    appendAudit(
+      actor.name,
+      actor.role,
+      `حذف ملاحظة تطوير (${id})`,
+      id,
+      'info'
+    );
+    res.json({ ok: true, notes: result.notes, summary: result.summary });
   });
 
   app.get('/api/media/generated/:filename', (req, res) => {

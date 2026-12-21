@@ -38,8 +38,21 @@ import {
   LayoutGrid,
   Flag,
   Box,
+  Navigation,
 } from 'lucide-react';
 import { formatCategoryLabel, formatStoreName } from '../utils/arabicTextHelper';
+import {
+  NearbyDiscoveryMapModal,
+  type NearbyPlaceItem,
+} from './maps/NearbyDiscoveryMapModal';
+import {
+  buildGoogleMapsDirectionsUrl,
+  formatDistanceAr,
+  haversineDistanceKm,
+  isValidLatLng,
+  type GeoPoint,
+} from '../utils/geoLocationEngine';
+import type { HealthcareFacility } from '../utils/communityHubEngine';
 const HERO_IMAGE_URL = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
 
 const normalizeSearchText = (value: string) =>
@@ -171,6 +184,7 @@ interface StorefrontViewProps {
   governorates: YemenGovernorate[];
   config: CommissionConfig;
   currentUser: PlatformUser | null;
+  mapsApiKey?: string;
   customerTrustScore?: CustomerTrustScore;
   initialStoreId?: string | null;
   favoriteStoreIds?: string[];
@@ -269,6 +283,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   governorates,
   config,
   currentUser,
+  mapsApiKey = '',
   customerTrustScore,
   initialStoreId,
   favoriteStoreIds = [],
@@ -344,6 +359,23 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const [selectedSubCategoryId, setSelectedSubCategoryId] =
     useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [nearbyMapOpen, setNearbyMapOpen] = useState(false);
+  const [nearbyHealthcare, setNearbyHealthcare] = useState<HealthcareFacility[]>([]);
+  const [userGeoPoint, setUserGeoPoint] = useState<GeoPoint | null>(null);
+
+  const openUnifiedNearbyMap = () => {
+    setNearbyMapOpen(true);
+    if (nearbyHealthcare.length === 0) {
+      fetch('/api/healthcare/facilities')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { facilities?: HealthcareFacility[] } | null) => {
+          if (Array.isArray(d?.facilities)) {
+            setNearbyHealthcare(d.facilities);
+          }
+        })
+        .catch(() => {});
+    }
+  };
 
   useEffect(() => {
     trackStorefrontEvent('storefront_visit', {
@@ -2039,6 +2071,21 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       ★ {Number(effectiveRating ?? 0).toFixed(1)}
                       {reviewsCount > 0 ? ` (${reviewsCount})` : ''}
                     </span>
+                    {isValidLatLng(store.lat, store.lng) && (
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#0E7C5B]">
+                        <MapPin className="w-3 h-3 shrink-0" />
+                        {userGeoPoint
+                          ? formatDistanceAr(
+                              haversineDistanceKm(
+                                userGeoPoint.lat,
+                                userGeoPoint.lng,
+                                store.lat!,
+                                store.lng!
+                              )
+                            )
+                          : 'على الخريطة'}
+                      </span>
+                    )}
                     <span className="text-[#0E7C5B] font-semibold whitespace-nowrap">
                       تصفح المتجر ←
                     </span>
@@ -2257,6 +2304,18 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 </select>
               </div>
             </div>
+
+            <button
+              type="button"
+              data-testid="storefront-open-nearby-map"
+              onClick={openUnifiedNearbyMap}
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 h-9 rounded-lg border border-[#0E7C5B]/35 bg-[#0E7C5B]/10 hover:bg-[#0E7C5B]/15 text-[#0E7C5B] text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
+              title="البحث عن المتاجر والمستشفيات والمهنيين القريبين على الخريطة"
+            >
+              <MapPin className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">القريب</span>
+              <span className="hidden sm:inline">الخريطة والقريب</span>
+            </button>
 
             <button
               type="button"
@@ -2741,6 +2800,49 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                           >
                             {activeSelectedStore.tagline || activeSelectedStore.description}
                           </p>
+                          {(isValidLatLng(activeSelectedStore.lat, activeSelectedStore.lng) ||
+                            activeSelectedStore.address ||
+                            activeSelectedStore.locationLabel) && (
+                            <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+                              {(activeSelectedStore.locationLabel || activeSelectedStore.address) && (
+                                <span
+                                  className="inline-flex items-center gap-1"
+                                  style={{ color: activeStoreTheme.headerSubtext }}
+                                >
+                                  <MapPin className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                                  <span>
+                                    {activeSelectedStore.locationLabel || activeSelectedStore.address}
+                                  </span>
+                                </span>
+                              )}
+                              {isValidLatLng(activeSelectedStore.lat, activeSelectedStore.lng) && (
+                                <a
+                                  href={buildGoogleMapsDirectionsUrl(
+                                    activeSelectedStore.lat!,
+                                    activeSelectedStore.lng!
+                                  )}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white font-bold"
+                                >
+                                  <Navigation className="w-3 h-3" />
+                                  <span>
+                                    الاتجاهات عبر خرائط جوجل
+                                    {userGeoPoint
+                                      ? ` (${formatDistanceAr(
+                                          haversineDistanceKm(
+                                            userGeoPoint.lat,
+                                            userGeoPoint.lng,
+                                            activeSelectedStore.lat!,
+                                            activeSelectedStore.lng!
+                                          )
+                                        )})`
+                                      : ''}
+                                  </span>
+                                </a>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -5273,6 +5375,60 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           </span>
         </button>
       </div>
+
+      <NearbyDiscoveryMapModal
+        isOpen={nearbyMapOpen}
+        onClose={() => setNearbyMapOpen(false)}
+        apiKey={mapsApiKey}
+        defaultFilter="all"
+        defaultGovernorate={currentUser?.governorate || 'أمانة العاصمة'}
+        initialUserLocation={userGeoPoint}
+        onUserLocationChange={setUserGeoPoint}
+        items={[
+          ...stores.map((s): NearbyPlaceItem => ({
+            id: `store:${s.id}`,
+            type: s.vendorType === 'craftsman' ? 'craftsman' : 'store',
+            name: formatStoreName(s.name),
+            subtitle:
+              s.vendorType === 'craftsman'
+                ? s.craftSpecialty || formatCategoryLabel(s.category)
+                : formatCategoryLabel(s.category),
+            governorate: s.governorate,
+            district: s.district,
+            address: s.locationLabel || s.address,
+            workingHours: s.workingHours,
+            lat: s.lat,
+            lng: s.lng,
+            verified: s.verified,
+            rating: s.rating,
+            actionLabel: s.vendorType === 'craftsman' ? 'عرض الملف' : 'دخول المتجر',
+          })),
+          ...nearbyHealthcare.map((fac): NearbyPlaceItem => ({
+            id: `hc:${fac.id}`,
+            type: fac.facilityType === 'pharmacy' ? 'pharmacy' : 'healthcare',
+            name: fac.name,
+            subtitle: fac.specialties[0] || 'منشأة طبية',
+            governorate: fac.governorate,
+            district: fac.district,
+            address: fac.locationLabel || fac.address,
+            workingHours: fac.workingHours,
+            phone: fac.phone,
+            lat: fac.lat,
+            lng: fac.lng,
+            verified: fac.verified,
+            emergency24h: fac.emergency24h,
+            rating: fac.rating,
+            actionLabel: 'فتح القسم الطبي',
+          })),
+        ]}
+        onSelectItem={(item) => {
+          if (item.id.startsWith('store:')) {
+            openDedicatedStore(item.id.slice('store:'.length));
+          } else if (item.id.startsWith('hc:')) {
+            onNavigateSection?.('healthcare');
+          }
+        }}
+      />
     </div>
   );
 };

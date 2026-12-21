@@ -63,6 +63,7 @@ export const ROLE_ORDER: readonly UserRole[] = [
   'clinic',
   'pharmacy',
   'medical_wholesaler',
+  'doctor',
   'staff',
   'admin',
 ];
@@ -76,6 +77,7 @@ export const NON_ADMIN_ROLES: readonly UserRole[] = [
   'clinic',
   'pharmacy',
   'medical_wholesaler',
+  'doctor',
   'staff',
 ];
 
@@ -113,6 +115,7 @@ export const ALL_PERMISSION_LABELS: Record<PermissionKey, string> = {
   manage_merchant_categories: 'إضافة أقسام رئيسية وفرعية جديدة للتاجر',
   craftsman_portal: 'بوابة أصحاب المهن والفنيين',
   medical_portal: 'بوابة المنشآت الطبية والصيدليات والجملة',
+  doctor_portal: 'بوابة الطبيب والاستشارات عن بعد',
   admin_dashboard: 'دخول لوحة التحكم الإدارية',
   approve_accounts: 'اعتماد وتجميد الحسابات والوثائق',
   edit_any_user: 'تعديل بيانات أي مستخدم بالنظام',
@@ -143,6 +146,7 @@ export const PERMISSION_DESCRIPTIONS: Record<PermissionKey, string> = {
   manage_merchant_categories: 'تخصيص أقسام رئيسية وفرعية لمتجر التاجر',
   craftsman_portal: 'استلام عروض الصيانة والأعمال الهندسية وإدارة المواعيد',
   medical_portal: 'إدارة العيادة/المستشفى/الصيدلية، المواعيد، وطلبات الجملة الدوائية',
+  doctor_portal: 'استقبال مواعيد المرضى وإتمام المعاينة والاستشارة عن بعد والردود والملفات',
   admin_dashboard: 'الدخول إلى مركز العمليات ولوحة التحكم الإدارية',
   approve_accounts: 'مراجعة الوثائق القانونية وتفعيل أو إيقاف الحسابات',
   edit_any_user: 'تحديث بيانات الحسابات وأرصدتها وحالاتها',
@@ -192,8 +196,8 @@ export const PERMISSION_GROUPS: PermissionGroupDefinition[] = [
   {
     id: 'medical_sector',
     labelAr: 'القطاع الطبي وإعلانات الوظائف',
-    descriptionAr: 'صلاحيات المنشآت الطبية والصيدليات وشركات الجملة ونشر الوظائف',
-    permissions: ['medical_portal', 'jobs_post'],
+    descriptionAr: 'صلاحيات المنشآت الطبية والأطباء والمستشارين وشركات الجملة ونشر الوظائف',
+    permissions: ['medical_portal', 'doctor_portal', 'jobs_post'],
   },
   {
     id: 'admin_governance',
@@ -314,6 +318,12 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, PermissionKey[]> = {
     'view_storefront',
     'track_orders',
     'direct_transport',
+    'edit_own_profile',
+  ],
+  doctor: [
+    'doctor_portal',
+    'healthcare_directory',
+    'jobs_board',
     'edit_own_profile',
   ],
   staff: [
@@ -511,6 +521,26 @@ export const ROLE_CATALOG: Record<UserRole, RoleDefinition> = {
       'اعتماد فواتير الجملة ونشر وظائف المندوبين والمخازن',
     ],
   },
+  doctor: {
+    id: 'doctor',
+    labelAr: 'طبيب ومستشار طبي',
+    shortLabelAr: 'طبيب / مستشار',
+    workspaceLabelAr: 'بوابة الطبيب',
+    category: 'medical',
+    descriptionAr:
+      'واجهة خاصة للأطباء والمستشارين لاستقبال مواعيد المرضى، مراجعة الملفات والصور، إجراء الاستشارات المرئية وإتمام المعاينة.',
+    homeSection: 'doctor',
+    registrationAllowed: false,
+    requiresLegalDocs: false,
+    requiresApprovalDefault: false,
+    approvalBadgeAr: 'يُضاف ويُفعل من إدارة المستشفى أو العيادة',
+    requiredDocsSummaryAr: ['تفعيل مباشر من إدارة المنشأة الطبية', 'ربط بالتخصص ورسوم المعاينة'],
+    tasksAr: [
+      'استقبال ومراجعة مواعيد المرضى الحضورية وعن بُعد',
+      'استعراض ملفات وصور الفحوصات ومراسلة المرضى واتصال الفيديو المباشر',
+      'تدوين التشخيص والوصفة وإتمام المعاينة والاستشارة',
+    ],
+  },
   staff: {
     id: 'staff',
     labelAr: 'موظف عمليات ومراقبة',
@@ -639,7 +669,14 @@ export const SECTION_CATALOG: SectionDefinition[] = [
     id: 'medical',
     labelAr: 'بوابتي الطبية',
     shortLabelAr: 'الطبية',
-    descriptionAr: 'إدارة المنشأة الطبية والمواعيد وطلبات الجملة (B2B)',
+    descriptionAr: 'إدارة المنشأة الطبية والمواعيد والأطباء وطلبات الجملة (B2B)',
+    category: 'dedicated_portal',
+  },
+  {
+    id: 'doctor',
+    labelAr: 'بوابة الطبيب والمستشار',
+    shortLabelAr: 'الطبيب',
+    descriptionAr: 'إدارة الاستشارات الطبية الحضورية وعن بُعد والتواصل المباشر مع المرضى',
     category: 'dedicated_portal',
   },
   {
@@ -832,6 +869,14 @@ export function resolvePrimaryPortalTarget(
       shortLabelAr: 'الطبية',
     };
   }
+  if (userHasPermission(user, 'doctor_portal')) {
+    return {
+      allowed: true,
+      section: 'doctor',
+      labelAr: 'بوابة الطبيب والمستشار',
+      shortLabelAr: 'الطبيب',
+    };
+  }
   if (userHasPermission(user, 'driver_portal')) {
     return {
       allowed: true,
@@ -913,7 +958,8 @@ export function canUserAccessSection(
     case 'healthcare':
       return (
         userHasPermission(user, 'healthcare_directory') ||
-        userHasPermission(user, 'medical_portal')
+        userHasPermission(user, 'medical_portal') ||
+        userHasPermission(user, 'doctor_portal')
       );
     case 'jobs':
       return (
@@ -928,6 +974,8 @@ export function canUserAccessSection(
       return userHasPermission(user, 'craftsman_portal');
     case 'medical':
       return userHasPermission(user, 'medical_portal');
+    case 'doctor':
+      return userHasPermission(user, 'doctor_portal');
     case 'merchant':
       return userHasPermission(user, 'merchant_portal');
     case 'business':
@@ -967,7 +1015,10 @@ export function getUserTaskSummary(
     tasks.push('مراجعة الوثائق القانونية واعتماد أو تجميد حسابات المستخدمين');
   }
   if (perms.has('medical_portal')) {
-    tasks.push('إدارة المنشأة الطبية والمواعيد وطلبات التوريد الدوائي (B2B)');
+    tasks.push('إدارة المنشأة الطبية والمواعيد والأطباء وطلبات التوريد الدوائي (B2B)');
+  }
+  if (perms.has('doctor_portal')) {
+    tasks.push('استقبال مواعيد المرضى وإجراء الاستشارات المرئية وإتمام المعاينة');
   }
   if (perms.has('driver_portal')) {
     tasks.push('استقبال وتنفيذ طلبات التوصيل المباشر وإدارة عهدة السائق');

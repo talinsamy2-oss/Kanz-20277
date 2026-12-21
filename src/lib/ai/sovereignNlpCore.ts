@@ -147,6 +147,9 @@ const ARABIC_SYNONYM_GROUPS: string[][] = [
   ['عموله', 'عمولات', 'ضريبه', 'رسوم', 'اعدادات'],
   ['حرفي', 'مهني', 'فني', 'صيانه', 'طاقه', 'شمسيه', 'كهرباء', 'سباكه', 'تكييف', 'عرض سعر', 'معاينه'],
   ['حراج', 'مستعمل', 'عقار', 'عقارات', 'شقه', 'ارض', 'فيلا', 'جمله', 'b2b'],
+  ['مستشفي', 'مستشفيات', 'عياده', 'عيادات', 'دكتور', 'طبيب', 'اطباء', 'صيدليه', 'صيدليات', 'مختبر', 'اسنان', 'اشعه', 'طوارئ', 'صحي', 'طبي', 'حجز طبي', 'كشفيه'],
+  ['وظيفه', 'وظائف', 'توظيف', 'شاغر', 'شواغر', 'راتب', 'رواتب', 'دوام', 'تقديم', 'سيره ذاتيه', 'cv', 'منظمه', 'شركه', 'يمن اتش ار', 'yemenhr', 'اعلان وظيفي'],
+  ['خريطه', 'خرائط', 'قريب', 'قريبه', 'اقرب', 'موقع', 'عنوان', 'اتجاهات', 'gps', 'احداثيات', 'لوكيشن', 'حولي', 'مجاور', 'دبوس'],
 ];
 
 const TOKEN_SYNONYM_INDEX = new Map<string, string[]>();
@@ -195,25 +198,51 @@ export function tokenizeArabicCorpus(text: string): string[] {
   return terms;
 }
 
-export function scoreTextRelevance(
+export interface RelevanceExplanation {
+  score: number;
+  exactPhrase: boolean;
+  matchedTerms: string[];
+  matchedKeywords: string[];
+  confidencePercent: number;
+}
+
+export function explainTextRelevance(
   query: string,
   candidateDoc: string,
   extraKeywords: string[] = []
-): number {
+): RelevanceExplanation {
   const queryNorm = normalizeArabicText(query);
   const docNorm = normalizeArabicText(
     `${candidateDoc} ${extraKeywords.join(' ')}`
   );
-  if (!queryNorm || !docNorm) return 0;
+  if (!queryNorm || !docNorm) {
+    return {
+      score: 0,
+      exactPhrase: false,
+      matchedTerms: [],
+      matchedKeywords: [],
+      confidencePercent: 0,
+    };
+  }
 
   let score = 0;
-  if (docNorm.includes(queryNorm) && queryNorm.length >= 4) {
+  const exactPhrase = docNorm.includes(queryNorm) && queryNorm.length >= 4;
+  if (exactPhrase) {
     score += 3.5;
   }
 
   const qTerms = new Set(tokenizeArabicCorpus(query));
   const dTerms = tokenizeArabicCorpus(`${candidateDoc} ${extraKeywords.join(' ')}`);
-  if (qTerms.size === 0 || dTerms.length === 0) return score;
+  if (qTerms.size === 0 || dTerms.length === 0) {
+    const rounded = Number(score.toFixed(4));
+    return {
+      score: rounded,
+      exactPhrase,
+      matchedTerms: [],
+      matchedKeywords: [],
+      confidencePercent: exactPhrase ? 92 : 0,
+    };
+  }
 
   const dFreq = new Map<string, number>();
   for (const t of dTerms) {
@@ -222,26 +251,62 @@ export function scoreTextRelevance(
 
   let matchedFullWords = 0;
   let weightedOverlap = 0;
+  const matchedTerms: string[] = [];
   for (const qt of qTerms) {
     const freq = dFreq.get(qt) || 0;
     if (freq > 0) {
       const isTrigram = qt.startsWith('#');
       const isSynonym = qt.startsWith('@');
-      if (!isTrigram && !isSynonym) matchedFullWords += 1;
+      if (!isTrigram && !isSynonym) {
+        matchedFullWords += 1;
+        if (!matchedTerms.includes(qt)) matchedTerms.push(qt);
+      }
       const weight = isTrigram ? 0.35 : isSynonym ? 0.65 : 1.4;
       weightedOverlap += weight * (1 + Math.log1p(Math.min(freq, 4)));
     }
   }
 
+  // Bigram phrase boost for multi-word Arabic queries
+  const qWords = queryNorm.split(' ').filter((w) => w.length >= 2 && !ARABIC_STOPWORDS.has(w));
+  for (let i = 0; i < qWords.length - 1; i += 1) {
+    const bigram = `${qWords[i]} ${qWords[i + 1]}`;
+    if (docNorm.includes(bigram)) {
+      score += 1.4;
+    }
+  }
+
+  const matchedKeywords: string[] = [];
   for (const kw of extraKeywords) {
     const kwNorm = normalizeArabicText(kw);
     if (kwNorm && kwNorm.length >= 2 && queryNorm.includes(kwNorm)) {
       score += 2.2;
+      matchedKeywords.push(kw);
     }
   }
 
   const coverageRatio = matchedFullWords / Math.max(1, qTerms.size * 0.45);
-  return Number((score + weightedOverlap + coverageRatio * 1.5).toFixed(4));
+  const finalScore = Number((score + weightedOverlap + coverageRatio * 1.5).toFixed(4));
+  // Smooth calibrated confidence derived directly from score (0..99)
+  const confidencePercent =
+    finalScore <= 0.4
+      ? 0
+      : Math.min(99, Math.max(15, Math.round((1 - Math.exp(-finalScore / 5.2)) * 100)));
+
+  return {
+    score: finalScore,
+    exactPhrase,
+    matchedTerms: matchedTerms.slice(0, 10),
+    matchedKeywords: Array.from(new Set(matchedKeywords)).slice(0, 8),
+    confidencePercent,
+  };
+}
+
+export function scoreTextRelevance(
+  query: string,
+  candidateDoc: string,
+  extraKeywords: string[] = []
+): number {
+  return explainTextRelevance(query, candidateDoc, extraKeywords).score;
 }
 
 export interface CurrencyRateHints {
@@ -640,4 +705,266 @@ export function shapeArabicTextForRaster(rawLine: string): string {
   }
 
   return visualRuns.reverse().join(' ');
+}
+
+export interface SovereignBenchmarkCase {
+  id: string;
+  labelAr: string;
+  domain: AiInterfaceDomain;
+  prompt: string;
+  matchAllDomains?: boolean;
+  expectedKeywords: string[];
+  expectRuleMatch?: boolean;
+  expectArithmetic?: string;
+}
+
+export const SOVEREIGN_BENCHMARK_CASES: SovereignBenchmarkCase[] = [
+  {
+    id: 'bench-escrow-24h',
+    labelAr: 'ضمان فحص الصندوق 24 ساعة',
+    domain: 'storefront',
+    prompt: 'كيف تحميني سياسة فحص الصندوق 24 ساعة؟',
+    matchAllDomains: true,
+    expectedKeywords: ['24', 'الضمان', 'فحص'],
+    expectRuleMatch: true,
+  },
+  {
+    id: 'bench-healthcare',
+    labelAr: 'دليل المستشفيات والعيادات',
+    domain: 'storefront',
+    prompt: 'كيف أحجز موعداً في مستشفى أو عيادة قريبة؟',
+    matchAllDomains: true,
+    expectedKeywords: ['مستشف', 'عياد', 'موعد'],
+    expectRuleMatch: false,
+  },
+  {
+    id: 'bench-jobs-board',
+    labelAr: 'بوابة الوظائف الشاغرة',
+    domain: 'storefront',
+    prompt: 'كيف أنشر وظيفة شاغرة في كنز اليمن وما هي الرسوم وتاريخ الانتهاء؟',
+    matchAllDomains: true,
+    expectedKeywords: ['وظيف', 'رسوم', 'انتهاء'],
+    expectRuleMatch: true,
+  },
+  {
+    id: 'bench-nearby-maps',
+    labelAr: 'الخريطة والبحث عن القريبين',
+    domain: 'storefront',
+    prompt: 'كيف أبحث عن المتاجر والمستشفيات والمهنيين القريبين مني على الخريطة؟',
+    matchAllDomains: true,
+    expectedKeywords: ['خريط', 'قريب', 'موقع'],
+    expectRuleMatch: true,
+  },
+  {
+    id: 'bench-currency-convert',
+    labelAr: 'تحويل العملات الحي',
+    domain: 'storefront',
+    prompt: 'كم يعادل 100 دولار بالريال اليمني؟',
+    matchAllDomains: true,
+    expectedKeywords: ['دولار', 'يمني'],
+    expectRuleMatch: false,
+  },
+  {
+    id: 'bench-math-calc',
+    labelAr: 'الحساب الدقيق للهامش',
+    domain: 'business_erp',
+    prompt: 'احسب 12500 + 3500',
+    matchAllDomains: true,
+    expectedKeywords: ['16,000'],
+    expectArithmetic: '16,000',
+  },
+  {
+    id: 'bench-erp-barcode',
+    labelAr: 'فواتير الباركود في كنز أعمال',
+    domain: 'business_erp',
+    prompt: 'كيف أستخدم ماسح الباركود في الفواتير المتعددة؟',
+    matchAllDomains: false,
+    expectedKeywords: ['باركود', 'فواتير'],
+    expectRuleMatch: true,
+  },
+  {
+    id: 'bench-merchant-b2b',
+    labelAr: 'سوق الجملة B2B',
+    domain: 'merchant_catalog',
+    prompt: 'كيف يعمل سوق الجملة بين التجار B2B؟',
+    matchAllDomains: false,
+    expectedKeywords: ['جملة', 'B2B'],
+    expectRuleMatch: true,
+  },
+  {
+    id: 'bench-craft-warranty',
+    labelAr: 'ضمان الصيانة 14 يوماً',
+    domain: 'craftsman_services',
+    prompt: 'ما هي سياسة ضمان الصيانة للحرفيين لمدة 14 يوماً؟',
+    matchAllDomains: false,
+    expectedKeywords: ['14', 'ضمان', 'صيان'],
+    expectRuleMatch: true,
+  },
+  {
+    id: 'bench-kanz-live-v2',
+    labelAr: 'قدرات مساعد كنز لايف',
+    domain: 'admin_ops',
+    prompt: 'ما هي أدوات وقدرات مساعد كنز لايف الصوتي المباشر؟',
+    matchAllDomains: true,
+    expectedKeywords: ['لايف', 'صوت'],
+    expectRuleMatch: true,
+  },
+  {
+    id: 'bench-media-poster',
+    labelAr: 'توليد بوستر وفيديو محلي',
+    domain: 'media_studio',
+    prompt: 'كيف أولد بوستر إعلاني PNG محلياً؟',
+    matchAllDomains: false,
+    expectedKeywords: ['بوستر', 'PNG', 'محلي'],
+    expectRuleMatch: true,
+  },
+  {
+    id: 'bench-wallets',
+    labelAr: 'المحافظ اليمنية الرسمية',
+    domain: 'storefront',
+    prompt: 'ما هي المحافظ الإلكترونية المعتمدة مثل جيب وجوالي؟',
+    matchAllDomains: true,
+    expectedKeywords: ['جيب', 'جوالي'],
+    expectRuleMatch: false,
+  },
+];
+
+export interface SovereignBenchmarkCaseResult {
+  id: string;
+  labelAr: string;
+  domain: AiInterfaceDomain;
+  prompt: string;
+  passed: boolean;
+  confidencePercent: number;
+  latencyMs: number;
+  matchedRuleId?: string;
+  matchedKeywordsFound: string[];
+  missingKeywords: string[];
+  replyPreview: string;
+}
+
+export interface SovereignEvaluationSummary {
+  executedAt: string;
+  totalCases: number;
+  passedCases: number;
+  passRatePercent: number;
+  avgLatencyMs: number;
+  avgConfidencePercent: number;
+  results: SovereignBenchmarkCaseResult[];
+}
+
+export function computeEvaluationSummary(
+  results: SovereignBenchmarkCaseResult[],
+  executedAt = new Date().toISOString()
+): SovereignEvaluationSummary {
+  const totalCases = results.length;
+  const passedCases = results.filter((r) => r.passed).length;
+  const passRatePercent =
+    totalCases > 0 ? Math.round((passedCases / totalCases) * 100) : 0;
+  const avgLatencyMs =
+    totalCases > 0
+      ? Number(
+          (
+            results.reduce((sum, r) => sum + Math.max(0, r.latencyMs), 0) /
+            totalCases
+          ).toFixed(1)
+        )
+      : 0;
+  const avgConfidencePercent =
+    totalCases > 0
+      ? Math.round(
+          results.reduce((sum, r) => sum + Math.max(0, r.confidencePercent), 0) /
+            totalCases
+        )
+      : 0;
+
+  return {
+    executedAt,
+    totalCases,
+    passedCases,
+    passRatePercent,
+    avgLatencyMs,
+    avgConfidencePercent,
+    results,
+  };
+}
+
+export function validateImportedTrainingEntries(rawPayload: unknown): {
+  valid: boolean;
+  entries: Array<SovereignTrainingInput & { id?: string }>;
+  rejectedCount: number;
+  error?: string;
+} {
+  const rawList = Array.isArray(rawPayload)
+    ? rawPayload
+    : rawPayload &&
+        typeof rawPayload === 'object' &&
+        Array.isArray((rawPayload as { entries?: unknown[] }).entries)
+      ? (rawPayload as { entries: unknown[] }).entries
+      : null;
+
+  if (!rawList) {
+    return {
+      valid: false,
+      entries: [],
+      rejectedCount: 0,
+      error: 'ملف الاستيراد يجب أن يكون مصفوفة قواعد أو كائناً يحتوي على الحقل entries.',
+    };
+  }
+  if (rawList.length === 0) {
+    return {
+      valid: false,
+      entries: [],
+      rejectedCount: 0,
+      error: 'ملف الاستيراد فارغ ولا يحتوي على أي قواعد تدريبية.',
+    };
+  }
+
+  const capped = rawList.slice(0, 250);
+  const accepted: Array<SovereignTrainingInput & { id?: string }> = [];
+  let rejectedCount = 0;
+
+  for (const item of capped) {
+    if (!item || typeof item !== 'object') {
+      rejectedCount += 1;
+      continue;
+    }
+    const obj = item as Record<string, unknown>;
+    const check = sanitizeSovereignTrainingInput({
+      domain: obj.domain as AiInterfaceDomain | 'all' | undefined,
+      questionOrPrompt:
+        typeof obj.questionOrPrompt === 'string' ? obj.questionOrPrompt : undefined,
+      answerTemplate:
+        typeof obj.answerTemplate === 'string' ? obj.answerTemplate : undefined,
+      triggerKeywords: obj.triggerKeywords as string[] | string | undefined,
+      suggestedTitle:
+        typeof obj.suggestedTitle === 'string' ? obj.suggestedTitle : undefined,
+      promoHint: typeof obj.promoHint === 'string' ? obj.promoHint : undefined,
+      active: typeof obj.active === 'boolean' ? obj.active : true,
+      priority: typeof obj.priority === 'number' ? obj.priority : 80,
+    });
+    if (!check.valid || !check.entry) {
+      rejectedCount += 1;
+      continue;
+    }
+    accepted.push({
+      id: typeof obj.id === 'string' ? obj.id : undefined,
+      ...check.entry,
+    });
+  }
+
+  if (accepted.length === 0) {
+    return {
+      valid: false,
+      entries: [],
+      rejectedCount,
+      error: 'لم يتم قبول أي قاعدة من الملف لعدم استيفاء الحقول المطلوبة.',
+    };
+  }
+
+  return {
+    valid: true,
+    entries: accepted,
+    rejectedCount,
+  };
 }

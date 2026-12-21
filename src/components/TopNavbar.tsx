@@ -95,6 +95,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
       { id: 'business', label: PORTAL_LABELS.business.full },
       { id: 'craftsman', label: PORTAL_LABELS.craftsman.full },
       { id: 'medical', label: PORTAL_LABELS.medical.full },
+      { id: 'doctor', label: PORTAL_LABELS.doctor.full },
       { id: 'admin', label: PORTAL_LABELS.admin.full },
     ];
     return candidates.filter((item) => {

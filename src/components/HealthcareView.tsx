@@ -5,8 +5,13 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  ExternalLink,
+  FileText,
   Hospital,
   MapPin,
+  MessageSquare,
+  Navigation,
+  Paperclip,
   Phone,
   Plus,
   Search,
@@ -14,25 +19,51 @@ import {
   Star,
   Stethoscope,
   Trash2,
+  UserCheck,
+  Users,
+  Video,
   X,
 } from 'lucide-react';
 import type { PlatformUser } from '../types/platform';
 import {
   APPOINTMENT_SLOT_LABELS,
   APPOINTMENT_STATUS_LABELS,
+  CONSULTATION_TYPE_LABELS,
   HEALTHCARE_TYPE_LABELS,
+  buildAppointmentWhatsAppUrl,
+  resolveConsultationFeeYer,
+  type AppointmentAttachment,
   type AppointmentStatus,
   type AppointmentTimeSlot,
+  type ConsultationType,
   type HealthcareAppointment,
+  type HealthcareDoctor,
   type HealthcareFacility,
   type HealthcareFacilityType,
+  type SlotAvailabilityItem,
 } from '../utils/communityHubEngine';
 import { formatYER } from '../utils/commissionEngine';
 import { WebMediaSearchModal } from './media/WebMediaSearchModal';
+import {
+  LocationPickerMap,
+  type PickedLocationValue,
+} from './maps/LocationPickerMap';
+import {
+  NearbyDiscoveryMapModal,
+  type NearbyPlaceItem,
+} from './maps/NearbyDiscoveryMapModal';
+import {
+  buildGoogleMapsDirectionsUrl,
+  isValidLatLng,
+} from '../utils/geoLocationEngine';
+import { AppointmentChatDrawer } from './healthcare/AppointmentChatDrawer';
+import { TelehealthVideoModal } from './healthcare/TelehealthVideoModal';
+import { uploadHealthcareAttachment } from './healthcare/healthcareAttachmentUpload';
 
 export interface HealthcareViewProps {
   currentUser: PlatformUser | null;
   governorates?: Array<{ id: string; name: string }>;
+  mapsApiKey?: string;
   onOpenAuth: () => void;
 }
 
@@ -57,6 +88,7 @@ const APPT_STATUS_STYLES: Record<AppointmentStatus, string> = {
 export const HealthcareView: React.FC<HealthcareViewProps> = ({
   currentUser,
   governorates = [],
+  mapsApiKey = '',
   onOpenAuth,
 }) => {
   const [activeTab, setActiveTab] = useState<'directory' | 'my_bookings' | 'incoming'>('directory');
@@ -69,12 +101,18 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<'all' | HealthcareFacilityType>('all');
   const [selectedGov, setSelectedGov] = useState('all');
+  const [selectedSpecialty, setSelectedSpecialty] = useState('all');
   const [emergencyOnly, setEmergencyOnly] = useState(false);
 
-  // Bookings lists
+  // Facility Details (Doctors & Prices Modal)
+  const [detailFacility, setDetailFacility] = useState<HealthcareFacility | null>(null);
+
+  // Bookings lists & Chat Drawer & Video Modal
   const [myAppointments, setMyAppointments] = useState<HealthcareAppointment[]>([]);
   const [incomingAppointments, setIncomingAppointments] = useState<HealthcareAppointment[]>([]);
   const [loadingBookings, setLoadingBookings] = useState(false);
+  const [openChatApptId, setOpenChatApptId] = useState<string | null>(null);
+  const [activeVideoAppt, setActiveVideoAppt] = useState<HealthcareAppointment | null>(null);
 
   // Booking Modal
   const [bookingFacility, setBookingFacility] = useState<HealthcareFacility | null>(null);
@@ -82,13 +120,22 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
   const [patientPhone, setPatientPhone] = useState('');
   const [patientAge, setPatientAge] = useState('');
   const [bookSpecialty, setBookSpecialty] = useState('');
+  const [bookDoctorId, setBookDoctorId] = useState('');
   const [bookServiceName, setBookServiceName] = useState('');
+  const [bookConsultationType, setBookConsultationType] = useState<ConsultationType>('in_person');
   const [bookDate, setBookDate] = useState(getTomorrowIso());
   const [bookSlot, setBookSlot] = useState<AppointmentTimeSlot>('morning');
   const [bookNotes, setBookNotes] = useState('');
+  const [bookAttachments, setBookAttachments] = useState<AppointmentAttachment[]>([]);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [bookingBusy, setBookingBusy] = useState(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [confirmedBooking, setConfirmedBooking] = useState<HealthcareAppointment | null>(null);
+  const [slotAvailability, setSlotAvailability] = useState<{
+    dayName: string;
+    doctorWorksOnDay: boolean;
+    slots: SlotAvailabilityItem[];
+  } | null>(null);
 
   // Add Facility Modal
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -103,13 +150,17 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
   const [facSpecialties, setFacSpecialties] = useState('');
   const [facServices, setFacServices] = useState('');
   const [facFee, setFacFee] = useState('4000');
+  const [facRemoteEnabled, setFacRemoteEnabled] = useState(true);
+  const [facRemoteFee, setFacRemoteFee] = useState('4000');
   const [facHours, setFacHours] = useState('8:30 صباحاً - 9:30 مساءً');
   const [facEmergency, setFacEmergency] = useState(false);
   const [facImage, setFacImage] = useState('');
+  const [facLocation, setFacLocation] = useState<PickedLocationValue>({});
   const [creatingFac, setCreatingFac] = useState(false);
   const [facFormError, setFacFormError] = useState<string | null>(null);
   const [webSearchOpen, setWebSearchOpen] = useState(false);
   const [confirmDeleteFacId, setConfirmDeleteFacId] = useState<string | null>(null);
+  const [nearbyMapOpen, setNearbyMapOpen] = useState(false);
 
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'staff';
   const ownsAnyFacility = useMemo(
@@ -176,17 +227,68 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
     }
   }, [activeTab, currentUser, isAdmin, fetchAppointments]);
 
+  useEffect(() => {
+    if (!bookingFacility || !bookDate) {
+      setSlotAvailability(null);
+      return;
+    }
+    let cancelled = false;
+    const params = new URLSearchParams({ date: bookDate });
+    if (bookDoctorId) params.set('doctorId', bookDoctorId);
+    fetch(`/api/healthcare/facilities/${encodeURIComponent(bookingFacility.id)}/availability?${params.toString()}`, {
+      credentials: 'include',
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!cancelled && data?.ok && Array.isArray(data.slots)) {
+          setSlotAvailability({
+            dayName: data.dayName || '',
+            doctorWorksOnDay: Boolean(data.doctorWorksOnDay),
+            slots: data.slots,
+          });
+          const enabledFirst = (data.slots as SlotAvailabilityItem[]).find((s) => s.enabled && !s.isFull);
+          if (enabledFirst) {
+            setBookSlot((prev) => {
+              const cur = (data.slots as SlotAvailabilityItem[]).find((s) => s.slot === prev);
+              return cur && cur.enabled && !cur.isFull ? prev : enabledFirst.slot;
+            });
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSlotAvailability(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bookingFacility, bookDate, bookDoctorId]);
+
   const govOptions = useMemo(() => {
     const names = new Set<string>(governorates.map((g) => g.name));
     for (const f of facilities) if (f.governorate) names.add(f.governorate);
     return Array.from(names);
   }, [governorates, facilities]);
 
+  const specialtyOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of facilities) {
+      for (const sp of f.specialties || []) set.add(sp);
+      for (const d of f.doctors || []) if (d.specialty) set.add(d.specialty);
+    }
+    return Array.from(set);
+  }, [facilities]);
+
   const filteredFacilities = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return facilities.filter((f) => {
       if (selectedType !== 'all' && f.facilityType !== selectedType) return false;
       if (selectedGov !== 'all' && f.governorate !== selectedGov) return false;
+      if (selectedSpecialty !== 'all') {
+        const hasSp =
+          f.specialties.includes(selectedSpecialty) ||
+          (f.doctors || []).some((d) => d.specialty === selectedSpecialty);
+        if (!hasSp) return false;
+      }
       if (emergencyOnly && !f.emergency24h) return false;
       if (q) {
         const hay = [
@@ -195,7 +297,8 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
           f.governorate,
           f.district,
           f.specialties.join(' '),
-          f.services.map((s) => s.name).join(' '),
+          f.services.map((s) => `${s.name} ${s.specialty || ''}`).join(' '),
+          (f.doctors || []).map((d) => `${d.name} ${d.specialty} ${d.title}`).join(' '),
         ]
           .join(' ')
           .toLowerCase();
@@ -203,29 +306,82 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
       }
       return true;
     });
-  }, [facilities, selectedType, selectedGov, emergencyOnly, searchQuery]);
+  }, [facilities, selectedType, selectedGov, selectedSpecialty, emergencyOnly, searchQuery]);
 
   const emergencyCount = useMemo(
     () => facilities.filter((f) => f.emergency24h).length,
     [facilities]
   );
 
-  const openBooking = (fac: HealthcareFacility) => {
+  const openBooking = (
+    fac: HealthcareFacility,
+    preselect?: {
+      doctor?: HealthcareDoctor;
+      serviceName?: string;
+      specialty?: string;
+      consultationType?: ConsultationType;
+    }
+  ) => {
     if (!currentUser) {
       onOpenAuth();
       return;
     }
+    const initialDoctor =
+      preselect?.doctor || (fac.doctors || []).find((d) => d.available);
+    const initialSpecialty =
+      preselect?.specialty ||
+      initialDoctor?.specialty ||
+      fac.specialties[0] ||
+      'طب عام';
+    const desiredType: ConsultationType =
+      preselect?.consultationType === 'remote' && fac.remoteConsultationEnabled !== false
+        ? 'remote'
+        : 'in_person';
+    const initialService =
+      preselect?.serviceName ||
+      (desiredType === 'remote'
+        ? 'استشارة طبية عن بُعد'
+        : initialDoctor
+          ? 'معاينة عند الطبيب'
+          : fac.services[0]?.name || 'كشفية استشارية');
+
+    setDetailFacility(null);
     setBookingFacility(fac);
     setPatientName(currentUser.name || '');
     setPatientPhone(currentUser.phone || '');
     setPatientAge('');
-    setBookSpecialty(fac.specialties[0] || 'طب عام');
-    setBookServiceName(fac.services[0]?.name || 'كشفية استشارية');
+    setBookSpecialty(initialSpecialty);
+    setBookDoctorId(initialDoctor?.id || '');
+    setBookServiceName(initialService);
+    setBookConsultationType(desiredType);
     setBookDate(getTomorrowIso());
-    setBookSlot('morning');
+    setBookSlot(initialDoctor?.availableSlots[0] || 'morning');
     setBookNotes('');
+    setBookAttachments([]);
     setBookingError(null);
     setConfirmedBooking(null);
+  };
+
+  const handleBookingAttachmentPick = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploadingAttachment(true);
+    setBookingError(null);
+    try {
+      const next: AppointmentAttachment[] = [...bookAttachments];
+      for (const file of Array.from(files).slice(0, Math.max(0, 6 - next.length))) {
+        const uploaded = await uploadHealthcareAttachment(file);
+        if (!uploaded.ok) {
+          setBookingError(uploaded.error);
+          break;
+        }
+        next.push(uploaded.attachment);
+      }
+      setBookAttachments(next.slice(0, 6));
+    } catch (err) {
+      setBookingError(err instanceof Error ? err.message : 'تعذر رفع الملف المرفق.');
+    } finally {
+      setUploadingAttachment(false);
+    }
   };
 
   const handleConfirmBooking = async (e: React.FormEvent) => {
@@ -233,6 +389,7 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
     if (!bookingFacility) return;
     setBookingBusy(true);
     setBookingError(null);
+    const chosenDoctor = (bookingFacility.doctors || []).find((d) => d.id === bookDoctorId);
     try {
       const res = await fetch('/api/healthcare/appointments', {
         method: 'POST',
@@ -243,11 +400,15 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
           patientName,
           patientPhone,
           patientAge: patientAge ? Number(patientAge) : null,
-          specialty: bookSpecialty,
+          specialty: chosenDoctor ? chosenDoctor.specialty : bookSpecialty,
           serviceName: bookServiceName,
+          consultationType: bookConsultationType,
+          doctorId: chosenDoctor?.id || undefined,
+          doctorName: chosenDoctor ? `${chosenDoctor.title} ${chosenDoctor.name}` : undefined,
           appointmentDate: bookDate,
           timeSlot: bookSlot,
           notes: bookNotes,
+          attachments: bookAttachments,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -310,9 +471,14 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
           specialties: facSpecialties,
           services: facServices,
           consultationFeeYer: Number(facFee || 0),
+          remoteConsultationEnabled: facRemoteEnabled,
+          remoteConsultationFeeYer: Number(facRemoteFee || facFee || 0),
           workingHours: facHours,
           emergency24h: facEmergency,
           image: facImage,
+          lat: facLocation.lat,
+          lng: facLocation.lng,
+          locationLabel: facLocation.locationLabel?.trim() || undefined,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -331,6 +497,7 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
       setFacSpecialties('');
       setFacServices('');
       setFacImage('');
+      setFacLocation({});
       flashNotice('تمت إضافة المنشأة الطبية بنجاح وأصبحت متاحة للحجز.');
     } catch {
       setFacFormError('تعذر الاتصال بالخادم.');
@@ -357,6 +524,15 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
   };
 
   const selectedServiceObj = bookingFacility?.services.find((s) => s.name === bookServiceName);
+  const selectedDoctorObj = bookingFacility?.doctors?.find((d) => d.id === bookDoctorId);
+  const estimatedBookingFeeYer = bookingFacility
+    ? resolveConsultationFeeYer({
+        facility: bookingFacility,
+        doctorId: bookDoctorId || undefined,
+        serviceName: bookServiceName,
+        consultationType: bookConsultationType,
+      })
+    : 0;
 
   return (
     <section
@@ -386,20 +562,32 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (!currentUser) {
-              onOpenAuth();
-              return;
-            }
-            setAddModalOpen(true);
-          }}
-          className="min-h-[46px] px-5 rounded-xl bg-white text-[#0E7C5B] hover:bg-emerald-50 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer shadow-xs"
-        >
-          <Plus className="w-4 h-4" />
-          <span>إضافة مستشفى / عيادة</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            data-testid="healthcare-open-nearby-map"
+            onClick={() => setNearbyMapOpen(true)}
+            className="min-h-[46px] px-4 rounded-xl bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <MapPin className="w-4 h-4" />
+            <span>الخريطة والقريب مني</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!currentUser) {
+                onOpenAuth();
+                return;
+              }
+              setAddModalOpen(true);
+            }}
+            className="min-h-[46px] px-5 rounded-xl bg-white text-[#0E7C5B] hover:bg-emerald-50 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+          >
+            <Plus className="w-4 h-4" />
+            <span>إضافة مستشفى / عيادة</span>
+          </button>
+        </div>
       </div>
 
       {notice && (
@@ -467,23 +655,36 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
           {/* Filters */}
           <div className="rounded-2xl bg-white border border-[#E2DFD7] p-3.5 sm:p-4 space-y-3">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
-              <div className="relative md:col-span-6">
+              <div className="relative md:col-span-5">
                 <Search className="w-4 h-4 text-[#6B7280] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="ابحث باسم المستشفى، العيادة، التخصص أو الخدمة..."
+                  placeholder="ابحث باسم المستشفى، الطبيب، التخصص أو الفحص..."
                   className="w-full min-h-[44px] pr-10 pl-3 rounded-xl border border-[#D1CEC5] text-sm bg-[#FAF9F6] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0E7C5B]"
                 />
               </div>
               <select
+                value={selectedSpecialty}
+                onChange={(e) => setSelectedSpecialty(e.target.value)}
+                aria-label="تصفية حسب التخصص الطبي"
+                className="md:col-span-3 min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm bg-[#FAF9F6]"
+              >
+                <option value="all">جميع التخصصات</option>
+                {specialtyOptions.map((sp) => (
+                  <option key={sp} value={sp}>
+                    {sp}
+                  </option>
+                ))}
+              </select>
+              <select
                 value={selectedGov}
                 onChange={(e) => setSelectedGov(e.target.value)}
                 aria-label="تصفية حسب المحافظة"
-                className="md:col-span-3 min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm bg-[#FAF9F6]"
+                className="md:col-span-2 min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm bg-[#FAF9F6]"
               >
-                <option value="all">جميع المحافظات</option>
+                <option value="all">كل المحافظات</option>
                 {govOptions.map((g) => (
                   <option key={g} value={g}>
                     {g}
@@ -494,14 +695,14 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                 type="button"
                 onClick={() => setEmergencyOnly((v) => !v)}
                 aria-pressed={emergencyOnly}
-                className={`md:col-span-3 min-h-[44px] px-3.5 rounded-xl border text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                className={`md:col-span-2 min-h-[44px] px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                   emergencyOnly
                     ? 'bg-rose-600 text-white border-rose-600'
                     : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
                 }`}
               >
                 <Siren className="w-4 h-4" />
-                <span>طوارئ 24 ساعة فقط</span>
+                <span>طوارئ 24 ساعة</span>
               </button>
             </div>
 
@@ -605,6 +806,12 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                         <span className="px-2.5 py-1 rounded-lg bg-[#121619]/85 text-white text-[11px] font-bold">
                           {HEALTHCARE_TYPE_LABELS[fac.facilityType]}
                         </span>
+                        {fac.remoteConsultationEnabled !== false && (
+                          <span className="px-2 py-1 rounded-lg bg-[#0E7C5B] text-white text-[11px] font-bold inline-flex items-center gap-1">
+                            <Video className="w-3 h-3" />
+                            <span>استشارة عن بُعد</span>
+                          </span>
+                        )}
                         {fac.emergency24h && (
                           <span className="px-2 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold inline-flex items-center gap-1">
                             <Siren className="w-3 h-3" />
@@ -628,11 +835,24 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                             <BadgeCheck className="w-5 h-5 text-[#0E7C5B] shrink-0 mt-0.5" aria-label="موثق" />
                           )}
                         </div>
-                        <div className="text-xs text-[#4B5563] flex items-center gap-1.5">
-                          <MapPin className="w-3.5 h-3.5 text-[#0E7C5B] shrink-0" />
-                          <span className="truncate">
-                            {fac.governorate} · {fac.district}
-                          </span>
+                        <div className="text-xs text-[#4B5563] flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <MapPin className="w-3.5 h-3.5 text-[#0E7C5B] shrink-0" />
+                            <span className="truncate">
+                              {fac.governorate} · {fac.district}
+                            </span>
+                          </div>
+                          {isValidLatLng(fac.lat, fac.lng) && (
+                            <a
+                              href={buildGoogleMapsDirectionsUrl(fac.lat!, fac.lng!)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0E7C5B] hover:underline shrink-0"
+                            >
+                              <Navigation className="w-3 h-3" />
+                              <span>الاتجاهات</span>
+                            </a>
+                          )}
                         </div>
                         <div className="text-xs text-[#4B5563] flex items-center gap-1.5">
                           <Clock className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
@@ -654,6 +874,41 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                               {sp}
                             </span>
                           ))}
+                        </div>
+                      )}
+
+                      {/* Specialist doctors preview */}
+                      {(fac.doctors || []).length > 0 && (
+                        <div className="rounded-xl bg-[#FAF9F6] border border-[#E2DFD7] p-2.5 space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] font-bold text-[#121619]">
+                            <span className="inline-flex items-center gap-1 text-[#0E7C5B]">
+                              <Users className="w-3.5 h-3.5" />
+                              <span>الكادر الطبي ({fac.doctors!.length})</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setDetailFacility(fac)}
+                              className="text-[#0E7C5B] hover:underline cursor-pointer"
+                            >
+                              عرض الأطباء والأسعار
+                            </button>
+                          </div>
+                          <div className="space-y-1">
+                            {fac.doctors!.slice(0, 2).map((doc) => (
+                              <div
+                                key={doc.id}
+                                className="flex items-center justify-between gap-2 text-[11px] bg-white rounded-lg px-2 py-1 border border-[#F2EFE9]"
+                              >
+                                <span className="truncate font-semibold text-[#121619]">
+                                  {doc.title} {doc.name} ·{' '}
+                                  <span className="text-[#4B5563] font-normal">{doc.specialty}</span>
+                                </span>
+                                <span className="font-bold text-[#0E7C5B] tabular-nums shrink-0">
+                                  {doc.consultationFeeYer > 0 ? formatYER(doc.consultationFeeYer) : 'مجانية'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       )}
 
@@ -693,6 +948,13 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                                 <Trash2 className="w-4 h-4" />
                               </button>
                             ))}
+                          <button
+                            type="button"
+                            onClick={() => setDetailFacility(fac)}
+                            className="min-h-[40px] px-2.5 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-[#121619] hover:bg-[#EFECE4] text-xs font-bold cursor-pointer"
+                          >
+                            الأطباء والأسعار
+                          </button>
                           <a
                             href={`tel:${fac.phone}`}
                             aria-label={`اتصال بـ ${fac.name}`}
@@ -730,86 +992,431 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              {(activeTab === 'my_bookings' ? myAppointments : incomingAppointments).map((appt) => (
-                <div
-                  key={appt.id}
-                  className="rounded-2xl bg-white border border-[#E2DFD7] p-4 space-y-3"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-mono-num text-[#0E7C5B] font-bold">
-                        {appt.bookingCode}
-                      </div>
-                      <h3 className="text-sm font-extrabold text-[#121619]">{appt.facilityName}</h3>
-                      <div className="text-xs text-[#4B5563]">
-                        {appt.serviceName} · {appt.specialty}
-                      </div>
-                    </div>
-                    <span
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold shrink-0 ${APPT_STATUS_STYLES[appt.status]}`}
-                    >
-                      {APPOINTMENT_STATUS_LABELS[appt.status]}
-                    </span>
-                  </div>
+              {(activeTab === 'my_bookings' ? myAppointments : incomingAppointments).map((appt) => {
+                const facMatch = facilities.find((f) => f.id === appt.facilityId);
+                const msgCount = appt.messages?.length || 0;
+                const chatOpen = openChatApptId === appt.id;
+                const viewerRole = activeTab === 'incoming' ? 'facility' : 'patient';
+                const waContactPhone =
+                  viewerRole === 'facility'
+                    ? appt.patientPhone
+                    : facMatch?.whatsapp || facMatch?.phone || '';
+                const waUrl = waContactPhone
+                  ? buildAppointmentWhatsAppUrl(
+                      waContactPhone,
+                      `بخصوص الموعد ${appt.bookingCode} في ${appt.facilityName} بتاريخ ${appt.appointmentDate}`
+                    )
+                  : '';
 
-                  <div className="grid grid-cols-2 gap-2 text-xs text-[#374151] bg-[#FAF9F6] rounded-xl p-3">
-                    <div>
-                      <span className="text-[#6B7280]">المريض: </span>
-                      <strong>{appt.patientName}</strong>
-                    </div>
-                    <div>
-                      <span className="text-[#6B7280]">الهاتف: </span>
-                      <strong className="font-mono-num">{appt.patientPhone}</strong>
-                    </div>
-                    <div>
-                      <span className="text-[#6B7280]">التاريخ: </span>
-                      <strong className="tabular-nums">{appt.appointmentDate}</strong>
-                    </div>
-                    <div>
-                      <span className="text-[#6B7280]">الرسوم: </span>
-                      <strong className="tabular-nums">
-                        {appt.feeYer > 0 ? formatYER(appt.feeYer) : 'مجاني'}
-                      </strong>
-                    </div>
-                    <div className="col-span-2 text-[#4B5563]">
-                      الفترة: {APPOINTMENT_SLOT_LABELS[appt.timeSlot]}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {activeTab === 'incoming' && appt.status === 'pending' && (
-                      <button
-                        type="button"
-                        onClick={() => void handleUpdateApptStatus(appt.id, 'confirmed')}
-                        className="min-h-[38px] px-3 rounded-lg bg-[#0E7C5B] text-white text-xs font-bold cursor-pointer"
+                return (
+                  <div
+                    key={appt.id}
+                    className="rounded-2xl bg-white border border-[#E2DFD7] p-4 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-mono-num text-[#0E7C5B] font-bold">
+                            {appt.bookingCode}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${
+                              appt.consultationType === 'remote'
+                                ? 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]'
+                                : 'bg-white text-[#374151] border-[#D1CEC5]'
+                            }`}
+                          >
+                            {CONSULTATION_TYPE_LABELS[appt.consultationType === 'remote' ? 'remote' : 'in_person']}
+                          </span>
+                          {appt.queueNumber ? (
+                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold font-mono-num">
+                              دور #{appt.queueNumber}
+                            </span>
+                          ) : null}
+                          {appt.roomLabel ? (
+                            <span className="px-2 py-0.5 rounded bg-[#FAF9F6] border border-[#E2DFD7] text-[10px] font-bold text-[#374151]">
+                              {appt.roomLabel}
+                            </span>
+                          ) : null}
+                        </div>
+                        <h3 className="text-sm font-extrabold text-[#121619]">{appt.facilityName}</h3>
+                        <div className="text-xs text-[#4B5563]">
+                          {appt.serviceName} · {appt.specialty}
+                          {appt.doctorName ? (
+                            <span className="font-bold text-[#0E7C5B]"> · {appt.doctorName}</span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold shrink-0 ${APPT_STATUS_STYLES[appt.status]}`}
                       >
-                        تأكيد الموعد
-                      </button>
+                        {APPOINTMENT_STATUS_LABELS[appt.status]}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs text-[#374151] bg-[#FAF9F6] rounded-xl p-3">
+                      <div>
+                        <span className="text-[#6B7280]">المريض: </span>
+                        <strong>{appt.patientName}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#6B7280]">الهاتف: </span>
+                        <strong className="font-mono-num">{appt.patientPhone}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#6B7280]">التاريخ: </span>
+                        <strong className="tabular-nums">{appt.appointmentDate}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#6B7280]">الرسوم: </span>
+                        <strong className="tabular-nums">
+                          {appt.feeYer > 0 ? formatYER(appt.feeYer) : 'مجاني'}
+                        </strong>
+                      </div>
+                      <div className="col-span-2 text-[#4B5563] flex flex-wrap items-center gap-2">
+                        <span>الفترة: {APPOINTMENT_SLOT_LABELS[appt.timeSlot]}</span>
+                        {appt.scheduledTime && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
+                            الساعة المحددة: {appt.scheduledTime}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {(appt.attachments?.length || 0) > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {appt.attachments!.map((att) => (
+                          <a
+                            key={att.id}
+                            href={att.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FAF9F6] border border-[#E2DFD7] text-[11px] font-bold text-[#0E7C5B] hover:bg-[#ECFDF5]"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span className="truncate max-w-[140px]">{att.name}</span>
+                          </a>
+                        ))}
+                      </div>
                     )}
-                    {activeTab === 'incoming' &&
-                      (appt.status === 'pending' || appt.status === 'confirmed') && (
+
+                    {appt.facilityNotes && (
+                      <div className="rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] px-3 py-2 text-xs text-[#065F46]">
+                        <strong>توجيهات المنشأة:</strong> {appt.facilityNotes}
+                      </div>
+                    )}
+
+                    {(appt.diagnosisSummary || appt.prescriptionNotes) && (
+                      <div
+                        data-testid={`appt-clinical-summary-${appt.id}`}
+                        className="rounded-xl bg-white border border-[#A7F3D0] px-3 py-2.5 text-xs space-y-1 text-[#121619]"
+                      >
+                        {appt.diagnosisSummary && (
+                          <div>
+                            <strong className="text-[#065F46]">التشخيص الطبي:</strong> {appt.diagnosisSummary}
+                          </div>
+                        )}
+                        {appt.prescriptionNotes && (
+                          <div>
+                            <strong className="text-[#065F46]">الوصفة والتوصيات:</strong> {appt.prescriptionNotes}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {appt.status !== 'cancelled' && (
                         <button
                           type="button"
-                          onClick={() => void handleUpdateApptStatus(appt.id, 'completed')}
-                          className="min-h-[38px] px-3 rounded-lg bg-sky-700 text-white text-xs font-bold cursor-pointer"
+                          data-testid={`appt-video-call-btn-${appt.id}`}
+                          onClick={() => setActiveVideoAppt(appt)}
+                          className="min-h-[38px] px-3 rounded-lg bg-[#121619] hover:bg-[#1E293B] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                         >
-                          تمت الزيارة
+                          <Video className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>دخول مكالمة فيديو مباشر</span>
                         </button>
                       )}
-                    {(appt.status === 'pending' || appt.status === 'confirmed') && (
+
                       <button
                         type="button"
-                        onClick={() => void handleUpdateApptStatus(appt.id, 'cancelled')}
-                        className="min-h-[38px] px-3 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-bold cursor-pointer"
+                        onClick={() => setOpenChatApptId(chatOpen ? null : appt.id)}
+                        className={`min-h-[38px] px-3 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                          chatOpen
+                            ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
+                            : 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0] hover:bg-emerald-100'
+                        }`}
                       >
-                        إلغاء الموعد
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span>{viewerRole === 'facility' ? 'مراسلة المريض' : 'مراسلة الطبيب / إرسال ملفات'}</span>
+                        {msgCount > 0 && (
+                          <span className="px-1.5 py-0.2 rounded-full bg-black/15 text-[10px] font-mono-num">
+                            {msgCount}
+                          </span>
+                        )}
                       </button>
+
+                      {waUrl && (
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[38px] px-3 rounded-lg border border-emerald-200 text-emerald-800 hover:bg-emerald-50 text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>واتساب</span>
+                        </a>
+                      )}
+
+                      {activeTab === 'incoming' && appt.status === 'pending' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleUpdateApptStatus(appt.id, 'confirmed')}
+                          className="min-h-[38px] px-3 rounded-lg bg-[#0E7C5B] text-white text-xs font-bold cursor-pointer"
+                        >
+                          تأكيد الموعد
+                        </button>
+                      )}
+                      {activeTab === 'incoming' &&
+                        (appt.status === 'pending' || appt.status === 'confirmed') && (
+                          <button
+                            type="button"
+                            onClick={() => void handleUpdateApptStatus(appt.id, 'completed')}
+                            className="min-h-[38px] px-3 rounded-lg bg-sky-700 text-white text-xs font-bold cursor-pointer"
+                          >
+                            تمت الزيارة
+                          </button>
+                        )}
+                      {(appt.status === 'pending' || appt.status === 'confirmed') && (
+                        <button
+                          type="button"
+                          onClick={() => void handleUpdateApptStatus(appt.id, 'cancelled')}
+                          className="min-h-[38px] px-3 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-bold cursor-pointer"
+                        >
+                          إلغاء الموعد
+                        </button>
+                      )}
+                    </div>
+
+                    {chatOpen && (
+                      <AppointmentChatDrawer
+                        appointment={appt}
+                        viewerRole={viewerRole}
+                        contactPhone={waContactPhone}
+                        onOpenVideoCall={
+                          appt.status !== 'cancelled' ? () => setActiveVideoAppt(appt) : undefined
+                        }
+                        onUpdatedAppointment={(updated) => {
+                          setMyAppointments((prev) =>
+                            prev.map((a) => (a.id === updated.id ? updated : a))
+                          );
+                          setIncomingAppointments((prev) =>
+                            prev.map((a) => (a.id === updated.id ? updated : a))
+                          );
+                        }}
+                      />
                     )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Facility Details Modal (Doctors, Specialties & Pricing) */}
+      {detailFacility && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`تفاصيل وأطباء ${detailFacility.name}`}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDetailFacility(null);
+          }}
+          className="fixed inset-0 z-[110] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl max-h-[92dvh] rounded-t-3xl sm:rounded-2xl bg-white border border-[#E2DFD7] shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div className="px-4 sm:px-5 py-3.5 border-b border-[#E2DFD7] bg-[#FAF9F6] flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm sm:text-base font-extrabold text-[#121619] truncate">
+                    {detailFacility.name}
+                  </h3>
+                  {detailFacility.verified && (
+                    <BadgeCheck className="w-4 h-4 text-[#0E7C5B] shrink-0" />
+                  )}
+                </div>
+                <p className="text-xs text-[#4B5563] truncate">
+                  {detailFacility.address} · {detailFacility.workingHours}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailFacility(null)}
+                aria-label="إغلاق تفاصيل المنشأة"
+                className="min-w-[40px] min-h-[40px] rounded-xl border border-[#E2DFD7] bg-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-5 overflow-y-auto flex-1 min-h-0 overscroll-contain kanz-safe-bottom">
+              {/* Doctors section */}
+              <div className="space-y-3">
+                <h4 className="text-sm font-extrabold text-[#121619] flex items-center gap-1.5">
+                  <UserCheck className="w-4 h-4 text-[#0E7C5B]" />
+                  <span>الأطباء والأخصائيون وأسعار المعاينات</span>
+                </h4>
+                {(detailFacility.doctors || []).length === 0 ? (
+                  <div className="rounded-xl bg-[#FAF9F6] border border-[#E2DFD7] p-4 text-xs text-[#4B5563]">
+                    الحجز متاح عبر الاستقبال العام للمنشأة — اختر الخدمة والتاريخ المناسب وسيتولى الفريق تنظيم الموعد.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {detailFacility.doctors!.map((doc) => (
+                      <div
+                        key={doc.id}
+                        className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3.5 space-y-2 flex flex-col justify-between"
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <span className="inline-block px-2 py-0.5 rounded bg-[#121619] text-white text-[10px] font-bold mb-1">
+                                {doc.title}
+                              </span>
+                              <div className="text-sm font-extrabold text-[#121619]">{doc.name}</div>
+                              <div className="text-xs font-bold text-[#0E7C5B]">{doc.specialty}</div>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                doc.available
+                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+                              }`}
+                            >
+                              {doc.available ? 'متاح' : 'غير متاح'}
+                            </span>
+                          </div>
+                          {doc.qualifications && (
+                            <p className="text-[11px] text-[#4B5563]">{doc.qualifications}</p>
+                          )}
+                          <div className="text-[11px] text-[#4B5563]">
+                            أيام الدوام: {doc.availableDays.join('، ')}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-xs pt-1">
+                            <span className="font-extrabold text-[#0E7C5B] tabular-nums">
+                              حضوري: {doc.consultationFeeYer > 0 ? formatYER(doc.consultationFeeYer) : 'مجانية'}
+                            </span>
+                            {detailFacility.remoteConsultationEnabled !== false &&
+                              doc.remoteConsultationEnabled !== false && (
+                                <span className="px-2 py-0.5 rounded bg-[#ECFDF5] border border-[#A7F3D0] text-[11px] font-bold text-[#065F46] tabular-nums inline-flex items-center gap-1">
+                                  <Video className="w-3 h-3" />
+                                  عن بُعد:{' '}
+                                  {(doc.remoteConsultationFeeYer ?? doc.consultationFeeYer) > 0
+                                    ? formatYER(doc.remoteConsultationFeeYer ?? doc.consultationFeeYer)
+                                    : 'مجانية'}
+                                </span>
+                              )}
+                            {doc.followUpFeeYer !== undefined && doc.followUpFeeYer !== null && (
+                              <span className="text-[11px] text-[#4B5563] tabular-nums">
+                                · المراجعة: {doc.followUpFeeYer > 0 ? formatYER(doc.followUpFeeYer) : 'مجانية'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            disabled={!doc.available}
+                            onClick={() =>
+                              openBooking(detailFacility, {
+                                doctor: doc,
+                                specialty: doc.specialty,
+                                consultationType: 'in_person',
+                              })
+                            }
+                            className="flex-1 min-h-[38px] px-2.5 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                          >
+                            {doc.available ? 'حجز حضوري' : 'غير متاح حالياً'}
+                          </button>
+                          {doc.available &&
+                            detailFacility.remoteConsultationEnabled !== false &&
+                            doc.remoteConsultationEnabled !== false && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openBooking(detailFacility, {
+                                    doctor: doc,
+                                    specialty: doc.specialty,
+                                    consultationType: 'remote',
+                                  })
+                                }
+                                className="min-h-[38px] px-2.5 rounded-xl bg-[#121619] hover:bg-[#1E293B] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Video className="w-3.5 h-3.5 text-emerald-400" />
+                                <span>استشارة عن بُعد</span>
+                              </button>
+                            )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Priced services & exams */}
+              <div className="space-y-2.5">
+                <h4 className="text-sm font-extrabold text-[#121619]">
+                  أسعار الفحوصات والخدمات الطبية المتوفرة
+                </h4>
+                <div className="space-y-2">
+                  {detailFacility.services.map((svc) => (
+                    <div
+                      key={svc.id}
+                      className="rounded-xl border border-[#E2DFD7] bg-white p-3 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="text-xs font-bold text-[#121619]">{svc.name}</div>
+                        <div className="text-[11px] text-[#4B5563] flex flex-wrap gap-2">
+                          {svc.specialty && <span>التخصص: {svc.specialty}</span>}
+                          {svc.durationMinutes && <span>· المدة التقريبية: {svc.durationMinutes} د</span>}
+                        </div>
+                        {svc.preparationNotes && (
+                          <div className="text-[11px] text-amber-800 bg-amber-50 px-2 py-0.5 rounded mt-1">
+                            ملاحظة: {svc.preparationNotes}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <strong className="text-xs font-extrabold text-[#0E7C5B] tabular-nums">
+                          {typeof svc.priceYer === 'number'
+                            ? svc.priceYer > 0
+                              ? formatYER(svc.priceYer)
+                              : 'مجانية'
+                            : formatYER(detailFacility.consultationFeeYer)}
+                        </strong>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openBooking(detailFacility, {
+                              serviceName: svc.name,
+                              specialty: svc.specialty || detailFacility.specialties[0],
+                            })
+                          }
+                          className="min-h-[34px] px-3 rounded-lg bg-[#121619] text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          حجز
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -861,9 +1468,15 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                 </div>
                 <div className="rounded-xl bg-[#FAF9F6] border border-[#E2DFD7] p-3.5 text-xs text-right space-y-1">
                   <div>المنشأة: <strong>{confirmedBooking.facilityName}</strong></div>
+                  {confirmedBooking.doctorName && (
+                    <div>الطبيب: <strong>{confirmedBooking.doctorName}</strong></div>
+                  )}
                   <div>الخدمة: <strong>{confirmedBooking.serviceName}</strong></div>
                   <div>التاريخ: <strong>{confirmedBooking.appointmentDate}</strong></div>
                   <div>الفترة: <strong>{APPOINTMENT_SLOT_LABELS[confirmedBooking.timeSlot]}</strong></div>
+                  {confirmedBooking.scheduledTime && (
+                    <div>الوقت التقريبي: <strong>{confirmedBooking.scheduledTime}</strong> {confirmedBooking.queueNumber ? `(دور #${confirmedBooking.queueNumber})` : ''}</div>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-2 justify-center">
                   <button
@@ -874,7 +1487,7 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                     }}
                     className="min-h-[42px] px-4 rounded-xl bg-[#0E7C5B] text-white text-xs font-bold cursor-pointer"
                   >
-                    عرض مواعيدي
+                    عرض مواعيدي ومراسلة العيادة
                   </button>
                   <button
                     type="button"
@@ -896,6 +1509,49 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                   </div>
                 )}
 
+                {/* Consultation Type Selector */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-[#374151]">
+                    نوع الاستشارة الطبية
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      data-testid="booking-type-in-person"
+                      onClick={() => setBookConsultationType('in_person')}
+                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                        bookConsultationType === 'in_person'
+                          ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
+                          : 'bg-white text-[#374151] border-[#D1CEC5]'
+                      }`}
+                    >
+                      معاينة حضورية بالمنشأة
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="booking-type-remote"
+                      disabled={
+                        bookingFacility.remoteConsultationEnabled === false ||
+                        (selectedDoctorObj ? selectedDoctorObj.remoteConsultationEnabled === false : false)
+                      }
+                      onClick={() => setBookConsultationType('remote')}
+                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+                        bookConsultationType === 'remote'
+                          ? 'bg-[#121619] text-white border-[#121619]'
+                          : 'bg-white text-[#121619] border-[#D1CEC5]'
+                      }`}
+                    >
+                      <Video className="w-3.5 h-3.5" />
+                      <span>استشارة طبية عن بُعد</span>
+                    </button>
+                  </div>
+                  {bookConsultationType === 'remote' && (
+                    <p className="text-[11px] text-[#065F46] bg-[#ECFDF5] border border-[#A7F3D0] px-2.5 py-1.5 rounded-lg">
+                      يمكنك رفع الأشعة أو التحاليل الآن أو أثناء الاستشارة والتواصل مباشرة بالفيديو مع الطبيب.
+                    </p>
+                  )}
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-bold text-[#374151] mb-1">
@@ -903,7 +1559,19 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                     </label>
                     <select
                       value={bookSpecialty}
-                      onChange={(e) => setBookSpecialty(e.target.value)}
+                      onChange={(e) => {
+                        const nextSp = e.target.value;
+                        setBookSpecialty(nextSp);
+                        const matchingDoc = (bookingFacility.doctors || []).find(
+                          (d) => d.available && d.specialty === nextSp
+                        );
+                        if (matchingDoc) {
+                          setBookDoctorId(matchingDoc.id);
+                          setBookServiceName('معاينة عند الطبيب');
+                        } else {
+                          setBookDoctorId('');
+                        }
+                      }}
                       className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm bg-white"
                     >
                       {bookingFacility.specialties.map((sp) => (
@@ -915,20 +1583,69 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-[#374151] mb-1">
-                      الخدمة المطلوبة
+                      الطبيب المختص
                     </label>
                     <select
-                      value={bookServiceName}
-                      onChange={(e) => setBookServiceName(e.target.value)}
+                      value={bookDoctorId}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        setBookDoctorId(id);
+                        const doc = (bookingFacility.doctors || []).find((d) => d.id === id);
+                        if (doc) {
+                          setBookSpecialty(doc.specialty);
+                          setBookServiceName('معاينة عند الطبيب');
+                        }
+                      }}
                       className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm bg-white"
                     >
-                      {bookingFacility.services.map((svc) => (
-                        <option key={svc.id} value={svc.name}>
-                          {svc.name} {svc.priceYer ? `(${formatYER(svc.priceYer)})` : ''}
+                      <option value="">أي طبيب مناوب / الاستقبال العام</option>
+                      {(bookingFacility.doctors || []).map((doc) => (
+                        <option key={doc.id} value={doc.id} disabled={!doc.available}>
+                          {doc.title} {doc.name} ({doc.specialty}) —{' '}
+                          {doc.consultationFeeYer > 0 ? formatYER(doc.consultationFeeYer) : 'مجاني'}
+                          {!doc.available ? ' [غير متاح]' : ''}
                         </option>
                       ))}
                     </select>
                   </div>
+                </div>
+
+                {selectedDoctorObj && (
+                  <div className="rounded-xl bg-[#FAF9F6] border border-[#E2DFD7] px-3 py-2 text-[11px] text-[#374151] flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      دوام <strong>{selectedDoctorObj.name}</strong>: {selectedDoctorObj.availableDays.join('، ')}
+                    </span>
+                    <span className="font-bold text-[#0E7C5B]">
+                      الكشفية: {formatYER(selectedDoctorObj.consultationFeeYer)}
+                    </span>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-bold text-[#374151] mb-1">
+                    الخدمة أو الفحص المطلوب
+                  </label>
+                  <select
+                    value={bookServiceName}
+                    onChange={(e) => setBookServiceName(e.target.value)}
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm bg-white"
+                  >
+                    {selectedDoctorObj && (
+                      <option value="معاينة عند الطبيب">
+                        معاينة واستشارة عند {selectedDoctorObj.name} ({formatYER(selectedDoctorObj.consultationFeeYer)})
+                      </option>
+                    )}
+                    {bookingFacility.services.map((svc) => (
+                      <option key={svc.id} value={svc.name}>
+                        {svc.name} {typeof svc.priceYer === 'number' ? `(${formatYER(svc.priceYer)})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedServiceObj?.preparationNotes && (
+                    <p className="mt-1 text-[11px] text-amber-800 bg-amber-50 px-2.5 py-1 rounded-lg">
+                      تعليمات التحضير: {selectedServiceObj.preparationNotes}
+                    </p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -954,14 +1671,30 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                       onChange={(e) => setBookSlot(e.target.value as AppointmentTimeSlot)}
                       className="w-full min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm bg-white"
                     >
-                      {(Object.keys(APPOINTMENT_SLOT_LABELS) as AppointmentTimeSlot[]).map((k) => (
-                        <option key={k} value={k}>
-                          {APPOINTMENT_SLOT_LABELS[k]}
-                        </option>
-                      ))}
+                      {(Object.keys(APPOINTMENT_SLOT_LABELS) as AppointmentTimeSlot[]).map((k) => {
+                        const info = slotAvailability?.slots.find((s) => s.slot === k);
+                        return (
+                          <option key={k} value={k} disabled={info ? !info.enabled || info.isFull : false}>
+                            {APPOINTMENT_SLOT_LABELS[k]}
+                            {info
+                              ? !info.enabled
+                                ? ' (غير متاحة للطبيب)'
+                                : info.isFull
+                                  ? ' (مكتملة)'
+                                  : ` — متبقي ${info.remaining} · ${info.suggestedTime}`
+                              : ''}
+                          </option>
+                        );
+                      })}
                     </select>
                   </div>
                 </div>
+
+                {slotAvailability && selectedDoctorObj && !slotAvailability.doctorWorksOnDay && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900 font-semibold">
+                    الطبيب لا يداوم يوم {slotAvailability.dayName}. أيام دوامه: {selectedDoctorObj.availableDays.join('، ')}.
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
@@ -1013,16 +1746,68 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                     rows={2}
                     value={bookNotes}
                     onChange={(e) => setBookNotes(e.target.value)}
-                    placeholder="مثال: فحص دوري أو اسم الطبيب المطلوب..."
+                    placeholder="مثال: فحص دوري أو استفسار للطبيب..."
                     className="w-full px-3 py-2 rounded-xl border border-[#D1CEC5] text-sm"
                   />
                 </div>
 
+                {/* Patient Medical Files & Images Uploader */}
+                <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#121619]">
+                      إرفاق تقارير طبية، أشعة، أو نتائج تحاليل (صور / PDF)
+                    </span>
+                    <label className="min-h-[34px] px-3 rounded-lg bg-white border border-[#D1CEC5] text-xs font-bold text-[#0E7C5B] inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#ECFDF5]">
+                      <Paperclip className="w-3.5 h-3.5" />
+                      <span>{uploadingAttachment ? 'جاري الرفع...' : 'اختيار ملفات / صور'}</span>
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/jpeg,image/png,image/webp,application/pdf"
+                        data-testid="booking-attachment-input"
+                        disabled={uploadingAttachment || bookAttachments.length >= 6}
+                        onChange={(e) => {
+                          void handleBookingAttachmentPick(e.target.files);
+                          e.currentTarget.value = '';
+                        }}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+                  {bookAttachments.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {bookAttachments.map((att) => (
+                        <div
+                          key={att.id}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-[#D1CEC5] text-[11px] font-semibold"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-[#0E7C5B]" />
+                          <span className="truncate max-w-[140px]">{att.name}</span>
+                          <button
+                            type="button"
+                            aria-label={`إزالة ${att.name}`}
+                            onClick={() =>
+                              setBookAttachments((prev) => prev.filter((x) => x.id !== att.id))
+                            }
+                            className="text-rose-600 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <div className="rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] px-3.5 py-2.5 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[#065F46]">الرسوم التقديرية للدفع عند الحضور:</span>
-                  <strong className="text-sm text-[#0E7C5B] tabular-nums">
-                    {(selectedServiceObj?.priceYer ?? bookingFacility.consultationFeeYer) > 0
-                      ? formatYER(selectedServiceObj?.priceYer ?? bookingFacility.consultationFeeYer)
+                  <span className="font-semibold text-[#065F46]">
+                    {bookConsultationType === 'remote'
+                      ? 'رسوم الاستشارة الطبية عن بُعد:'
+                      : 'الرسوم التقديرية للدفع عند الحضور:'}
+                  </span>
+                  <strong className="text-sm text-[#0E7C5B] tabular-nums" data-testid="booking-estimated-fee">
+                    {estimatedBookingFeeYer > 0
+                      ? formatYER(estimatedBookingFeeYer)
                       : 'استشارة مجانية'}
                   </strong>
                 </div>
@@ -1248,15 +2033,48 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                 />
               </div>
 
-              <label className="inline-flex items-center gap-2 text-xs font-bold text-[#121619] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={facEmergency}
-                  onChange={(e) => setFacEmergency(e.target.checked)}
-                  className="w-4 h-4 accent-rose-600"
-                />
-                <span>يتوفر قسم طوارئ / خدمة 24 ساعة</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-[#121619] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={facEmergency}
+                    onChange={(e) => setFacEmergency(e.target.checked)}
+                    className="w-4 h-4 accent-rose-600"
+                  />
+                  <span>يتوفر قسم طوارئ / خدمة 24 ساعة</span>
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-[#121619] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={facRemoteEnabled}
+                    onChange={(e) => setFacRemoteEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-[#0E7C5B]"
+                  />
+                  <span>تفعيل الاستشارات الطبية عن بُعد</span>
+                </label>
+              </div>
+              {facRemoteEnabled && (
+                <div>
+                  <label className="block text-xs font-bold mb-1">رسوم الاستشارة عن بُعد (ر.ي)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={facRemoteFee}
+                    onChange={(e) => setFacRemoteFee(e.target.value)}
+                    className="w-full sm:w-56 min-h-[42px] px-3 rounded-xl border border-[#D1CEC5] text-sm font-mono-num"
+                  />
+                </div>
+              )}
+
+              <LocationPickerMap
+                apiKey={mapsApiKey}
+                governorate={facGov}
+                value={facLocation}
+                onChange={setFacLocation}
+                compact
+                title="موقع المستشفى / العيادة على الخريطة"
+                subtitle="يساعد المرضى على إيجادك عبر خريطة القريبين وفتح الاتجاهات مباشرة."
+              />
 
               <button
                 type="submit"
@@ -1277,6 +2095,55 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
         onClose={() => setWebSearchOpen(false)}
         onSelectImage={(url) => setFacImage(url)}
       />
+
+      <NearbyDiscoveryMapModal
+        isOpen={nearbyMapOpen}
+        onClose={() => setNearbyMapOpen(false)}
+        apiKey={mapsApiKey}
+        defaultFilter="healthcare"
+        defaultGovernorate={currentUser?.governorate || 'أمانة العاصمة'}
+        items={facilities.map((fac): NearbyPlaceItem => ({
+          id: fac.id,
+          type: fac.facilityType === 'pharmacy' ? 'pharmacy' : 'healthcare',
+          name: fac.name,
+          subtitle: HEALTHCARE_TYPE_LABELS[fac.facilityType] || 'منشأة طبية',
+          governorate: fac.governorate,
+          district: fac.district,
+          address: fac.address,
+          workingHours: fac.workingHours,
+          phone: fac.phone,
+          lat: fac.lat,
+          lng: fac.lng,
+          verified: fac.verified,
+          emergency24h: fac.emergency24h,
+          rating: fac.rating,
+          actionLabel: 'حجز موعد',
+        }))}
+        onSelectItem={(item) => {
+          const found = facilities.find((f) => f.id === item.id);
+          if (found) {
+            if (!currentUser) {
+              onOpenAuth();
+              return;
+            }
+            openBooking(found);
+          }
+        }}
+      />
+
+      {activeVideoAppt && (
+        <TelehealthVideoModal
+          appointment={activeVideoAppt}
+          viewerRole={activeTab === 'incoming' ? 'facility' : 'patient'}
+          currentUser={currentUser}
+          onClose={() => setActiveVideoAppt(null)}
+          onUpdatedAppointment={(updated) => {
+            setMyAppointments((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+            setIncomingAppointments((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+            setActiveVideoAppt((prev) => (prev && prev.id === updated.id ? updated : prev));
+          }}
+        />
+      )}
     </section>
   );
 };

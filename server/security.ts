@@ -111,19 +111,19 @@ export function getServerSigningSecret(explicitSecret?: string): string {
       }
     }
     const generated = crypto.randomBytes(32).toString('hex');
-    fs.writeFileSync(secretFile, generated, 'utf-8');
+    fs.writeFileSync(secretFile, generated, { encoding: 'utf-8', mode: 0o600 });
     persistentSecretCache = generated;
     return persistentSecretCache;
   } catch {
-    // Fallback if file system is read-only
+    // Fallback if file system is read-only (never use a hardcoded literal secret)
     if (!ephemeralSecretCache) {
-      ephemeralSecretCache = 'kanz_yemen_stable_session_secret_fallback_2026_key!!';
+      ephemeralSecretCache = crypto.randomBytes(32).toString('hex');
     }
     return ephemeralSecretCache;
   }
 }
 
-let ephemeralSecretCache = 'kanz_yemen_stable_session_secret_fallback_2026_key!!';
+let ephemeralSecretCache = '';
 
 export function hashOtpCode(params: {
   phone: string;

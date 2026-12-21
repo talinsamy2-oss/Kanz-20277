@@ -24,6 +24,7 @@ import type {
   CommissionConfig,
   OtpDeliveryMode,
   PlatformUser,
+  StoreBusinessType,
   UserRole,
   WalletProvider,
   YemenGovernorate,
@@ -54,6 +55,14 @@ import {
 } from '../utils/roleArchitecture';
 import { sanitizePermissionList } from '../utils/roleArchitecture';
 import {
+  CRAFTSMAN_SPECIALTY_PRESETS,
+  DRIVER_VEHICLE_PRESETS,
+  MERCHANT_STORE_CATEGORIES,
+  MERCHANT_STORE_TYPE_OPTIONS,
+  WORKING_HOURS_PRESETS,
+  validateRoleRegistrationFields,
+} from '../utils/registrationValidation';
+import {
   clearSavedLogin,
   loadSavedLogin,
   saveSavedLogin,
@@ -65,11 +74,16 @@ import {
 } from '../utils/siteContentEngine';
 import { ApkDownloadButton } from './PWAInstallButton';
 import { GlobalAnnouncementBar, InterfacePromoBanners } from './SiteChromeBanners';
+import {
+  LocationPickerMap,
+  type PickedLocationValue,
+} from './maps/LocationPickerMap';
 
 interface AuthGatewayViewProps {
   governorates: YemenGovernorate[];
   config: CommissionConfig;
   embedded?: boolean;
+  mapsApiKey?: string;
   onLoginSuccess: (
     user: PlatformUser,
     updatedConfig?: CommissionConfig,
@@ -110,6 +124,7 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
   governorates,
   config,
   embedded = false,
+  mapsApiKey = '',
   onLoginSuccess,
   onRegisterSuccess,
 }) => {
@@ -155,6 +170,7 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
   );
   const [showLoginPass, setShowLoginPass] = useState(false);
   const [showRegPass, setShowRegPass] = useState(false);
+  const [showRegConfirmPass, setShowRegConfirmPass] = useState(false);
 
   // First-run admin bootstrap status
   const [needsAdminBootstrap, setNeedsAdminBootstrap] = useState(false);
@@ -224,7 +240,10 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
+  const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [governorate, setGovernorate] = useState(
     governorates[0]?.name || 'أمانة العاصمة'
   );
@@ -232,16 +251,56 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
     governorates[0]?.districts[0] || 'السبعين'
   );
   const [savedAddress, setSavedAddress] = useState('');
+  const [pickedLocation, setPickedLocation] = useState<PickedLocationValue>({});
   const [preferredWallet, setPreferredWallet] = useState<WalletProvider>('jaib');
   const [walletNumber, setWalletNumber] = useState('');
-  const [vehicleType, setVehicleType] = useState('دراجة نارية سريعة');
+
+  // Merchant state
+  const [storeName, setStoreName] = useState('');
+  const [storeCategory, setStoreCategory] = useState<string>(
+    MERCHANT_STORE_CATEGORIES[0] || 'تجارة عامة'
+  );
+  const [storeType, setStoreType] = useState<StoreBusinessType>('retail_market');
+  const [commercialRegisterNumber, setCommercialRegisterNumber] = useState('');
+  const [storeWorkingHours, setStoreWorkingHours] = useState('8:00 ص - 10:00 م');
+  const [storeDescription, setStoreDescription] = useState('');
+  const [storeDeliveryAvailable, setStoreDeliveryAvailable] = useState(true);
+
+  // Driver state
+  const [vehicleType, setVehicleType] = useState<string>(
+    DRIVER_VEHICLE_PRESETS[0] || 'دراجة نارية سريعة'
+  );
+  const [vehicleTypeCustom, setVehicleTypeCustom] = useState('');
+  const [nationalIdNumber, setNationalIdNumber] = useState('');
+  const [vehiclePlateNumber, setVehiclePlateNumber] = useState('');
+  const [drivingLicenseNumber, setDrivingLicenseNumber] = useState('');
+  const [vehicleModel, setVehicleModel] = useState('');
   const [nationalIdPhoto, setNationalIdPhoto] = useState('');
   const [vehicleDocsPhoto, setVehicleDocsPhoto] = useState('');
   const [docUploadBusy, setDocUploadBusy] = useState<'id' | 'vehicle' | null>(
     null
   );
-  const [craftSpecialty, setCraftSpecialty] = useState('صيانة كهرباء وطاقة شمسية');
+
+  // Craftsman state
+  const [craftSpecialty, setCraftSpecialty] = useState<string>(
+    CRAFTSMAN_SPECIALTY_PRESETS[0] || 'صيانة كهرباء وطاقة شمسية'
+  );
+  const [craftSpecialtyCustom, setCraftSpecialtyCustom] = useState('');
+  const [workshopName, setWorkshopName] = useState('');
+  const [craftExperienceYears, setCraftExperienceYears] = useState('');
+  const [craftWarrantyDays, setCraftWarrantyDays] = useState('');
+  const [craftWorkingHours, setCraftWorkingHours] = useState('8:00 ص - 10:00 م');
+  const [craftEmergencyAvailable, setCraftEmergencyAvailable] = useState(false);
+  const [craftBio, setCraftBio] = useState('');
+
+  // Medical state
   const [medicalEntityName, setMedicalEntityName] = useState('');
+  const [medicalEntityPhone, setMedicalEntityPhone] = useState('');
+  const [medicalSpecialties, setMedicalSpecialties] = useState('');
+  const [medicalWorkingHours, setMedicalWorkingHours] = useState('8:00 ص - 10:00 م');
+  const [medicalHasEmergency24h, setMedicalHasEmergency24h] = useState(false);
+  const [medicalCommercialRegisterNumber, setMedicalCommercialRegisterNumber] = useState('');
+  const [medicalTaxNumber, setMedicalTaxNumber] = useState('');
   const [medicalLicenseNumber, setMedicalLicenseNumber] = useState('');
   const [medicalDirectorName, setMedicalDirectorName] = useState('');
   const [medicalLicenseExpiry, setMedicalLicenseExpiry] = useState('');
@@ -847,8 +906,36 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
   const handleSubmitRegistration = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    const resolvedVehicleType =
+      vehicleType === '__custom__' ? vehicleTypeCustom.trim() : vehicleType.trim();
+    const resolvedCraftSpecialty =
+      craftSpecialty === '__custom__'
+        ? craftSpecialtyCustom.trim()
+        : craftSpecialty.trim();
+
     if (!regPassword.trim() || regPassword.trim().length < 8) {
       setErrorMsg('يجب أن تتكون كلمة المرور من 8 أحرف على الأقل لحماية حسابك.');
+      return;
+    }
+    const roleFieldsCheck = validateRoleRegistrationFields({
+      role,
+      name,
+      email,
+      password: regPassword,
+      confirmPassword: regConfirmPassword,
+      savedAddress,
+      storeName,
+      storeCategory,
+      nationalIdNumber,
+      vehiclePlateNumber,
+      craftSpecialty: resolvedCraftSpecialty,
+      craftExperienceYears,
+      medicalEntityPhone,
+      requireTerms: true,
+      termsAccepted,
+    });
+    if (!roleFieldsCheck.valid) {
+      setErrorMsg(roleFieldsCheck.error || 'يرجى استكمال الحقول المطلوبة بشكل صحيح.');
       return;
     }
     const docsValidation = validateDriverRegistrationDocs({
@@ -891,19 +978,81 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
         body: JSON.stringify({
           username: username.trim() || undefined,
           password: regPassword.trim(),
-          name,
+          name: name.trim(),
           phone,
+          email: email.trim() || undefined,
           role,
           governorate,
           district,
-          savedAddress,
+          savedAddress: savedAddress.trim() || undefined,
+          lat: pickedLocation.lat,
+          lng: pickedLocation.lng,
+          locationLabel: pickedLocation.locationLabel?.trim() || undefined,
           preferredWallet,
           walletNumber: walletNumber || phone,
-          vehicleType: role === 'driver' ? vehicleType : undefined,
-          nationalIdPhoto: role === 'driver' ? nationalIdPhoto : undefined,
+          // Merchant
+          storeName: role === 'merchant' ? storeName.trim() : undefined,
+          storeCategory: role === 'merchant' ? storeCategory : undefined,
+          storeType: role === 'merchant' ? storeType : undefined,
+          commercialRegisterNumber:
+            role === 'merchant'
+              ? commercialRegisterNumber.trim() || undefined
+              : undefined,
+          workingHours:
+            role === 'merchant' ? storeWorkingHours.trim() || undefined : undefined,
+          storeDescription:
+            role === 'merchant' ? storeDescription.trim() || undefined : undefined,
+          storeDeliveryAvailable:
+            role === 'merchant' ? storeDeliveryAvailable : undefined,
+          // Driver
+          vehicleType: role === 'driver' ? resolvedVehicleType || 'دراجة نارية سريعة' : undefined,
+          vehiclePlateNumber:
+            role === 'driver' ? vehiclePlateNumber.trim() || undefined : undefined,
+          drivingLicenseNumber:
+            role === 'driver' ? drivingLicenseNumber.trim() || undefined : undefined,
+          vehicleModel:
+            role === 'driver' ? vehicleModel.trim() || undefined : undefined,
+          nationalIdNumber:
+            role === 'driver' || role === 'craftsman'
+              ? nationalIdNumber.trim() || undefined
+              : undefined,
+          nationalIdPhoto:
+            role === 'driver' || (role === 'craftsman' && nationalIdPhoto)
+              ? nationalIdPhoto
+              : undefined,
           vehicleDocsPhoto: role === 'driver' ? vehicleDocsPhoto : undefined,
-          craftSpecialty: role === 'craftsman' ? craftSpecialty : undefined,
+          // Craftsman
+          craftSpecialty:
+            role === 'craftsman' ? resolvedCraftSpecialty : undefined,
+          workshopName:
+            role === 'craftsman' ? workshopName.trim() || undefined : undefined,
+          craftExperienceYears:
+            role === 'craftsman' && craftExperienceYears !== ''
+              ? Number(craftExperienceYears)
+              : undefined,
+          craftWarrantyDays:
+            role === 'craftsman' && craftWarrantyDays !== ''
+              ? Number(craftWarrantyDays)
+              : undefined,
+          craftWorkingHours:
+            role === 'craftsman'
+              ? craftWorkingHours.trim() || undefined
+              : undefined,
+          craftEmergencyAvailable:
+            role === 'craftsman' ? craftEmergencyAvailable : undefined,
+          craftBio:
+            role === 'craftsman' ? craftBio.trim() || undefined : undefined,
+          // Medical
           medicalEntityName: isMed ? medicalEntityName.trim() : undefined,
+          medicalEntityPhone: isMed ? medicalEntityPhone.trim() || undefined : undefined,
+          medicalSpecialties: isMed ? medicalSpecialties.trim() || undefined : undefined,
+          medicalWorkingHours: isMed ? medicalWorkingHours.trim() || undefined : undefined,
+          medicalHasEmergency24h:
+            isMed && role !== 'medical_wholesaler' ? medicalHasEmergency24h : undefined,
+          medicalCommercialRegisterNumber: isMed
+            ? medicalCommercialRegisterNumber.trim() || undefined
+            : undefined,
+          medicalTaxNumber: isMed ? medicalTaxNumber.trim() || undefined : undefined,
           medicalLicenseNumber: isMed ? medicalLicenseNumber.trim() : undefined,
           medicalDirectorName: isMed ? medicalDirectorName.trim() : undefined,
           medicalLicenseExpiry: isMed ? medicalLicenseExpiry.trim() || undefined : undefined,
@@ -1066,6 +1215,18 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
           {/* Animated Showcase Image (hidden on mobile during register/forgot so form stays above the fold) */}
           <div className={mode !== 'login' ? 'hidden lg:block' : embedded ? 'hidden sm:block' : 'block'}>
             {renderAnimatedShowcase(embedded ? 'h-40 sm:h-48 lg:h-72' : 'h-44 sm:h-64 lg:h-80')}
+          </div>
+
+          <div
+            className={`${
+              mode !== 'login' ? 'hidden lg:flex' : 'flex'
+            } flex-wrap items-center justify-center lg:justify-start gap-x-3 gap-y-1 text-[11px] text-emerald-200/90 font-medium`}
+          >
+            <span>ضمان مالي يحمي حقك</span>
+            <span aria-hidden="true" className="text-white/30">·</span>
+            <span>حسابات ومنشآت موثّقة</span>
+            <span aria-hidden="true" className="text-white/30">·</span>
+            <span>تغطية 22 محافظة يمنية</span>
           </div>
 
           <div className={embedded && mode !== 'login' ? 'hidden lg:block' : 'block'}>
@@ -1495,7 +1656,11 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
                         htmlFor="gw-reg-name"
                         className="block text-xs font-semibold mb-1.5"
                       >
-                        الاسم الكامل / اسم المتجر
+                        {role === 'merchant'
+                          ? 'اسم المالك / المدير المسؤول *'
+                          : isMedicalRole(role)
+                            ? 'اسم مقدم الطلب / المسؤول *'
+                            : 'الاسم الكامل *'}
                       </label>
                       <input
                         id="gw-reg-name"
@@ -1503,7 +1668,11 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
                         required
                         value={name}
                         onChange={(e) => setName(e.target.value)}
-                        placeholder="الاسم الكامل"
+                        placeholder={
+                          role === 'merchant'
+                            ? 'الاسم الثلاثي للمالك'
+                            : 'الاسم الثلاثي الكامل'
+                        }
                         className="w-full px-3.5 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
                       />
                     </div>
@@ -1512,7 +1681,7 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
                         htmlFor="gw-reg-phone"
                         className="block text-xs font-semibold mb-1.5"
                       >
-                        رقم الجوال اليمني (واتساب)
+                        رقم الجوال اليمني (واتساب) *
                       </label>
                       <input
                         id="gw-reg-phone"
@@ -1530,6 +1699,23 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
 
                     <div>
                       <label
+                        htmlFor="gw-reg-email"
+                        className="block text-xs font-semibold mb-1.5"
+                      >
+                        البريد الإلكتروني (اختياري)
+                      </label>
+                      <input
+                        id="gw-reg-email"
+                        type="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="name@example.com"
+                        className="w-full px-3.5 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                      />
+                    </div>
+
+                    <div>
+                      <label
                         htmlFor="gw-reg-username"
                         className="block text-xs font-semibold mb-1.5"
                       >
@@ -1540,7 +1726,7 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
                         type="text"
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
-                        placeholder="اسم المستخدم"
+                        placeholder="مثال: ahmed_store"
                         className="w-full px-3.5 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
                       />
                     </div>
@@ -1550,7 +1736,7 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
                         htmlFor="gw-reg-password"
                         className="block text-xs font-semibold mb-1.5"
                       >
-                        كلمة المرور
+                        كلمة المرور *
                       </label>
                       <div className="relative">
                         <input
@@ -1579,6 +1765,53 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
                           )}
                         </button>
                       </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="gw-reg-confirm-password"
+                        className="block text-xs font-semibold mb-1.5"
+                      >
+                        تأكيد كلمة المرور *
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="gw-reg-confirm-password"
+                          type={showRegConfirmPass ? 'text' : 'password'}
+                          required
+                          minLength={8}
+                          autoComplete="new-password"
+                          value={regConfirmPassword}
+                          onChange={(e) => setRegConfirmPassword(e.target.value)}
+                          placeholder="أعد كتابة كلمة المرور"
+                          className={`w-full pr-3.5 pl-11 py-2.5 min-h-[44px] text-sm bg-white border rounded-xl font-mono-num ${
+                            regConfirmPassword && regConfirmPassword !== regPassword
+                              ? 'border-red-500'
+                              : 'border-[#D1CEC5]'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowRegConfirmPass((v) => !v)}
+                          aria-label={
+                            showRegConfirmPass
+                              ? 'إخفاء تأكيد كلمة المرور'
+                              : 'إظهار تأكيد كلمة المرور'
+                          }
+                          className="absolute left-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#6B7280] hover:text-[#121619] cursor-pointer"
+                        >
+                          {showRegConfirmPass ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                      {regConfirmPassword && regConfirmPassword !== regPassword && (
+                        <p className="text-[11px] text-red-700 mt-1">
+                          تأكيد كلمة المرور غير مطابق.
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1680,22 +1913,263 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
                   </div>
                 </div>
 
-                {role === 'driver' && (
-                  <div className="space-y-4 pt-4 border-t border-[#E2DFD7]">
+                <datalist id="gw-working-hours-presets">
+                  {WORKING_HOURS_PRESETS.map((preset) => (
+                    <option key={preset} value={preset} />
+                  ))}
+                </datalist>
+
+                {role === 'merchant' && (
+                  <div
+                    data-testid="reg-merchant-fields"
+                    className="space-y-3.5 pt-4 border-t border-[#E2DFD7] bg-[#F7F6F2]/70 p-3.5 rounded-2xl"
+                  >
+                    <div>
+                      <div className="text-xs font-bold text-[#121619]">
+                        بيانات المتجر والنشاط التجاري
+                      </div>
+                      <p className="text-[11px] text-[#4B5563] mt-0.5">
+                        تُستخدم لإنشاء واجهة متجرك تلقائياً في السوق وتسهيل التوثيق والطلبات.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="gw-store-name"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          اسم المتجر / النشاط التجاري *
+                        </label>
+                        <input
+                          id="gw-store-name"
+                          type="text"
+                          required
+                          value={storeName}
+                          onChange={(e) => setStoreName(e.target.value)}
+                          placeholder="مثال: مركز سبأ للتجارة والمواد الغذائية"
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-store-category"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          تصنيف المتجر الرئيسي *
+                        </label>
+                        <select
+                          id="gw-store-category"
+                          value={storeCategory}
+                          onChange={(e) => setStoreCategory(e.target.value)}
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                        >
+                          {MERCHANT_STORE_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-store-type"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          طبيعة النشاط
+                        </label>
+                        <select
+                          id="gw-store-type"
+                          value={storeType}
+                          onChange={(e) =>
+                            setStoreType(e.target.value as StoreBusinessType)
+                          }
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                        >
+                          {MERCHANT_STORE_TYPE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.labelAr}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-store-comm-reg"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          رقم السجل التجاري / الرخصة (اختياري)
+                        </label>
+                        <input
+                          id="gw-store-comm-reg"
+                          type="text"
+                          value={commercialRegisterNumber}
+                          onChange={(e) =>
+                            setCommercialRegisterNumber(e.target.value)
+                          }
+                          placeholder="يسرّع توثيق شارة المتجر"
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-store-hours"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          أوقات العمل اليومية
+                        </label>
+                        <input
+                          id="gw-store-hours"
+                          type="text"
+                          list="gw-working-hours-presets"
+                          value={storeWorkingHours}
+                          onChange={(e) => setStoreWorkingHours(e.target.value)}
+                          placeholder="مثال: 8:00 ص - 10:00 م"
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                        />
+                      </div>
+                      <label className="flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] bg-white border border-[#D1CEC5] rounded-xl text-xs font-semibold text-[#121619] cursor-pointer self-end">
+                        <input
+                          type="checkbox"
+                          checked={storeDeliveryAvailable}
+                          onChange={(e) =>
+                            setStoreDeliveryAvailable(e.target.checked)
+                          }
+                          className="w-4 h-4 accent-[#0E7C5B]"
+                        />
+                        <span>يوفر خدمة توصيل للطلبات</span>
+                      </label>
+                    </div>
                     <div>
                       <label
-                        htmlFor="gw-reg-vehicle"
-                        className="block text-xs font-semibold mb-1.5"
+                        htmlFor="gw-store-desc"
+                        className="block text-xs font-semibold mb-1"
                       >
-                        نوع وسيلة التوصيل
+                        نبذة مختصرة عن المتجر وأبرز المنتجات (اختياري)
                       </label>
-                      <input
-                        id="gw-reg-vehicle"
-                        type="text"
-                        value={vehicleType}
-                        onChange={(e) => setVehicleType(e.target.value)}
-                        className="w-full px-3.5 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                      <textarea
+                        id="gw-store-desc"
+                        rows={2}
+                        value={storeDescription}
+                        onChange={(e) => setStoreDescription(e.target.value)}
+                        placeholder="مثال: نوفر أجود المنتجات اليمنية بأسعار الجملة والتجزئة مع توصيل سريع..."
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl"
                       />
+                    </div>
+                  </div>
+                )}
+
+                {role === 'driver' && (
+                  <div
+                    data-testid="reg-driver-fields"
+                    className="space-y-4 pt-4 border-t border-[#E2DFD7]"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="gw-reg-vehicle"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          نوع وسيلة التوصيل *
+                        </label>
+                        <select
+                          id="gw-reg-vehicle"
+                          value={vehicleType}
+                          onChange={(e) => setVehicleType(e.target.value)}
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                        >
+                          {DRIVER_VEHICLE_PRESETS.map((v) => (
+                            <option key={v} value={v}>
+                              {v}
+                            </option>
+                          ))}
+                          <option value="__custom__">وسيلة أخرى (حددها)</option>
+                        </select>
+                      </div>
+                      {vehicleType === '__custom__' && (
+                        <div>
+                          <label
+                            htmlFor="gw-reg-vehicle-custom"
+                            className="block text-xs font-semibold mb-1"
+                          >
+                            اكتب نوع المركبة *
+                          </label>
+                          <input
+                            id="gw-reg-vehicle-custom"
+                            type="text"
+                            required
+                            value={vehicleTypeCustom}
+                            onChange={(e) => setVehicleTypeCustom(e.target.value)}
+                            placeholder="مثال: قلاب صغير / عربة نقل"
+                            className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                          />
+                        </div>
+                      )}
+                      <div>
+                        <label
+                          htmlFor="gw-driver-id-num"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          رقم البطاقة الشخصية *
+                        </label>
+                        <input
+                          id="gw-driver-id-num"
+                          type="text"
+                          required
+                          value={nationalIdNumber}
+                          onChange={(e) => setNationalIdNumber(e.target.value)}
+                          placeholder="0101xxxxxxx"
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-driver-plate"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          رقم لوحة المركبة / رمز الدراجة *
+                        </label>
+                        <input
+                          id="gw-driver-plate"
+                          type="text"
+                          required
+                          value={vehiclePlateNumber}
+                          onChange={(e) => setVehiclePlateNumber(e.target.value)}
+                          placeholder="مثال: صنعاء أ 12345"
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-driver-license"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          رقم رخصة القيادة (اختياري للدراجات)
+                        </label>
+                        <input
+                          id="gw-driver-license"
+                          type="text"
+                          value={drivingLicenseNumber}
+                          onChange={(e) => setDrivingLicenseNumber(e.target.value)}
+                          placeholder="رقم الرخصة إن وجدت"
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-driver-model"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          الموديل واللون (اختياري)
+                        </label>
+                        <input
+                          id="gw-driver-model"
+                          type="text"
+                          value={vehicleModel}
+                          onChange={(e) => setVehicleModel(e.target.value)}
+                          placeholder="مثال: دراجة حمراء 2023"
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                        />
+                      </div>
                     </div>
 
                     <div className="space-y-3">
@@ -1897,6 +2371,114 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
                           className="w-full px-3 py-2 min-h-[42px] text-xs bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
                         />
                       </div>
+                      <div>
+                        <label
+                          htmlFor="gw-med-phone"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          هاتف المنشأة / الطوارئ (منفصل عن جوالك)
+                        </label>
+                        <input
+                          id="gw-med-phone"
+                          type="tel"
+                          value={medicalEntityPhone}
+                          onChange={(e) => setMedicalEntityPhone(e.target.value)}
+                          placeholder="01xxxxxx أو 77xxxxxxx"
+                          className="w-full px-3 py-2 min-h-[42px] text-xs bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-med-comm-reg"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          رقم السجل التجاري
+                        </label>
+                        <input
+                          id="gw-med-comm-reg"
+                          type="text"
+                          value={medicalCommercialRegisterNumber}
+                          onChange={(e) =>
+                            setMedicalCommercialRegisterNumber(e.target.value)
+                          }
+                          placeholder="رقم السجل التجاري للمنشأة"
+                          className="w-full px-3 py-2 min-h-[42px] text-xs bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-med-tax"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          الرقم الضريبي (اختياري)
+                        </label>
+                        <input
+                          id="gw-med-tax"
+                          type="text"
+                          value={medicalTaxNumber}
+                          onChange={(e) => setMedicalTaxNumber(e.target.value)}
+                          placeholder="للفواتير الرسمية والتوريد"
+                          className="w-full px-3 py-2 min-h-[42px] text-xs bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-med-hours"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          أوقات الدوام الرسمية
+                        </label>
+                        <input
+                          id="gw-med-hours"
+                          type="text"
+                          list="gw-working-hours-presets"
+                          value={medicalWorkingHours}
+                          onChange={(e) => setMedicalWorkingHours(e.target.value)}
+                          placeholder="مثال: 24 ساعة (يومياً)"
+                          className="w-full px-3 py-2 min-h-[42px] text-xs bg-white border border-[#D1CEC5] rounded-xl"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label
+                          htmlFor="gw-med-specialties"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          {role === 'medical_wholesaler'
+                            ? 'أصناف الجملة الدوائية والمستلزمات (افصل بفاصلة)'
+                            : 'التخصصات والأقسام المتاحة (افصل بفاصلة)'}
+                        </label>
+                        <input
+                          id="gw-med-specialties"
+                          type="text"
+                          value={medicalSpecialties}
+                          onChange={(e) => setMedicalSpecialties(e.target.value)}
+                          placeholder={
+                            role === 'medical_wholesaler'
+                              ? 'مثال: أدوية مزمنة، مضادات حيوية، مستلزمات جراحية'
+                              : role === 'pharmacy'
+                                ? 'مثال: صرف وصفات، أجهزة قياس، مستحضرات عناية'
+                                : 'مثال: طوارئ، باطنية، أطفال، أسنان، مختبرات'
+                          }
+                          className="w-full px-3 py-2 min-h-[42px] text-xs bg-white border border-[#D1CEC5] rounded-xl"
+                        />
+                      </div>
+                      {role !== 'medical_wholesaler' && (
+                        <label className="sm:col-span-2 flex items-center gap-2.5 px-3 py-2.5 min-h-[42px] bg-white border border-[#0E7C5B]/30 rounded-xl text-xs font-semibold text-[#0B6449] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={medicalHasEmergency24h}
+                            onChange={(e) =>
+                              setMedicalHasEmergency24h(e.target.checked)
+                            }
+                            className="w-4 h-4 accent-[#0E7C5B]"
+                          />
+                          <span>
+                            {role === 'pharmacy'
+                              ? 'صيدلية مناوبة (خدمة 24 ساعة)'
+                              : 'يتوفر قسم طوارئ وإسعاف على مدار 24 ساعة'}
+                          </span>
+                        </label>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1972,20 +2554,217 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
                 )}
 
                 {role === 'craftsman' && (
-                  <div>
-                    <label
-                      htmlFor="gw-reg-craft"
-                      className="block text-xs font-semibold mb-1"
-                    >
-                      التخصص المهني
-                    </label>
-                    <input
-                      id="gw-reg-craft"
-                      type="text"
-                      value={craftSpecialty}
-                      onChange={(e) => setCraftSpecialty(e.target.value)}
-                      className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
-                    />
+                  <div
+                    data-testid="reg-craftsman-fields"
+                    className="space-y-3.5 pt-4 border-t border-[#E2DFD7] bg-[#F7F6F2]/70 p-3.5 rounded-2xl"
+                  >
+                    <div>
+                      <div className="text-xs font-bold text-[#121619]">
+                        بيانات المهنة والورشة والخبرة
+                      </div>
+                      <p className="text-[11px] text-[#4B5563] mt-0.5">
+                        تساعد العملاء على اختيارك بسرعة وتزيد ثقة طلبات الصيانة المنزلية.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="gw-reg-craft"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          التخصص المهني *
+                        </label>
+                        <select
+                          id="gw-reg-craft"
+                          value={craftSpecialty}
+                          onChange={(e) => setCraftSpecialty(e.target.value)}
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                        >
+                          {CRAFTSMAN_SPECIALTY_PRESETS.map((sp) => (
+                            <option key={sp} value={sp}>
+                              {sp}
+                            </option>
+                          ))}
+                          <option value="__custom__">تخصص آخر (حدده)</option>
+                        </select>
+                      </div>
+                      {craftSpecialty === '__custom__' && (
+                        <div>
+                          <label
+                            htmlFor="gw-reg-craft-custom"
+                            className="block text-xs font-semibold mb-1"
+                          >
+                            اكتب تخصصك المهني *
+                          </label>
+                          <input
+                            id="gw-reg-craft-custom"
+                            type="text"
+                            required
+                            value={craftSpecialtyCustom}
+                            onChange={(e) =>
+                              setCraftSpecialtyCustom(e.target.value)
+                            }
+                            placeholder="مثال: صيانة مولدات كهربائية"
+                            className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                          />
+                        </div>
+                      )}
+                      <div>
+                        <label
+                          htmlFor="gw-craft-workshop"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          اسم الورشة / المركز (اختياري)
+                        </label>
+                        <input
+                          id="gw-craft-workshop"
+                          type="text"
+                          value={workshopName}
+                          onChange={(e) => setWorkshopName(e.target.value)}
+                          placeholder="مثال: ورشة النور للتبريد"
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-craft-exp"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          سنوات الخبرة (اختياري)
+                        </label>
+                        <input
+                          id="gw-craft-exp"
+                          type="number"
+                          min={0}
+                          max={60}
+                          value={craftExperienceYears}
+                          onChange={(e) =>
+                            setCraftExperienceYears(e.target.value)
+                          }
+                          placeholder="مثال: 5"
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-craft-warranty"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          مدة ضمان العمل بالأيام (اختياري)
+                        </label>
+                        <input
+                          id="gw-craft-warranty"
+                          type="number"
+                          min={0}
+                          max={365}
+                          value={craftWarrantyDays}
+                          onChange={(e) => setCraftWarrantyDays(e.target.value)}
+                          placeholder="مثال: 30"
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-craft-hours"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          أوقات التوفر والعمل
+                        </label>
+                        <input
+                          id="gw-craft-hours"
+                          type="text"
+                          list="gw-working-hours-presets"
+                          value={craftWorkingHours}
+                          onChange={(e) => setCraftWorkingHours(e.target.value)}
+                          placeholder="مثال: 8:00 ص - 10:00 م"
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="gw-craft-id-num"
+                          className="block text-xs font-semibold mb-1"
+                        >
+                          رقم البطاقة الشخصية (اختياري للتوثيق)
+                        </label>
+                        <input
+                          id="gw-craft-id-num"
+                          type="text"
+                          value={nationalIdNumber}
+                          onChange={(e) => setNationalIdNumber(e.target.value)}
+                          placeholder="يعزز ثقة طلبات الصيانة المنزلية"
+                          className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                        />
+                      </div>
+                      <label className="sm:col-span-2 flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] bg-white border border-[#D1CEC5] rounded-xl text-xs font-semibold text-[#121619] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={craftEmergencyAvailable}
+                          onChange={(e) =>
+                            setCraftEmergencyAvailable(e.target.checked)
+                          }
+                          className="w-4 h-4 accent-[#0E7C5B]"
+                        />
+                        <span>أستقبل طلبات الصيانة العاجلة والطوارئ</span>
+                      </label>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="gw-craft-bio"
+                        className="block text-xs font-semibold mb-1"
+                      >
+                        وصف الخدمات ومناطق التغطية (اختياري)
+                      </label>
+                      <textarea
+                        id="gw-craft-bio"
+                        rows={2}
+                        value={craftBio}
+                        onChange={(e) => setCraftBio(e.target.value)}
+                        placeholder="مثال: تركيب وصيانة منظومات الطاقة الشمسية والانفرترات في جميع مديريات أمانة العاصمة..."
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                      />
+                    </div>
+                    <div className="bg-white border border-[#E2DFD7] rounded-xl p-3 space-y-2">
+                      <div className="text-xs font-semibold text-[#121619]">
+                        صورة البطاقة الشخصية (اختياري — تسرّع شارة التوثيق)
+                      </div>
+                      {nationalIdPhoto ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#0E7C5B]">
+                            <FileCheck2 className="w-4 h-4" />
+                            تم إرفاق صورة البطاقة
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setNationalIdPhoto('')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-red-700 bg-white border border-red-200 rounded-lg cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            إزالة
+                          </button>
+                        </div>
+                      ) : (
+                        <label
+                          htmlFor="gw-craft-id-photo"
+                          className="flex items-center justify-center gap-2 w-full min-h-[42px] px-3 py-2 bg-[#F7F6F2] border border-dashed border-[#0E7C5B] text-[#0E7C5B] text-xs font-semibold rounded-lg cursor-pointer hover:bg-[#0E7C5B]/5"
+                        >
+                          <ImagePlus className="w-4 h-4 shrink-0" />
+                          <span>
+                            {docUploadBusy === 'id'
+                              ? 'جاري تجهيز الصورة...'
+                              : 'رفع / تصوير البطاقة (اختياري)'}
+                          </span>
+                        </label>
+                      )}
+                      <input
+                        id="gw-craft-id-photo"
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={(e) => handleDriverPhotoChange('id', e)}
+                        className="sr-only"
+                      />
+                    </div>
                   </div>
                 )}
 
@@ -1994,17 +2773,42 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
                     htmlFor="gw-reg-address"
                     className="block text-xs font-semibold mb-1"
                   >
-                    العنوان التفصيلي (اختياري)
+                    {role === 'merchant'
+                      ? 'العنوان التفصيلي لمقر المتجر *'
+                      : isMedicalRole(role)
+                        ? 'العنوان التفصيلي للمنشأة الطبية *'
+                        : 'العنوان التفصيلي للتوصيل (اختياري)'}
                   </label>
                   <input
                     id="gw-reg-address"
                     type="text"
+                    required={role === 'merchant' || isMedicalRole(role)}
                     value={savedAddress}
                     onChange={(e) => setSavedAddress(e.target.value)}
                     placeholder="الشارع، الحي، المعلم الأقرب..."
                     className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
                   />
                 </div>
+
+                {(role === 'merchant' ||
+                  role === 'craftsman' ||
+                  isMedicalRole(role)) && (
+                  <LocationPickerMap
+                    apiKey={mapsApiKey}
+                    governorate={governorate}
+                    value={pickedLocation}
+                    onChange={setPickedLocation}
+                    compact
+                    title={
+                      role === 'merchant'
+                        ? 'تحديد موقع المتجر على الخريطة'
+                        : isMedicalRole(role)
+                          ? 'تحديد موقع المنشأة الطبية على الخريطة'
+                          : 'تحديد موقع الورشة / منطقة العمل على الخريطة'
+                    }
+                    subtitle="يُحفظ الموقع ويظهر للعملاء مع مسافة القرب وزر الاتجاهات المباشرة عبر خرائط جوجل."
+                  />
+                )}
 
                 {/* Genuine Free Multi-Channel WhatsApp / Telegram / Firebase SMS OTP Verification */}
                 <div className="bg-white border border-[#E2DFD7] rounded-xl p-3.5 space-y-2.5">
@@ -2209,6 +3013,22 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
                     </div>
                   )}
                 </div>
+
+                <label
+                  htmlFor="gw-reg-terms"
+                  className="flex items-start gap-2.5 p-3 bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl text-xs text-[#1F2937] cursor-pointer"
+                >
+                  <input
+                    id="gw-reg-terms"
+                    type="checkbox"
+                    checked={termsAccepted}
+                    onChange={(e) => setTermsAccepted(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 shrink-0 accent-[#0E7C5B]"
+                  />
+                  <span className="leading-relaxed">
+                    أقر بصحة البيانات المدخلة وأوافق على شروط الاستخدام وسياسة الخصوصية ونظام الضمان المالي في منصة كنز اليمن.
+                  </span>
+                </label>
 
                 <button
                   type="submit"

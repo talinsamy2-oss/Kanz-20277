@@ -7,7 +7,11 @@ import {
   type PrivateAiConfigUpdateInput,
   type PrivateAiPublicConfig,
 } from './privateModelCore';
-import type { SovereignTrainingEntry, SovereignTrainingInput } from './sovereignNlpCore';
+import type {
+  SovereignEvaluationSummary,
+  SovereignTrainingEntry,
+  SovereignTrainingInput,
+} from './sovereignNlpCore';
 
 export const ADMIN_OPS_AI_DOMAIN = 'admin_ops' as const;
 
@@ -44,12 +48,41 @@ export interface PrivateAiProbeResponse {
   error?: string;
 }
 
+export interface SovereignKnowledgeGap {
+  id: string;
+  query: string;
+  domain: AiInterfaceDomain | 'all';
+  source: 'low_confidence' | 'kanz_live' | 'user_feedback';
+  confidencePercent?: number;
+  lastReplyPreview?: string;
+  occurrences: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+}
+
+export interface SovereignImportResult {
+  success: boolean;
+  addedCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  summary?: SovereignTrainingSummary;
+  entries: SovereignTrainingEntry[];
+}
+
+export interface SovereignExportPayload {
+  schemaVersion: number;
+  modelId: string;
+  exportedAt: string;
+  entries: SovereignTrainingEntry[];
+}
+
 interface SovereignTrainingPayload {
   entries?: SovereignTrainingEntry[];
   entry?: SovereignTrainingEntry;
   summary?: SovereignTrainingSummary;
   addedCount?: number;
   updatedCount?: number;
+  skippedCount?: number;
   error?: string;
 }
 
@@ -290,6 +323,100 @@ export const adminOpsAiLib = {
       protocol: String(data.protocol || 'sovereign_local'),
       replyPreview: data.replyPreview,
       error: data.error,
+    };
+  },
+
+  async fetchKnowledgeGaps(signal?: AbortSignal): Promise<SovereignKnowledgeGap[]> {
+    const res = await fetch('/api/ai/sovereign/gaps', {
+      method: 'GET',
+      credentials: 'include',
+      signal,
+      headers: readAiClientAuthHeaders(),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      gaps?: SovereignKnowledgeGap[];
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || 'تعذر جلب قائمة الأسئلة غير المغطاة.');
+    }
+    return Array.isArray(data.gaps) ? data.gaps : [];
+  },
+
+  async dismissKnowledgeGap(id: string): Promise<SovereignKnowledgeGap[]> {
+    const res = await fetch(`/api/ai/sovereign/gaps/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: readAiClientAuthHeaders(),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      gaps?: SovereignKnowledgeGap[];
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || 'تعذر إزالة الملاحظة من قائمة الفجوات.');
+    }
+    return Array.isArray(data.gaps) ? data.gaps : [];
+  },
+
+  async evaluateSovereignModel(): Promise<SovereignEvaluationSummary> {
+    const res = await fetch('/api/ai/sovereign/evaluate', {
+      method: 'POST',
+      credentials: 'include',
+      headers: readAiClientAuthHeaders(),
+    });
+    const data = (await res.json().catch(() => ({}))) as Partial<SovereignEvaluationSummary> & {
+      error?: string;
+    };
+    if (!res.ok || typeof data.passRatePercent !== 'number') {
+      throw new Error(data.error || 'تعذر تشغيل الاختبار المعياري للنموذج السيادي.');
+    }
+    return data as SovereignEvaluationSummary;
+  },
+
+  async exportTrainingEntries(): Promise<SovereignExportPayload> {
+    const res = await fetch('/api/ai/sovereign/export', {
+      method: 'GET',
+      credentials: 'include',
+      headers: readAiClientAuthHeaders(),
+    });
+    const data = (await res.json().catch(() => ({}))) as Partial<SovereignExportPayload> & {
+      error?: string;
+    };
+    if (!res.ok || !Array.isArray(data.entries)) {
+      throw new Error(data.error || 'تعذر تصدير قواعد التدريب بصيغة JSON.');
+    }
+    return {
+      schemaVersion: Number(data.schemaVersion || 1),
+      modelId: String(data.modelId || 'kanz-sovereign-arabic-v1'),
+      exportedAt: String(data.exportedAt || new Date().toISOString()),
+      entries: data.entries,
+    };
+  },
+
+  async importTrainingEntries(
+    payload: unknown,
+    overwrite = false
+  ): Promise<SovereignImportResult> {
+    const res = await fetch('/api/ai/sovereign/import', {
+      method: 'POST',
+      credentials: 'include',
+      headers: readAiClientAuthHeaders(),
+      body: JSON.stringify({ payload, overwrite }),
+    });
+    const data = (await res.json().catch(() => ({}))) as Partial<SovereignImportResult> & {
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || 'تعذر استيراد ملف القواعد التدريبية.');
+    }
+    return {
+      success: Boolean(data.success ?? true),
+      addedCount: Number(data.addedCount || 0),
+      updatedCount: Number(data.updatedCount || 0),
+      skippedCount: Number(data.skippedCount || 0),
+      summary: data.summary,
+      entries: extractEntries(data),
     };
   },
 

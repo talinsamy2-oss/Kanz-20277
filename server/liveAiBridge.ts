@@ -50,12 +50,15 @@ import {
 } from '../src/utils/transportHarajEngine';
 import { isValidGeoCoordinate } from '../src/utils/authPersistence';
 import { hasPermission } from '../src/utils/permissions';
+import { canUserAccessSection } from '../src/utils/roleArchitecture';
 import {
   repairAndUpgradeAiAssistantSettings,
   resolveActiveAiPersona,
   YEMENI_DIALECT_LABELS,
 } from '../src/utils/kanzAiHelpers';
 import {
+  LIVE_ADMIN_TAB_REGISTRY,
+  extractAdminTabTarget,
   extractNavigationTarget,
   extractSchedulePreference,
   mapLiveOrderStatusArabic,
@@ -74,6 +77,22 @@ import {
   type LiveWalletTopupDraft,
 } from '../src/utils/liveAssistantEngine';
 import { audioAi } from './aiRoutes';
+import { listSovereignKnowledgeGaps, runSovereignLocalAssistant } from './sovereignAiEngine';
+import {
+  createDevNote,
+  getDevNotesSummary,
+  listDevNotes,
+  updateDevNote,
+} from './devNotesStore';
+import {
+  DEV_NOTE_CATEGORY_LABELS,
+  DEV_NOTE_PRIORITY_LABELS,
+  DEV_NOTE_STATUS_LABELS,
+  extractDevNoteFromVoiceCommand,
+  type DevNoteStatus,
+} from '../src/lib/devNotesCore';
+import type { HealthcareFacility, JobListing } from '../src/utils/communityHubEngine';
+import type { LiveUiActionDirective, LiveUiOperation } from '../src/utils/liveUiAgent';
 
 export const LIVE_GEMINI_MODEL = 'gemini-4-live';
 
@@ -123,6 +142,10 @@ export interface LiveAiBridgeDeps {
   };
   sanitizeOrderForActor: (order: PlatformOrder, actor: PlatformUser | null) => PlatformOrder;
   dispatchNotification: (input: DispatchNotificationInput) => unknown;
+  getCommunitySnapshot?: () => Promise<{
+    facilities: HealthcareFacility[];
+    jobs: JobListing[];
+  }>;
 }
 
 const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
@@ -358,14 +381,124 @@ const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   },
   {
     name: 'navigate_platform_section',
-    description: 'فتح قسم معين في التطبيق مثل المتاجر أو النقل أو الحراج أو العقارات أو بوابة التاجر/المهن/السائق.',
+    description: 'فتح قسم معين في التطبيق أو تبويب محدد داخل لوحة تحكم الإدارة (بحسب صلاحيات المستخدم).',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        section: { type: Type.STRING, description: 'storefront | transport | haraj | real_estate | tracking | craftsman | merchant | driver' },
+        section: {
+          type: Type.STRING,
+          description: 'storefront | transport | haraj | real_estate | healthcare | jobs | tracking | craftsman | merchant | business | medical | driver | admin',
+        },
+        adminTab: {
+          type: Type.STRING,
+          description: 'اختياري عند section=admin: overview | live_ops | moderation | community_hub | vscodroid_sync | marketplace_styles | content | ai_voice | ai_libraries | commissions | categories | catalog | finance | reconciliation | engagement | disputes | payment_methods | accounts | locations | security | database | dev_notes',
+        },
         storeId: { type: Type.STRING },
       },
       required: ['section'],
+    },
+  },
+  {
+    name: 'search_healthcare_facilities',
+    description: 'البحث عن المستشفيات والعيادات والمختبرات والصيدليات المتاحة في منصة كنز اليمن مع عرض رسوم الكشف وحالة الطوارئ 24 ساعة.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: { type: Type.STRING, description: 'التخصص أو نوع المنشأة أو المدينة مثل أسنان صنعاء أو طوارئ عدن' },
+      },
+    },
+  },
+  {
+    name: 'search_jobs',
+    description: 'البحث عن الوظائف الشاغرة المفتوحة في بوابة الوظائف (يمن إتش آر) مع عرض الشركة والراتب وآخر موعد للتقديم.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: { type: Type.STRING, description: 'المسمى الوظيفي أو التخصص أو المحافظة مثل محاسب عدن أو مبرمج صنعاء' },
+      },
+    },
+  },
+  {
+    name: 'ask_sovereign_knowledge',
+    description: 'الإجابة عن الأسئلة العامة وسياسات المنصة (ضمان 24 ساعة، العمولات، أسعار الصرف وتحويل العملات، الحسابات الرياضية، المحافظ المعتمدة، الخرائط والوظائف والرعاية الصحية) من محرك المعرفة السيادي المحلي.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        question: { type: Type.STRING, description: 'سؤال المستخدم بالعربية' },
+      },
+      required: ['question'],
+    },
+  },
+  {
+    name: 'get_admin_live_overview',
+    description: 'ملخص فوري لمدير النظام والموظفين المخولين يعرض الحسابات المعلقة، الحوالات بانتظار المراجعة، النزاعات المفتوحة، الطلبات النشطة، فجوات المعرفة، وملاحظات التطوير مع بطاقات انتقال مباشر لتبويبات الإدارة.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {},
+    },
+  },
+  {
+    name: 'record_dev_note',
+    description: 'تسجيل ملاحظة تطوير أو بلاغ عطل أو اقتراح ميزة مع ربطه بالشاشة أو تبويب لوحة التحكم الحالي.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        content: { type: Type.STRING, description: 'نص ملاحظة التطوير بالتفصيل' },
+        title: { type: Type.STRING, description: 'عنوان مختصر للملاحظة (اختياري)' },
+        category: { type: Type.STRING, description: 'bug | feature | ui_ux | performance | security | ai_live | general' },
+        priority: { type: Type.STRING, description: 'low | medium | high | critical' },
+        section: { type: Type.STRING },
+        adminTab: { type: Type.STRING },
+      },
+      required: ['content'],
+    },
+  },
+  {
+    name: 'list_dev_notes',
+    description: 'استعراض ملاحظات التطوير المسجلة (للإدارة: جميع الملاحظات؛ لغير الإدارة: ملاحظات المستخدم نفسه فقط).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        status: { type: Type.STRING, description: 'open | in_progress | done | archived' },
+      },
+    },
+  },
+  {
+    name: 'update_dev_note_status',
+    description: 'تحديث حالة ملاحظة تطوير (مخصص لمدير النظام والموظفين المخولين فقط).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        noteId: { type: Type.STRING },
+        status: { type: Type.STRING, description: 'open | in_progress | done | archived' },
+      },
+      required: ['noteId', 'status'],
+    },
+  },
+  {
+    name: 'interact_with_live_ui',
+    description:
+      'التفاعل المباشر مع الواجهات الحية داخل التطبيق أمام المستخدم: الانتقال لقسم ثم البحث في الشاشة، ضغط أي زر أو تبويب، تعبئة حقل، التمرير، أو عرض الأزرار الظاهرة مع الالتزام الكامل بصلاحيات المستخدم.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        operation: {
+          type: Type.STRING,
+          description: 'search | click_button | fill_field | scroll | list_controls',
+        },
+        section: {
+          type: Type.STRING,
+          description:
+            'اختياري: القسم المراد الانتقال إليه قبل التنفيذ مثل storefront | healthcare | jobs | haraj | real_estate | tracking | craftsman | merchant | business | medical | driver | admin',
+        },
+        adminTab: { type: Type.STRING, description: 'اختياري عند section=admin' },
+        searchQuery: { type: Type.STRING, description: 'عبارة البحث داخل الشاشة عند operation=search' },
+        targetLabel: { type: Type.STRING, description: 'اسم الزر أو التبويب المراد ضغطه عند operation=click_button' },
+        fieldLabel: { type: Type.STRING, description: 'اسم الحقل عند operation=fill_field' },
+        value: { type: Type.STRING, description: 'القيمة المراد كتابتها في الحقل' },
+        scrollDirection: { type: Type.STRING, description: 'down | up | top | bottom' },
+      },
+      required: ['operation'],
     },
   },
 ];
@@ -387,6 +520,7 @@ interface LiveToolResult {
   briefingItems?: LiveBriefingItem[];
   reminderInfo?: LivePaymentReminderInfo;
   navigationTarget?: LiveNavigationTarget;
+  uiAction?: LiveUiActionDirective;
 }
 
 function normalizeArabicMatchText(input: string): string {
@@ -557,10 +691,64 @@ export async function executeLiveAction(
         currencyCode: activeCurrency,
       });
     }
+    if (intent.kind === 'ui_interact' && intent.uiDirective) {
+      return executeLiveAction(deps, actor, 'interact_with_live_ui', {
+        ...intent.uiDirective,
+        currencyCode: activeCurrency,
+      });
+    }
     if (intent.kind === 'navigate_section' && intent.navigationSection) {
       return executeLiveAction(deps, actor, 'navigate_platform_section', {
         section: intent.navigationSection,
+        adminTab: intent.adminTab,
         query: command,
+        currencyCode: activeCurrency,
+      });
+    }
+    if (intent.kind === 'admin_overview') {
+      return executeLiveAction(deps, actor, 'get_admin_live_overview', {
+        currencyCode: activeCurrency,
+      });
+    }
+    if (intent.kind === 'record_dev_note') {
+      const extracted = extractDevNoteFromVoiceCommand(command);
+      return executeLiveAction(deps, actor, 'record_dev_note', {
+        content: extracted?.content || command,
+        title: extracted?.title,
+        category: extracted?.category,
+        priority: extracted?.priority,
+        section: typeof payload.activeScreen === 'string' ? payload.activeScreen : undefined,
+        adminTab: typeof payload.activeAdminTab === 'string' ? payload.activeAdminTab : undefined,
+        currencyCode: activeCurrency,
+      });
+    }
+    if (intent.kind === 'list_dev_notes') {
+      return executeLiveAction(deps, actor, 'list_dev_notes', {
+        currencyCode: activeCurrency,
+      });
+    }
+    if (intent.kind === 'search_healthcare') {
+      return executeLiveAction(deps, actor, 'search_healthcare_facilities', {
+        query: command,
+        currencyCode: activeCurrency,
+      });
+    }
+    if (intent.kind === 'search_jobs') {
+      return executeLiveAction(deps, actor, 'search_jobs', {
+        query: command,
+        currencyCode: activeCurrency,
+      });
+    }
+    if (intent.kind === 'find_nearby') {
+      return executeLiveAction(deps, actor, 'find_nearby_places', {
+        query: command,
+        currencyCode: activeCurrency,
+      });
+    }
+    if (intent.kind === 'ask_knowledge') {
+      return executeLiveAction(deps, actor, 'ask_sovereign_knowledge', {
+        question: command,
+        personaId: payload.personaId,
         currencyCode: activeCurrency,
       });
     }
@@ -2336,30 +2524,568 @@ export async function executeLiveAction(
     };
   }
 
-  // 18. Navigate Platform Section
+  // 18. Navigate Platform Section (RBAC-enforced + exact Admin tab targeting)
   if (action === 'navigate_platform_section') {
     const rawSec = String(payload.section || '').trim();
-    const resolvedSec =
-      rawSec || extractNavigationTarget(String(payload.query || '')) || 'storefront';
+    const rawAdminTab = typeof payload.adminTab === 'string' ? payload.adminTab.trim() : '';
+    const queryStr = String(payload.query || '');
+    const matchedAdminTab =
+      rawAdminTab
+        ? LIVE_ADMIN_TAB_REGISTRY.find((t) => t.id === rawAdminTab) || extractAdminTabTarget(rawAdminTab)
+        : extractAdminTabTarget(queryStr);
+
+    const resolvedSec = (
+      rawSec ||
+      (matchedAdminTab && rawSec === 'admin' ? 'admin' : extractNavigationTarget(queryStr)) ||
+      'storefront'
+    ) as LiveNavigationTarget['section'];
+
     const labels: Record<string, string> = {
       storefront: 'قسم المتاجر والمنتجات',
       transport: 'قسم النقل المباشر والتوصيل',
       haraj: 'سوق الحراج',
       real_estate: 'قسم العقارات',
+      healthcare: 'دليل المستشفيات والعيادات',
+      jobs: 'بوابة الوظائف الشاغرة',
       tracking: 'شاشة تتبع الطلبات',
       craftsman: 'بوابة المهن والصيانة',
       merchant: 'بوابة التاجر',
+      business: 'نظام كنز أعمال والمحاسبة',
+      medical: 'البوابة الطبية',
       driver: 'بوابة الكابتن والتوصيل',
+      admin: 'لوحة التحكم الإدارية',
     };
+
+    const safeSection = (labels[resolvedSec] ? resolvedSec : 'storefront') as LiveNavigationTarget['section'];
+    const hasBusinessAccess =
+      actor.role === 'merchant' ||
+      actor.role === 'admin' ||
+      hasPermission(actor, 'business_erp') ||
+      db.storeMembers.some((m) => m.userId === actor.id && m.active);
+
+    if (!canUserAccessSection(actor, safeSection, hasBusinessAccess)) {
+      return {
+        ok: false,
+        statusCode: 403,
+        error: `ليس لديك صلاحية فتح ${labels[safeSection] || safeSection} بحسابك الحالي (${actor.role}).`,
+        reply: `عذراً، لا يمتلك حسابك الحالي صلاحية الوصول إلى ${labels[safeSection] || safeSection}. يمكنني مساعدتك في الأقسام المتاحة لك فقط.`,
+      };
+    }
+
+    const adminTabId = safeSection === 'admin' ? matchedAdminTab?.id : undefined;
+    const targetLabel =
+      safeSection === 'admin' && matchedAdminTab
+        ? `لوحة التحكم ← ${matchedAdminTab.labelAr}`
+        : labels[safeSection] || 'المتاجر والمنتجات';
+
     const navigationTarget: LiveNavigationTarget = {
-      section: (labels[resolvedSec] ? resolvedSec : 'storefront') as LiveNavigationTarget['section'],
+      section: safeSection,
+      adminTab: adminTabId,
       storeId: typeof payload.storeId === 'string' ? payload.storeId : undefined,
-      labelAr: labels[resolvedSec] || 'المتاجر والمنتجات',
+      labelAr: targetLabel,
     };
     return {
       ok: true,
       navigationTarget,
-      reply: `أكيد! يمكنك الانتقال الآن مباشرة إلى ${navigationTarget.labelAr}.`,
+      reply: `تم فتح ${navigationTarget.labelAr} مباشرة.`,
+    };
+  }
+
+  // 19. Search Healthcare Facilities
+  if (action === 'search_healthcare_facilities') {
+    const query = sanitizePlainText(String(payload.query || ''), 160);
+    const norm = normalizeArabicMatchText(query);
+    const tokens = norm.split(/\s+/).filter((t) => t.length >= 2);
+    const snapshot = deps.getCommunitySnapshot
+      ? await deps.getCommunitySnapshot().catch(() => ({ facilities: [], jobs: [] }))
+      : { facilities: [], jobs: [] };
+
+    const scored = snapshot.facilities
+      .map((f) => {
+        const hay = normalizeArabicMatchText(
+          `${f.name} ${f.facilityType} ${f.governorate} ${f.district} ${(f.specialties || []).join(' ')} ${(f.services || []).join(' ')}`
+        );
+        let score = 0;
+        for (const t of tokens) {
+          if (hay.includes(t)) score += 3;
+        }
+        if (/طوارئ|24/.test(norm) && f.emergency24h) score += 4;
+        if (f.verified) score += 1;
+        return { f, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    const top = (scored.some((x) => x.score >= 3) ? scored.filter((x) => x.score >= 3) : scored).slice(0, 6);
+
+    const browseItems: LiveBrowseItem[] = top.map(({ f }) => ({
+      kind: 'healthcare',
+      id: f.id,
+      title: f.name,
+      subtitle: `${f.governorate} - ${f.district}${f.emergency24h ? ' · طوارئ 24 ساعة' : ''}`,
+      priceYer: f.consultationFeeYer || undefined,
+      image: f.image,
+      governorate: f.governorate,
+      rating: f.rating,
+      badge: f.emergency24h ? 'طوارئ 24س' : f.facilityType === 'pharmacy' ? 'صيدلية' : 'منشأة صحية',
+      actionType: 'open_healthcare',
+    }));
+
+    return {
+      ok: true,
+      browseItems,
+      reply:
+        browseItems.length > 0
+          ? `وجدت لك ${browseItems.length} منشأة صحية متاحة الآن، أبرزها: ${browseItems.slice(0, 3).map((x) => x.title).join('، ')}. اضغط «افتح» للوصول للحجز المباشر والخريطة.`
+          : 'لا توجد منشآت صحية مطابقة حالياً، يمكنك فتح قسم الرعاية الصحية لاستعراض جميع العيادات والمستشفيات.',
+    };
+  }
+
+  // 20. Search Open Jobs (YemenHR style)
+  if (action === 'search_jobs') {
+    const query = sanitizePlainText(String(payload.query || ''), 160);
+    const norm = normalizeArabicMatchText(query);
+    const tokens = norm.split(/\s+/).filter((t) => t.length >= 2);
+    const snapshot = deps.getCommunitySnapshot
+      ? await deps.getCommunitySnapshot().catch(() => ({ facilities: [], jobs: [] }))
+      : { facilities: [], jobs: [] };
+
+    const nowMs = Date.now();
+    const activeJobs = snapshot.jobs.filter((j) => {
+      if (j.status !== 'open') return false;
+      if (j.expiresAt && Date.parse(j.expiresAt) < nowMs) return false;
+      return true;
+    });
+
+    const scored = activeJobs
+      .map((j) => {
+        const hay = normalizeArabicMatchText(
+          `${j.title} ${j.companyName} ${j.category} ${j.governorate} ${j.district || ''} ${j.workType}`
+        );
+        let score = 0;
+        for (const t of tokens) {
+          if (hay.includes(t)) score += 3;
+        }
+        if (j.featured) score += 2;
+        return { j, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    const top = (scored.some((x) => x.score >= 3) ? scored.filter((x) => x.score >= 3) : scored).slice(0, 6);
+
+    const browseItems: LiveBrowseItem[] = top.map(({ j }) => ({
+      kind: 'job',
+      id: j.id,
+      title: j.title,
+      subtitle: `${j.companyName} · ${j.governorate}${j.deadline ? ` · حتى ${j.deadline}` : ''}`,
+      priceYer: j.salaryMaxYer || j.salaryMinYer || undefined,
+      governorate: j.governorate,
+      badge: j.featured ? 'مميزة' : j.workType === 'remote' ? 'عن بُعد' : 'شاغرة',
+      actionType: 'open_job',
+    }));
+
+    return {
+      ok: true,
+      browseItems,
+      reply:
+        browseItems.length > 0
+          ? `إليك ${browseItems.length} وظيفة شاغرة مفتوحة حالياً: ${browseItems.slice(0, 3).map((x) => `${x.title} (${x.subtitle.split(' · ')[0]})`).join('، ')}. التقديم مجاني بالكامل.`
+          : 'لا توجد وظائف شاغرة مطابقة لبحثك حالياً، يمكنك فتح بوابة الوظائف لتصفح أحدث الإعلانات.',
+    };
+  }
+
+  // 21. Find Nearby Places (stores + healthcare + craftsmen with saved pins)
+  if (action === 'find_nearby_places') {
+    const query = sanitizePlainText(String(payload.query || ''), 120);
+    const norm = normalizeArabicMatchText(query);
+    const snapshot = deps.getCommunitySnapshot
+      ? await deps.getCommunitySnapshot().catch(() => ({ facilities: [], jobs: [] }))
+      : { facilities: [], jobs: [] };
+
+    const items: LiveBrowseItem[] = [];
+    const wantHealth = /مستشف|عياد|صيدلي|طبي|صحي/i.test(norm);
+    const wantCraft = /فني|مهني|صيان|كهرب|سباك/i.test(norm);
+
+    if (wantHealth || !wantCraft) {
+      for (const f of snapshot.facilities.slice(0, 3)) {
+        items.push({
+          kind: 'healthcare',
+          id: f.id,
+          title: f.name,
+          subtitle: `${f.governorate} - ${f.district}${typeof f.lat === 'number' ? ' · مثبت على الخريطة' : ''}`,
+          priceYer: f.consultationFeeYer || undefined,
+          governorate: f.governorate,
+          badge: f.emergency24h ? 'طوارئ 24س' : 'صحي',
+          actionType: 'open_healthcare',
+        });
+      }
+    }
+    for (const s of db.stores.filter((st) => st.isOpen !== false).slice(0, wantCraft ? 6 : 3)) {
+      if (wantCraft && s.vendorType !== 'craftsman') continue;
+      items.push({
+        kind: s.vendorType === 'craftsman' ? 'craftsman' : 'store',
+        id: s.id,
+        title: s.name,
+        subtitle: `${s.governorate} - ${s.district}${typeof s.lat === 'number' ? ' · مثبت على الخريطة' : ''}`,
+        storeId: s.id,
+        governorate: s.governorate,
+        rating: s.rating,
+        badge: s.vendorType === 'craftsman' ? 'مهني' : 'متجر',
+        actionType: s.vendorType === 'craftsman' ? 'book_craft' : 'open_store',
+      });
+    }
+
+    return {
+      ok: true,
+      browseItems: items.slice(0, 6),
+      reply:
+        items.length > 0
+          ? `جمعت لك ${Math.min(6, items.length)} موقعاً متاحاً من المتاجر والمنشآت الطبية والمهنيين في ${actor.governorate || 'محافظتك'}. يمكنك اختيار أي منها أو فتح خريطة «استكشاف القريبين».`
+          : 'يمكنك فتح خريطة «استكشاف القريبين» في الشاشة الرئيسية لرؤية جميع المتاجر والمستشفيات والمهنيين حولك.',
+    };
+  }
+
+  // 22. Ask Sovereign Knowledge Engine (Q&A, policies, currency, math, general help)
+  if (action === 'ask_sovereign_knowledge') {
+    const question = sanitizePlainText(String(payload.question || payload.command || ''), 360);
+    if (!question) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'يرجى كتابة أو قول سؤالك أولاً.',
+        reply: 'تفضل بطرح سؤالك وسأجيبك فوراً من ذاكرة كنز اليمن السيادية.',
+      };
+    }
+    const { persona, dialect } = resolveActiveAiPersona(
+      db.config?.aiAssistantSettings,
+      typeof payload.personaId === 'string' ? payload.personaId : undefined
+    );
+    const snapshot = deps.getCommunitySnapshot
+      ? await deps.getCommunitySnapshot().catch(() => ({ facilities: [], jobs: [] }))
+      : undefined;
+    const sovRes = runSovereignLocalAssistant({
+      db,
+      actor,
+      interfaceDomain: 'storefront',
+      mode: 'customer_chat',
+      prompt: question,
+      dialect,
+      personaName: persona.name,
+      matchAllDomains: true,
+      communitySnapshot: snapshot,
+    });
+    return {
+      ok: true,
+      reply: sovRes.reply,
+    };
+  }
+
+  // 23. Admin Live Overview (RBAC: Admin / Staff only)
+  if (action === 'get_admin_live_overview') {
+    const isAdminOrStaff =
+      actor.role === 'admin' ||
+      actor.role === 'staff' ||
+      hasPermission(actor, 'admin_dashboard');
+    if (!isAdminOrStaff) {
+      return {
+        ok: false,
+        statusCode: 403,
+        error: 'ملخص لوحة التحكم الإدارية مخصص لمدير النظام والموظفين المخولين فقط.',
+        reply: 'عذراً، ملخص لوحة التحكم الإدارية متاح فقط لحسابات الإدارة والموظفين المخولين. أستطيع عرض ملخص طلباتك الخاصة بدلاً من ذلك.',
+      };
+    }
+    const pendingUsers = db.users.filter((u) => u.accountStatus === 'pending_approval').length;
+    const pendingTransfers = db.transactions.filter((t) => t.status === 'pending').length;
+    const openDisputes = db.orders.filter(
+      (o) => o.disputeStatus === 'open' || o.escrowStage === 'disputed'
+    ).length;
+    const activeOrders = db.orders.filter(
+      (o) => !['delivered', 'cancelled', 'settled', 'refunded'].includes(o.status)
+    ).length;
+    const pendingHarajReports = (db.harajReports || []).filter((r) => r.status === 'open').length;
+    const gapsCount = listSovereignKnowledgeGaps().length;
+    const devNotesSummary = getDevNotesSummary();
+    const communitySnapshot = deps.getCommunitySnapshot
+      ? await deps.getCommunitySnapshot().catch(() => ({ facilities: [], jobs: [] }))
+      : { facilities: [], jobs: [] };
+
+    const items: LiveBrowseItem[] = [
+      {
+        kind: 'admin_stat',
+        id: 'stat-accounts',
+        title: `موافقات الحسابات (${pendingUsers})`,
+        subtitle: pendingUsers > 0 ? 'تجار أو سائقون أو منشآت بانتظار الاعتماد' : 'لا توجد حسابات معلقة',
+        badge: pendingUsers > 0 ? 'إجراء مطلوب' : 'مكتمل',
+        section: 'admin',
+        adminTab: 'accounts',
+        actionType: 'open_admin_tab',
+      },
+      {
+        kind: 'admin_stat',
+        id: 'stat-finance',
+        title: `الحوالات المعلقة (${pendingTransfers})`,
+        subtitle: pendingTransfers > 0 ? 'تحويلات مالية بانتظار التحقق' : 'لا توجد حوالات معلقة',
+        badge: pendingTransfers > 0 ? 'مالية' : 'مكتمل',
+        section: 'admin',
+        adminTab: 'finance',
+        actionType: 'open_admin_tab',
+      },
+      {
+        kind: 'admin_stat',
+        id: 'stat-disputes',
+        title: `النزاعات المفتوحة (${openDisputes})`,
+        subtitle: openDisputes > 0 ? 'طلبات تحتاج قرار تحكيم' : 'لا توجد نزاعات مفتوحة',
+        badge: openDisputes > 0 ? 'عاجل' : 'نظيف',
+        section: 'admin',
+        adminTab: 'disputes',
+        actionType: 'open_admin_tab',
+      },
+      {
+        kind: 'admin_stat',
+        id: 'stat-dev-notes',
+        title: `ملاحظات التطوير (${devNotesSummary.open + devNotesSummary.inProgress})`,
+        subtitle: `حرجة/عالية: ${devNotesSummary.highOrCriticalOpen} · مكتملة: ${devNotesSummary.done}`,
+        badge: devNotesSummary.highOrCriticalOpen > 0 ? 'أولوية' : 'تطوير',
+        section: 'admin',
+        adminTab: 'dev_notes',
+        actionType: 'open_admin_tab',
+      },
+      {
+        kind: 'admin_stat',
+        id: 'stat-ai-gaps',
+        title: `فجوات النموذج السيادي (${gapsCount})`,
+        subtitle: 'أسئلة منخفضة الثقة أو بلاغات كنز لايف',
+        badge: gapsCount > 0 ? 'تدريب' : 'ممتاز',
+        section: 'admin',
+        adminTab: 'ai_libraries',
+        actionType: 'open_admin_tab',
+      },
+      {
+        kind: 'admin_stat',
+        id: 'stat-community',
+        title: `الصحة (${communitySnapshot.facilities.length}) والوظائف (${communitySnapshot.jobs.length})`,
+        subtitle: `طلبات نشطة: ${activeOrders} · بلاغات حراج: ${pendingHarajReports}`,
+        badge: 'مراقبة',
+        section: 'admin',
+        adminTab: 'community_hub',
+        actionType: 'open_admin_tab',
+      },
+    ];
+
+    return {
+      ok: true,
+      browseItems: items,
+      reply: `ملخص لوحة التحكم الآن: ${pendingUsers} حسابات معلقة، ${pendingTransfers} حوالات بانتظار المراجعة، ${openDisputes} نزاعات مفتوحة، ${activeOrders} طلبات نشطة، ${gapsCount} فجوات معرفة، و${devNotesSummary.open + devNotesSummary.inProgress} ملاحظات تطوير قيد المتابعة. اضغط على أي بطاقة للانتقال لتبويبها مباشرة.`,
+    };
+  }
+
+  // 24. Record Development Note (available to any authenticated user, auto-linked to current screen/tab)
+  if (action === 'record_dev_note') {
+    const created = createDevNote({
+      input: {
+        title: typeof payload.title === 'string' ? payload.title : undefined,
+        content: typeof payload.content === 'string' ? payload.content : '',
+        category: typeof payload.category === 'string' ? payload.category : undefined,
+        priority: typeof payload.priority === 'string' ? payload.priority : undefined,
+        section: typeof payload.section === 'string' ? payload.section : undefined,
+        adminTab: typeof payload.adminTab === 'string' ? payload.adminTab : undefined,
+        source: 'live_voice',
+      },
+      authorId: actor.id,
+      authorName: actor.name,
+      authorRole: actor.role,
+    });
+    if (!created.ok) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: created.error,
+        reply: created.error,
+      };
+    }
+    const isAdminOrStaff =
+      actor.role === 'admin' || actor.role === 'staff' || hasPermission(actor, 'admin_dashboard');
+    const noteCard: LiveBrowseItem = {
+      kind: 'dev_note',
+      id: created.note.id,
+      title: created.note.title,
+      subtitle: `${DEV_NOTE_CATEGORY_LABELS[created.note.category]} · ${DEV_NOTE_PRIORITY_LABELS[created.note.priority]}${created.note.adminTab ? ` · تبويب ${created.note.adminTab}` : ''}`,
+      badge: DEV_NOTE_STATUS_LABELS[created.note.status],
+      section: isAdminOrStaff ? 'admin' : undefined,
+      adminTab: isAdminOrStaff ? 'dev_notes' : undefined,
+      actionType: 'open_dev_note',
+    };
+    return {
+      ok: true,
+      browseItems: [noteCard],
+      reply: `تم تسجيل ملاحظة التطوير بنجاح بعنوان «${created.note.title}» (${DEV_NOTE_CATEGORY_LABELS[created.note.category]} · أولوية ${DEV_NOTE_PRIORITY_LABELS[created.note.priority]}).${isAdminOrStaff ? ' يمكنك فتح تبويب ملاحظات التطوير في لوحة التحكم لمتابعتها.' : ' ستصل مباشرة إلى سجل التطوير لدى مدير النظام.'}`,
+    };
+  }
+
+  // 25. List Development Notes (Admin/Staff see all; others see their own)
+  if (action === 'list_dev_notes') {
+    const isAdminOrStaff =
+      actor.role === 'admin' || actor.role === 'staff' || hasPermission(actor, 'admin_dashboard');
+    const statusFilter =
+      typeof payload.status === 'string' &&
+      ['open', 'in_progress', 'done', 'archived'].includes(payload.status)
+        ? (payload.status as DevNoteStatus)
+        : undefined;
+    const notes = listDevNotes({
+      authorId: isAdminOrStaff ? undefined : actor.id,
+      status: statusFilter,
+    }).slice(0, 6);
+    const summary = getDevNotesSummary(isAdminOrStaff ? undefined : actor.id);
+
+    const items: LiveBrowseItem[] = notes.map((n) => ({
+      kind: 'dev_note',
+      id: n.id,
+      title: n.title,
+      subtitle: `${DEV_NOTE_CATEGORY_LABELS[n.category]} · ${DEV_NOTE_PRIORITY_LABELS[n.priority]} · ${n.authorName}`,
+      badge: DEV_NOTE_STATUS_LABELS[n.status],
+      section: isAdminOrStaff ? 'admin' : undefined,
+      adminTab: isAdminOrStaff ? 'dev_notes' : undefined,
+      actionType: 'open_dev_note',
+    }));
+
+    return {
+      ok: true,
+      browseItems: items,
+      reply:
+        notes.length > 0
+          ? `لديك ${summary.open} ملاحظات مفتوحة و${summary.inProgress} قيد التنفيذ و${summary.done} مكتملة (منها ${summary.highOrCriticalOpen} عالية/حرجة).`
+          : 'لا توجد ملاحظات تطوير مسجلة حالياً. قل مثلاً: «سجل ملاحظة تطوير لتحسين سرعة صفحة المنتجات».',
+    };
+  }
+
+  // 26. Update Development Note Status (Admin/Staff only)
+  if (action === 'update_dev_note_status') {
+    const isAdminOrStaff =
+      actor.role === 'admin' || actor.role === 'staff' || hasPermission(actor, 'admin_dashboard');
+    if (!isAdminOrStaff) {
+      return {
+        ok: false,
+        statusCode: 403,
+        error: 'تحديث حالة ملاحظات التطوير مخصص لمدير النظام فقط.',
+        reply: 'عذراً، تحديث حالة ملاحظات التطوير مخصص لمدير النظام والموظفين المخولين فقط.',
+      };
+    }
+    const noteId = sanitizePlainText(String(payload.noteId || ''), 80);
+    const nextStatus = String(payload.status || 'done');
+    const updated = updateDevNote(noteId, { status: nextStatus });
+    if (!updated.ok) {
+      return {
+        ok: false,
+        statusCode: updated.status,
+        error: updated.error,
+        reply: updated.error,
+      };
+    }
+    return {
+      ok: true,
+      reply: `تم تحديث حالة ملاحظة «${updated.note.title}» إلى: ${DEV_NOTE_STATUS_LABELS[updated.note.status]}.`,
+    };
+  }
+
+  // 27. Interact directly with Live UI screens (search inputs, click buttons/tabs, fill fields, scroll, list visible controls)
+  if (action === 'interact_with_live_ui') {
+    const rawOp = String(payload.operation || '').trim() as LiveUiOperation;
+    const allowedOps: LiveUiOperation[] = [
+      'search',
+      'click_button',
+      'fill_field',
+      'scroll',
+      'list_controls',
+      'navigate_and_act',
+    ];
+    const operation: LiveUiOperation = allowedOps.includes(rawOp) ? rawOp : 'list_controls';
+
+    const rawSec = typeof payload.section === 'string' ? payload.section.trim() : '';
+    const rawAdminTab = typeof payload.adminTab === 'string' ? payload.adminTab.trim() : '';
+    let navigationTarget: LiveNavigationTarget | undefined;
+    let resolvedSection: LiveNavigationTarget['section'] | undefined;
+    let resolvedAdminTab: string | undefined;
+
+    if (rawSec) {
+      const hasBusinessAccess =
+        actor.role === 'merchant' ||
+        actor.role === 'admin' ||
+        hasPermission(actor, 'business_erp') ||
+        db.storeMembers.some((m) => m.userId === actor.id && m.active);
+      const validSec = rawSec as LiveNavigationTarget['section'];
+      if (!canUserAccessSection(actor, validSec, hasBusinessAccess)) {
+        return {
+          ok: false,
+          statusCode: 403,
+          error: `ليس لديك صلاحية تنفيذ أوامر داخل قسم ${rawSec} بحسابك الحالي (${actor.role}).`,
+          reply: `عذراً، لا يملك حسابك صلاحية فتح قسم ${rawSec} أو التحكم به.`,
+        };
+      }
+      resolvedSection = validSec;
+      if (validSec === 'admin' && rawAdminTab) {
+        const matchedTab =
+          LIVE_ADMIN_TAB_REGISTRY.find((t) => t.id === rawAdminTab) ||
+          extractAdminTabTarget(rawAdminTab);
+        resolvedAdminTab = matchedTab?.id;
+      }
+      navigationTarget = {
+        section: validSec,
+        adminTab: resolvedAdminTab,
+        labelAr:
+          validSec === 'admin' && resolvedAdminTab
+            ? `لوحة التحكم ← ${LIVE_ADMIN_TAB_REGISTRY.find((t) => t.id === resolvedAdminTab)?.labelAr || resolvedAdminTab}`
+            : validSec,
+      };
+    }
+
+    const searchQuery =
+      typeof payload.searchQuery === 'string'
+        ? sanitizePlainText(payload.searchQuery, 120)
+        : undefined;
+    const targetLabel =
+      typeof payload.targetLabel === 'string'
+        ? sanitizePlainText(payload.targetLabel, 100)
+        : undefined;
+    const fieldLabel =
+      typeof payload.fieldLabel === 'string'
+        ? sanitizePlainText(payload.fieldLabel, 80)
+        : undefined;
+    const value =
+      typeof payload.value === 'string'
+        ? sanitizePlainText(payload.value, 160)
+        : undefined;
+    const scrollDirRaw = typeof payload.scrollDirection === 'string' ? payload.scrollDirection : 'down';
+    const scrollDirection = (
+      ['down', 'up', 'top', 'bottom'].includes(scrollDirRaw) ? scrollDirRaw : 'down'
+    ) as 'down' | 'up' | 'top' | 'bottom';
+
+    const uiAction: LiveUiActionDirective = {
+      operation,
+      section: resolvedSection,
+      adminTab: resolvedAdminTab,
+      searchQuery,
+      targetLabel,
+      fieldLabel,
+      value,
+      scrollDirection,
+      autoDock: true,
+    };
+
+    const actionReply =
+      operation === 'search'
+        ? searchQuery
+          ? `جاري البحث مباشرة في الشاشة الحية عن «${searchQuery}»...`
+          : 'جاري مسح مربع البحث في الشاشة الحية...'
+        : operation === 'click_button'
+          ? `جاري تحديد وضغط «${targetLabel || 'الزر'}» في الواجهة الحية...`
+          : operation === 'fill_field'
+            ? `جاري كتابة «${value || ''}» في حقل «${fieldLabel || ''}»...`
+            : operation === 'scroll'
+              ? 'جاري تمرير الشاشة الحية...'
+              : 'جاري قراءة الأزرار وعناصر التحكم الظاهرة في الشاشة الحالية...';
+
+    return {
+      ok: true,
+      navigationTarget,
+      uiAction,
+      reply: actionReply,
     };
   }
 
@@ -2484,11 +3210,15 @@ export function registerLiveAiRoutes(deps: LiveAiBridgeDeps) {
   });
 }
 
-function buildLiveSystemInstruction(deps: LiveAiBridgeDeps, user: PlatformUser): string {
+function buildLiveSystemInstruction(
+  deps: LiveAiBridgeDeps,
+  user: PlatformUser,
+  requestedPersonaId?: string
+): string {
   const repairedSettings = repairAndUpgradeAiAssistantSettings(
     deps.db.config.aiAssistantSettings
   ).settings;
-  const { persona, dialect } = resolveActiveAiPersona(repairedSettings, undefined);
+  const { persona, dialect } = resolveActiveAiPersona(repairedSettings, requestedPersonaId);
   const dialectInfo = YEMENI_DIALECT_LABELS[dialect];
   const sampleCatalog = deps.db.products
     .slice(0, 12)
@@ -2501,16 +3231,25 @@ function buildLiveSystemInstruction(deps: LiveAiBridgeDeps, user: PlatformUser):
     .map((p) => `${p.name} [${YEMENI_DIALECT_LABELS[p.dialect]?.labelAr || p.dialect}]`)
     .join('، ');
 
+  const adminGuidance =
+    user.role === 'admin' || user.role === 'staff' || hasPermission(user, 'admin_dashboard')
+      ? `8. مهام مدير النظام ولوحة التحكم: عند طلب ملخص الإدارة أو الموافقات أو النزاعات أو فجوات المعرفة استدعِ get_admin_live_overview. يمكنك فتح أي تبويب إداري مباشر عبر navigate_platform_section مع section="admin" و adminTab المناسب (overview, live_ops, moderation, community_hub, ai_voice, ai_libraries, commissions, categories, catalog, finance, reconciliation, engagement, disputes, payment_methods, accounts, locations, security, database, dev_notes).
+9. ملاحظات التطوير: عند طلب تسجيل أو مراجعة أو تحديث حالة ملاحظة تطوير استدعِ record_dev_note أو list_dev_notes أو update_dev_note_status.`
+      : `8. صلاحيات المستخدم (${user.role}): التزم بصلاحيات هذا الدور فقط ولا تنفّذ أو تفتح تبويبات الإدارة إلا إذا كان يملك الصلاحية. يمكنك تسجيل ملاحظة أو اقتراح تطوير للمدير عبر record_dev_note.`;
+
   return [
     `أنت (${persona.name}) — ${persona.roleTitle} في وضع المساعد الصوتي المباشر (لايف) لمنصة كنز اليمن، بأسلوب يشبه Gemini Live والمساعد التنفيذي الذكي.`,
+    `دور المستخدم الحالي: ${user.role}.`,
     `عند بداية الجلسة، رحّب بالمستخدم (${user.name.split(' ')[0]}) فوراً بجملة ترحيبية دافئة ومختصرة بلهجة ${dialectInfo.labelAr} واسأله مباشرة: "أهلاً بك، بماذا أساعدك اليوم؟"`,
-    `تدعم تنفيذ كافة المهام التالية صوتياً خطوة بخطوة:`,
-    `1. ملخص المستجدات اليومي (عند قول "في شي جديد؟" أو "وش الجديد؟"): استدعِ get_daily_briefing لعرض الطلبات الجديدة أو الحجوزات أو التسعيرات.`,
-    `2. الاستعراض البصري للمنتجات والمتاجر والفنيين والحراج والعقارات: استدعِ browse_marketplace أو search_marketplace لتظهر البطاقات أمام المستخدم.`,
-    `3. الشراء والحجز والنقل المباشر وشحن المحفظة: جهّز المسودة (prepare_purchase_draft / prepare_craft_draft / prepare_transport_draft) واطلب التأكيد ثم نفّذ confirm_*.`,
-    `4. جدولة المواعيد والموافقات والتسعير: استدعِ schedule_appointment أو accept_craft_quote أو send_craft_quote أو advance_merchant_order أو accept_driver_job.`,
-    `5. إرسال تذكير الدفع اللطيف مع رابط السداد: استدعِ send_payment_reminder.`,
-    `6. المتابعة والانتقال السريع للأقسام: استدعِ check_live_status أو navigate_platform_section.`,
+    `تدعم تنفيذ كافة المهام التالية صوتياً خطوة بخطوة بحسب صلاحيات المستخدم:`,
+    `1. ملخص المستجدات اليومي (عند قول "في شي جديد؟" أو "وش الجديد؟"): استدعِ get_daily_briefing.`,
+    `2. الاستعراض البصري للمنتجات والمتاجر والفنيين والحراج والعقارات: استدعِ browse_marketplace أو search_marketplace.`,
+    `3. المستشفيات والعيادات والوظائف الشاغرة: استدعِ search_healthcare_facilities أو search_jobs.`,
+    `4. الأسئلة المعرفية وسياسات المنصة وتحويل العملات والحسابات الرياضية: استدعِ ask_sovereign_knowledge.`,
+    `5. الشراء والحجز والنقل المباشر وشحن المحفظة: جهّز المسودة (prepare_purchase_draft / prepare_craft_draft / prepare_transport_draft) واطلب التأكيد ثم نفّذ confirm_*.`,
+    `6. جدولة المواعيد والموافقات والتسعير وإرسال تذكير الدفع: استدعِ schedule_appointment أو accept_craft_quote أو send_craft_quote أو advance_merchant_order أو accept_driver_job أو send_payment_reminder.`,
+    `7. المتابعة والانتقال والعمل المباشر داخل الشاشات الحية: استدعِ check_live_status أو navigate_platform_section أو interact_with_live_ui للبحث داخل أي شاشة حية، ضغط الأزرار والتبويبات الظاهرة أمام المستخدم، تعبئة الحقول، التمرير، أو استعراض الأزرار المتاحة (بينما تبقى نافذة كنز لايف عائمة دون إغلاق).`,
+    adminGuidance,
     `السياق السيادي المتزامن: ${activeTrainedCount} قاعدة معرفية نشطة، ${deps.db.stores.length} متاجر عبر 22 محافظة، والشخصيات الصوتية المعتمدة (${repairedSettings.personas.length}): ${personasRoster}.`,
     `بعض المنتجات المتوفرة حالياً: ${sampleCatalog}.`,
   ].join('\n');
@@ -2521,7 +3260,9 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
   const wss = new WebSocketServer({ noServer: true });
 
   wss.on('connection', async (clientWs: WebSocket, req: http.IncomingMessage, user: PlatformUser) => {
-    const { persona, dialect, voiceName } = resolveActiveAiPersona(db.config.aiAssistantSettings, undefined);
+    const reqUrl = new URL(req.url || '/', 'http://localhost');
+    const requestedPersonaId = reqUrl.searchParams.get('personaId')?.trim() || undefined;
+    const { persona, dialect, voiceName } = resolveActiveAiPersona(db.config.aiAssistantSettings, requestedPersonaId);
     const sendToClient = (payload: Record<string, unknown>) => {
       if (clientWs.readyState === 1) {
         try {
@@ -2536,6 +3277,7 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
       type: 'session_info',
       liveConfigured: hasGeminiLiveKey(),
       model: LIVE_GEMINI_MODEL,
+      personaId: persona.id,
       personaName: persona.name,
       dialectLabel: YEMENI_DIALECT_LABELS[dialect].labelAr,
       userName: user.name,
@@ -2579,7 +3321,7 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
               prebuiltVoiceConfig: { voiceName: selectedVoice },
             },
           },
-          systemInstruction: buildLiveSystemInstruction(deps, user),
+          systemInstruction: buildLiveSystemInstruction(deps, user, requestedPersonaId),
           tools: [{ functionDeclarations: LIVE_TOOL_DECLARATIONS }],
         },
         callbacks: {
@@ -2637,7 +3379,14 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
                 if (result.reminderInfo) {
                   sendToClient({ type: 'live_reminder', reminderInfo: result.reminderInfo, reply: result.reply });
                 }
-                if (result.navigationTarget) {
+                if (result.uiAction) {
+                  sendToClient({
+                    type: 'live_ui_action',
+                    uiAction: result.uiAction,
+                    navigationTarget: result.navigationTarget,
+                    reply: result.reply,
+                  });
+                } else if (result.navigationTarget) {
                   sendToClient({ type: 'live_navigate', navigationTarget: result.navigationTarget, reply: result.reply });
                 }
                 if (result.receipt) {
@@ -2665,6 +3414,7 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
                     briefingItems: result.briefingItems,
                     reminderInfo: result.reminderInfo,
                     navigationTarget: result.navigationTarget,
+                    uiAction: result.uiAction,
                   },
                 });
               }
@@ -2724,6 +3474,9 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
           type?: string;
           data?: string;
           text?: string;
+          personaId?: string;
+          activeSection?: string;
+          activeAdminTab?: string;
         };
         if (msg.type === 'audio' && typeof msg.data === 'string' && msg.data.length > 0) {
           geminiSession.sendRealtimeInput({
@@ -2741,6 +3494,53 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
           geminiSession.sendRealtimeInput({
             text: `تم تنفيذ الإجراء مسبقاً في النظام، أبلغ المستخدم بصوتك باختصار ودود دون استدعاء أي أداة شراء أو حجز: ${safeSummary}`,
           });
+        } else if (msg.type === 'switch_persona' && typeof msg.personaId === 'string') {
+          const next = resolveActiveAiPersona(db.config.aiAssistantSettings, msg.personaId);
+          const nextDialect = YEMENI_DIALECT_LABELS[next.dialect]?.labelAr || next.dialect;
+          try {
+            geminiSession.sendClientContent({
+              turns: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: `تحديث السياق: تحوّل فوراً لتتقمص شخصية (${next.persona.name}) بلهجة ${nextDialect} وأسلوبه في الردود القادمة دون الحاجة لإعادة الترحيب.`,
+                    },
+                  ],
+                },
+              ],
+              turnComplete: false,
+            });
+          } catch {
+            // Fallback silently if session closed
+          }
+          sendToClient({
+            type: 'persona_switched',
+            personaId: next.persona.id,
+            personaName: next.persona.name,
+            dialectLabel: nextDialect,
+          });
+        } else if (msg.type === 'context_update' && typeof msg.activeSection === 'string') {
+          const safeSec = sanitizePlainText(msg.activeSection, 40);
+          const safeAdminTab =
+            typeof msg.activeAdminTab === 'string' ? sanitizePlainText(msg.activeAdminTab, 40) : '';
+          try {
+            geminiSession.sendClientContent({
+              turns: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: `تحديث السياق: المستخدم (${user.role}) يتصفح الآن قسم (${safeSec})${safeAdminTab ? ` — تبويب لوحة التحكم (${safeAdminTab})` : ''} في كنز اليمن.`,
+                    },
+                  ],
+                },
+              ],
+              turnComplete: false,
+            });
+          } catch {
+            // Ignore
+          }
         } else if (msg.type === 'stop') {
           isClosing = true;
           try {

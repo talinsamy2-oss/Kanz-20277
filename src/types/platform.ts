@@ -7,6 +7,7 @@ export type UserRole =
   | 'clinic'
   | 'pharmacy'
   | 'medical_wholesaler'
+  | 'doctor'
   | 'staff'
   | 'admin';
 
@@ -23,6 +24,7 @@ export type PlatformSectionId =
   | 'business'
   | 'craftsman'
   | 'medical'
+  | 'doctor'
   | 'admin';
 
 export type PermissionKey =
@@ -34,6 +36,7 @@ export type PermissionKey =
   | 'business_erp'
   | 'craftsman_portal'
   | 'medical_portal'
+  | 'doctor_portal'
   | 'healthcare_directory'
   | 'jobs_board'
   | 'jobs_post'
@@ -370,8 +373,20 @@ export interface PlatformUser {
   isOnline?: boolean;
   pushSubscriptions?: PlatformPushSubscription[];
   vehicleType?: string;
+  vehiclePlateNumber?: string;
+  vehicleModel?: string;
+  nationalIdNumber?: string;
+  drivingLicenseNumber?: string;
   nationalIdPhoto?: string;
   vehicleDocsPhoto?: string;
+  storeName?: string;
+  storeCategory?: string;
+  storeType?: StoreBusinessType;
+  storeDescription?: string;
+  commercialRegisterNumber?: string;
+  workingHours?: string;
+  storeDeliveryAvailable?: boolean;
+  workshopName?: string;
   craftSpecialty?: string;
   craftBio?: string;
   craftExperienceYears?: number;
@@ -379,6 +394,12 @@ export interface PlatformUser {
   craftWorkingHours?: string;
   craftEmergencyAvailable?: boolean;
   medicalEntityName?: string;
+  medicalEntityPhone?: string;
+  medicalSpecialties?: string;
+  medicalWorkingHours?: string;
+  medicalHasEmergency24h?: boolean;
+  medicalCommercialRegisterNumber?: string;
+  medicalTaxNumber?: string;
   medicalLicenseNumber?: string;
   medicalDirectorName?: string;
   medicalLicenseExpiry?: string;
@@ -390,7 +411,13 @@ export interface PlatformUser {
   };
   medicalSubscriptionStatus?: 'pending_docs' | 'under_review' | 'approved' | 'rejected';
   medicalVerificationNote?: string;
+  doctorFacilityId?: string;
+  doctorProfileId?: string;
   isVerified?: boolean;
+  lat?: number;
+  lng?: number;
+  locationLabel?: string;
+  locationPinnedAt?: string;
   rating: number;
   warningsCount?: number;
   postingRestrictedUntil?: string;
@@ -452,6 +479,11 @@ export interface StoreVendor {
   subCategoryId?: string;
   governorate: string;
   district: string;
+  address?: string;
+  lat?: number;
+  lng?: number;
+  locationLabel?: string;
+  locationPinnedAt?: string;
   description: string;
   image: string;
   rating: number;
@@ -1022,6 +1054,7 @@ export interface CommissionConfig {
   vscodroidSync?: VsCodroidSyncConfig;
   currencyConfig?: CurrencyConfig;
   moderationSettings?: ModerationSettings;
+  jobsConfig?: import('../utils/communityHubEngine').JobsSectionConfig;
 }
 
 export type OtpDeliveryMode =

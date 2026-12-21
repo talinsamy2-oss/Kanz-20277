@@ -685,9 +685,9 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
               (e.currentTarget as HTMLImageElement).src = heroImage;
             }}
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-black/10" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0B1014]/95 via-[#0B1014]/70 to-[#0B1014]/25 sm:bg-gradient-to-l sm:from-[#0B1014]/90 sm:via-[#0B1014]/65 sm:to-[#0B1014]/20" />
           <div className="relative z-10 p-5 sm:p-6 text-white space-y-2.5">
-            <div className="text-xs font-medium text-amber-200 flex items-center gap-2">
+            <div className="text-xs font-semibold text-amber-300 flex flex-wrap items-center gap-x-2 gap-y-1 drop-shadow-sm">
               <span>{showcaseBadge}</span>
               <span aria-hidden="true">·</span>
               <span>{featuredStore?.governorate || 'اليمن'}</span>
@@ -698,10 +698,10 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
                 </>
               )}
             </div>
-            <h1 className="text-xl sm:text-2xl lg:text-[28px] font-bold leading-snug text-balance max-w-xl">
+            <h1 className="text-xl sm:text-2xl lg:text-[28px] font-bold leading-snug text-balance max-w-xl drop-shadow-sm">
               {showcaseTitle}
             </h1>
-            <p className="text-xs sm:text-sm text-stone-200 max-w-lg leading-relaxed">
+            <p className="text-xs sm:text-sm text-stone-100/95 max-w-lg leading-relaxed drop-shadow-sm">
               {showcaseDescription}
             </p>
             <div className="pt-1 flex flex-wrap items-center gap-3">

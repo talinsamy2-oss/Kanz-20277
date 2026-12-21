@@ -42,14 +42,24 @@ import {
 } from '../utils/roleArchitecture';
 import { AppManualUpdateControl } from './PWAInstallButton';
 import { getEffectivePermissions } from '../utils/permissions';
+import { isMedicalRole } from '../utils/medicalSubscriptionEngine';
+import {
+  MERCHANT_STORE_CATEGORIES,
+  isValidOptionalEmail,
+} from '../utils/registrationValidation';
 
 import { loadSavedLogin } from '../utils/authPersistence';
+import {
+  LocationPickerMap,
+  type PickedLocationValue,
+} from './maps/LocationPickerMap';
 
 interface AuthOtpModalProps {
   isOpen: boolean;
   onClose: () => void;
   governorates: YemenGovernorate[];
   currentUser: PlatformUser | null;
+  mapsApiKey?: string;
   transactions?: WalletTransaction[];
   stores?: StoreVendor[];
   paymentMethods?: CustomPaymentMethod[];
@@ -76,6 +86,7 @@ export const AuthOtpModal: React.FC<AuthOtpModalProps> = ({
   onClose,
   governorates,
   currentUser,
+  mapsApiKey = '',
   transactions = [],
   stores = [],
   paymentMethods,
@@ -95,11 +106,31 @@ export const AuthOtpModal: React.FC<AuthOtpModalProps> = ({
   const [editGov, setEditGov] = useState('أمانة العاصمة');
   const [editDistrict, setEditDistrict] = useState('السبعين');
   const [editAddress, setEditAddress] = useState('');
+  const [editLocation, setEditLocation] = useState<PickedLocationValue>({});
   const [editWalletProvider, setEditWalletProvider] =
     useState<WalletProvider>('jaib');
   const [editWalletNumber, setEditWalletNumber] = useState('');
   const [editVehicle, setEditVehicle] = useState('');
+  const [editVehiclePlate, setEditVehiclePlate] = useState('');
+  const [editDrivingLicense, setEditDrivingLicense] = useState('');
+  const [editVehicleModel, setEditVehicleModel] = useState('');
+  const [editNationalIdNumber, setEditNationalIdNumber] = useState('');
+  const [editStoreName, setEditStoreName] = useState('');
+  const [editStoreCategory, setEditStoreCategory] = useState('');
+  const [editCommercialReg, setEditCommercialReg] = useState('');
+  const [editWorkingHours, setEditWorkingHours] = useState('');
+  const [editStoreDesc, setEditStoreDesc] = useState('');
+  const [editWorkshopName, setEditWorkshopName] = useState('');
   const [editSpecialty, setEditSpecialty] = useState('');
+  const [editCraftExpYears, setEditCraftExpYears] = useState('');
+  const [editCraftWarranty, setEditCraftWarranty] = useState('');
+  const [editCraftHours, setEditCraftHours] = useState('');
+  const [editCraftEmergency, setEditCraftEmergency] = useState(false);
+  const [editCraftBio, setEditCraftBio] = useState('');
+  const [editMedPhone, setEditMedPhone] = useState('');
+  const [editMedHours, setEditMedHours] = useState('');
+  const [editMedSpecialties, setEditMedSpecialties] = useState('');
+  const [editMedEmergency, setEditMedEmergency] = useState(false);
 
   const [topupAmount, setTopupAmount] = useState('5000');
   const [topupWallet, setTopupWallet] = useState<WalletProvider>('jaib');
@@ -141,10 +172,42 @@ export const AuthOtpModal: React.FC<AuthOtpModalProps> = ({
         : govDistricts[0] || currentUser.district
     );
     setEditAddress(currentUser.savedAddress || '');
+    setEditLocation({
+      lat: currentUser.lat,
+      lng: currentUser.lng,
+      locationLabel: currentUser.locationLabel || '',
+    });
     setEditWalletProvider(currentUser.preferredWallet);
     setEditWalletNumber(currentUser.walletNumber);
     setEditVehicle(currentUser.vehicleType || '');
+    setEditVehiclePlate(currentUser.vehiclePlateNumber || '');
+    setEditDrivingLicense(currentUser.drivingLicenseNumber || '');
+    setEditVehicleModel(currentUser.vehicleModel || '');
+    setEditNationalIdNumber(currentUser.nationalIdNumber || '');
+    setEditStoreName(currentUser.storeName || '');
+    setEditStoreCategory(currentUser.storeCategory || '');
+    setEditCommercialReg(currentUser.commercialRegisterNumber || '');
+    setEditWorkingHours(currentUser.workingHours || '');
+    setEditStoreDesc(currentUser.storeDescription || '');
+    setEditWorkshopName(currentUser.workshopName || '');
     setEditSpecialty(currentUser.craftSpecialty || '');
+    setEditCraftExpYears(
+      currentUser.craftExperienceYears !== undefined
+        ? String(currentUser.craftExperienceYears)
+        : ''
+    );
+    setEditCraftWarranty(
+      currentUser.craftWarrantyDays !== undefined
+        ? String(currentUser.craftWarrantyDays)
+        : ''
+    );
+    setEditCraftHours(currentUser.craftWorkingHours || '');
+    setEditCraftEmergency(Boolean(currentUser.craftEmergencyAvailable));
+    setEditCraftBio(currentUser.craftBio || '');
+    setEditMedPhone(currentUser.medicalEntityPhone || '');
+    setEditMedHours(currentUser.medicalWorkingHours || '');
+    setEditMedSpecialties(currentUser.medicalSpecialties || '');
+    setEditMedEmergency(Boolean(currentUser.medicalHasEmergency24h));
     setErrorMsg('');
     setSuccessMsg('');
   }, [currentUser, governorates, isOpen]);
@@ -217,8 +280,13 @@ export const AuthOtpModal: React.FC<AuthOtpModalProps> = ({
       setErrorMsg('يرجى إدخال رقم جوال يمني صحيح.');
       return;
     }
+    if (!isValidOptionalEmail(editEmail)) {
+      setErrorMsg('صيغة البريد الإلكتروني غير صحيحة.');
+      return;
+    }
     setLoading(true);
     try {
+      const isMed = isMedicalRole(currentUser.role);
       await onUpdateProfile(currentUser.id, {
         name: editName.trim(),
         phone: editPhone.trim(),
@@ -226,10 +294,57 @@ export const AuthOtpModal: React.FC<AuthOtpModalProps> = ({
         governorate: editGov,
         district: editDistrict,
         savedAddress: editAddress.trim(),
+        lat: editLocation.lat ?? (null as unknown as number),
+        lng: editLocation.lng ?? (null as unknown as number),
+        locationLabel: editLocation.locationLabel?.trim() || '',
         preferredWallet: editWalletProvider,
         walletNumber: editWalletNumber.trim(),
-        vehicleType: editVehicle.trim(),
-        craftSpecialty: editSpecialty.trim(),
+        vehicleType: currentUser.role === 'driver' ? editVehicle.trim() : undefined,
+        vehiclePlateNumber:
+          currentUser.role === 'driver' ? editVehiclePlate.trim() : undefined,
+        drivingLicenseNumber:
+          currentUser.role === 'driver' ? editDrivingLicense.trim() : undefined,
+        vehicleModel:
+          currentUser.role === 'driver' ? editVehicleModel.trim() : undefined,
+        nationalIdNumber:
+          currentUser.role === 'driver' || currentUser.role === 'craftsman'
+            ? editNationalIdNumber.trim()
+            : undefined,
+        storeName:
+          currentUser.role === 'merchant' ? editStoreName.trim() : undefined,
+        storeCategory:
+          currentUser.role === 'merchant' ? editStoreCategory.trim() : undefined,
+        commercialRegisterNumber:
+          currentUser.role === 'merchant' ? editCommercialReg.trim() : undefined,
+        workingHours:
+          currentUser.role === 'merchant' ? editWorkingHours.trim() : undefined,
+        storeDescription:
+          currentUser.role === 'merchant' ? editStoreDesc.trim() : undefined,
+        workshopName:
+          currentUser.role === 'craftsman' ? editWorkshopName.trim() : undefined,
+        craftSpecialty:
+          currentUser.role === 'craftsman' ? editSpecialty.trim() : undefined,
+        craftExperienceYears:
+          currentUser.role === 'craftsman' && editCraftExpYears !== ''
+            ? Number(editCraftExpYears)
+            : undefined,
+        craftWarrantyDays:
+          currentUser.role === 'craftsman' && editCraftWarranty !== ''
+            ? Number(editCraftWarranty)
+            : undefined,
+        craftWorkingHours:
+          currentUser.role === 'craftsman' ? editCraftHours.trim() : undefined,
+        craftEmergencyAvailable:
+          currentUser.role === 'craftsman' ? editCraftEmergency : undefined,
+        craftBio:
+          currentUser.role === 'craftsman' ? editCraftBio.trim() : undefined,
+        medicalEntityPhone: isMed ? editMedPhone.trim() : undefined,
+        medicalWorkingHours: isMed ? editMedHours.trim() : undefined,
+        medicalSpecialties: isMed ? editMedSpecialties.trim() : undefined,
+        medicalHasEmergency24h:
+          isMed && currentUser.role !== 'medical_wholesaler'
+            ? editMedEmergency
+            : undefined,
       });
       setSuccessMsg('تم حفظ وتحديث بيانات حسابك والمحفظة بنجاح.');
     } catch (err) {
@@ -607,39 +722,317 @@ export const AuthOtpModal: React.FC<AuthOtpModalProps> = ({
             </div>
           </div>
 
+          {(currentUser.role === 'merchant' ||
+            currentUser.role === 'craftsman' ||
+            isMedicalRole(currentUser.role)) && (
+            <LocationPickerMap
+              apiKey={mapsApiKey}
+              governorate={editGov}
+              value={editLocation}
+              onChange={setEditLocation}
+              compact
+              title="موقع المتجر / المنشأة على الخريطة"
+              subtitle="تحديث الدبوس يزامن موقعك مباشرة في بطاقة المتجر والبحث عن القريبين من العملاء."
+            />
+          )}
+
+          {currentUser.role === 'merchant' && (
+            <div className="p-3.5 bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl space-y-3">
+              <div className="text-xs font-bold text-[#121619]">بيانات المتجر والنشاط التجاري</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="prof-store-name" className="block text-xs font-semibold text-[#121619] mb-1">
+                    اسم المتجر
+                  </label>
+                  <input
+                    id="prof-store-name"
+                    type="text"
+                    value={editStoreName}
+                    onChange={(e) => setEditStoreName(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prof-store-cat" className="block text-xs font-semibold text-[#121619] mb-1">
+                    التصنيف الرئيسي
+                  </label>
+                  <select
+                    id="prof-store-cat"
+                    value={editStoreCategory}
+                    onChange={(e) => setEditStoreCategory(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                  >
+                    <option value="">اختر التصنيف</option>
+                    {MERCHANT_STORE_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="prof-comm-reg" className="block text-xs font-semibold text-[#121619] mb-1">
+                    رقم السجل التجاري
+                  </label>
+                  <input
+                    id="prof-comm-reg"
+                    type="text"
+                    value={editCommercialReg}
+                    onChange={(e) => setEditCommercialReg(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prof-store-hours" className="block text-xs font-semibold text-[#121619] mb-1">
+                    أوقات العمل
+                  </label>
+                  <input
+                    id="prof-store-hours"
+                    type="text"
+                    value={editWorkingHours}
+                    onChange={(e) => setEditWorkingHours(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="prof-store-desc" className="block text-xs font-semibold text-[#121619] mb-1">
+                  نبذة عن المتجر
+                </label>
+                <textarea
+                  id="prof-store-desc"
+                  rows={2}
+                  value={editStoreDesc}
+                  onChange={(e) => setEditStoreDesc(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                />
+              </div>
+            </div>
+          )}
+
           {currentUser.role === 'driver' && (
-            <div>
-              <label
-                htmlFor="prof-vehicle"
-                className="block text-xs font-semibold text-[#121619] mb-1"
-              >
-                وسيلة التوصيل
-              </label>
-              <input
-                id="prof-vehicle"
-                type="text"
-                value={editVehicle}
-                onChange={(e) => setEditVehicle(e.target.value)}
-                className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
-              />
+            <div className="p-3.5 bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl space-y-3">
+              <div className="text-xs font-bold text-[#121619]">بيانات المركبة والهوية</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="prof-vehicle" className="block text-xs font-semibold text-[#121619] mb-1">
+                    وسيلة التوصيل
+                  </label>
+                  <input
+                    id="prof-vehicle"
+                    type="text"
+                    value={editVehicle}
+                    onChange={(e) => setEditVehicle(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prof-plate" className="block text-xs font-semibold text-[#121619] mb-1">
+                    رقم لوحة المركبة
+                  </label>
+                  <input
+                    id="prof-plate"
+                    type="text"
+                    value={editVehiclePlate}
+                    onChange={(e) => setEditVehiclePlate(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prof-driver-id" className="block text-xs font-semibold text-[#121619] mb-1">
+                    رقم البطاقة الشخصية
+                  </label>
+                  <input
+                    id="prof-driver-id"
+                    type="text"
+                    value={editNationalIdNumber}
+                    onChange={(e) => setEditNationalIdNumber(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prof-license" className="block text-xs font-semibold text-[#121619] mb-1">
+                    رقم رخصة القيادة
+                  </label>
+                  <input
+                    id="prof-license"
+                    type="text"
+                    value={editDrivingLicense}
+                    onChange={(e) => setEditDrivingLicense(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="prof-vehicle-model" className="block text-xs font-semibold text-[#121619] mb-1">
+                    الموديل واللون
+                  </label>
+                  <input
+                    id="prof-vehicle-model"
+                    type="text"
+                    value={editVehicleModel}
+                    onChange={(e) => setEditVehicleModel(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                  />
+                </div>
+              </div>
             </div>
           )}
 
           {currentUser.role === 'craftsman' && (
-            <div>
-              <label
-                htmlFor="prof-spec"
-                className="block text-xs font-semibold text-[#121619] mb-1"
-              >
-                التخصص المهني
-              </label>
-              <input
-                id="prof-spec"
-                type="text"
-                value={editSpecialty}
-                onChange={(e) => setEditSpecialty(e.target.value)}
-                className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
-              />
+            <div className="p-3.5 bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl space-y-3">
+              <div className="text-xs font-bold text-[#121619]">بيانات المهنة والورشة</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="prof-spec" className="block text-xs font-semibold text-[#121619] mb-1">
+                    التخصص المهني
+                  </label>
+                  <input
+                    id="prof-spec"
+                    type="text"
+                    value={editSpecialty}
+                    onChange={(e) => setEditSpecialty(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prof-workshop" className="block text-xs font-semibold text-[#121619] mb-1">
+                    اسم الورشة / المركز
+                  </label>
+                  <input
+                    id="prof-workshop"
+                    type="text"
+                    value={editWorkshopName}
+                    onChange={(e) => setEditWorkshopName(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prof-craft-exp" className="block text-xs font-semibold text-[#121619] mb-1">
+                    سنوات الخبرة
+                  </label>
+                  <input
+                    id="prof-craft-exp"
+                    type="number"
+                    min={0}
+                    max={60}
+                    value={editCraftExpYears}
+                    onChange={(e) => setEditCraftExpYears(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prof-craft-warranty" className="block text-xs font-semibold text-[#121619] mb-1">
+                    ضمان العمل (بالأيام)
+                  </label>
+                  <input
+                    id="prof-craft-warranty"
+                    type="number"
+                    min={0}
+                    max={365}
+                    value={editCraftWarranty}
+                    onChange={(e) => setEditCraftWarranty(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prof-craft-hours" className="block text-xs font-semibold text-[#121619] mb-1">
+                    أوقات العمل
+                  </label>
+                  <input
+                    id="prof-craft-hours"
+                    type="text"
+                    value={editCraftHours}
+                    onChange={(e) => setEditCraftHours(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prof-craft-id" className="block text-xs font-semibold text-[#121619] mb-1">
+                    رقم البطاقة الشخصية
+                  </label>
+                  <input
+                    id="prof-craft-id"
+                    type="text"
+                    value={editNationalIdNumber}
+                    onChange={(e) => setEditNationalIdNumber(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                  />
+                </div>
+                <label className="sm:col-span-2 flex items-center gap-2 text-xs font-semibold text-[#121619] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editCraftEmergency}
+                    onChange={(e) => setEditCraftEmergency(e.target.checked)}
+                    className="w-4 h-4 accent-[#0E7C5B]"
+                  />
+                  <span>أستقبل طلبات الصيانة العاجلة والطوارئ</span>
+                </label>
+              </div>
+              <div>
+                <label htmlFor="prof-craft-bio" className="block text-xs font-semibold text-[#121619] mb-1">
+                  وصف الخدمات ومناطق التغطية
+                </label>
+                <textarea
+                  id="prof-craft-bio"
+                  rows={2}
+                  value={editCraftBio}
+                  onChange={(e) => setEditCraftBio(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                />
+              </div>
+            </div>
+          )}
+
+          {isMedicalRole(currentUser.role) && (
+            <div className="p-3.5 bg-[#0E7C5B]/5 border border-[#0E7C5B]/25 rounded-xl space-y-3">
+              <div className="text-xs font-bold text-[#0B6449]">بيانات المنشأة الطبية</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="prof-med-phone" className="block text-xs font-semibold text-[#121619] mb-1">
+                    هاتف المنشأة / الطوارئ
+                  </label>
+                  <input
+                    id="prof-med-phone"
+                    type="tel"
+                    value={editMedPhone}
+                    onChange={(e) => setEditMedPhone(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prof-med-hours" className="block text-xs font-semibold text-[#121619] mb-1">
+                    أوقات الدوام
+                  </label>
+                  <input
+                    id="prof-med-hours"
+                    type="text"
+                    value={editMedHours}
+                    onChange={(e) => setEditMedHours(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="prof-med-specs" className="block text-xs font-semibold text-[#121619] mb-1">
+                    التخصصات / الأقسام أو أصناف الجملة
+                  </label>
+                  <input
+                    id="prof-med-specs"
+                    type="text"
+                    value={editMedSpecialties}
+                    onChange={(e) => setEditMedSpecialties(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[44px] text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                  />
+                </div>
+                {currentUser.role !== 'medical_wholesaler' && (
+                  <label className="sm:col-span-2 flex items-center gap-2 text-xs font-semibold text-[#0B6449] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editMedEmergency}
+                      onChange={(e) => setEditMedEmergency(e.target.checked)}
+                      className="w-4 h-4 accent-[#0E7C5B]"
+                    />
+                    <span>خدمة طوارئ / مناوبة 24 ساعة</span>
+                  </label>
+                )}
+              </div>
             </div>
           )}
 

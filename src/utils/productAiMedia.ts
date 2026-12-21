@@ -169,7 +169,7 @@ export function resolveImageModelForQuality(
 
 export function isValidGeneratedMediaFilename(filename: unknown): filename is string {
   if (typeof filename !== 'string') return false;
-  return /^[a-zA-Z0-9_-]{8,96}\.(png|jpg|jpeg|webp|svg|mp4)$/.test(filename);
+  return /^[a-zA-Z0-9_-]{8,96}\.(png|jpg|jpeg|webp|svg|mp4|pdf)$/.test(filename);
 }
 
 export function extractLocalGeneratedMediaFilename(rawUrl: unknown): string | null {
@@ -181,11 +181,12 @@ export function extractLocalGeneratedMediaFilename(rawUrl: unknown): string | nu
   return isValidGeneratedMediaFilename(candidate) ? candidate : null;
 }
 
-export function extensionFromMimeType(mime: string): 'png' | 'jpg' | 'webp' | 'svg' | 'mp4' {
+export function extensionFromMimeType(mime: string): 'png' | 'jpg' | 'webp' | 'svg' | 'mp4' | 'pdf' {
   const lower = mime.trim().toLowerCase();
   if (lower === 'image/jpeg' || lower === 'image/jpg') return 'jpg';
   if (lower === 'image/webp') return 'webp';
   if (lower === 'image/svg+xml') return 'svg';
+  if (lower === 'application/pdf') return 'pdf';
   if (lower.startsWith('video/')) return 'mp4';
   return 'png';
 }
@@ -195,6 +196,7 @@ export function mimeTypeFromFilename(filename: string): string {
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
   if (lower.endsWith('.webp')) return 'image/webp';
   if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.pdf')) return 'application/pdf';
   if (lower.endsWith('.mp4')) return 'video/mp4';
   return 'image/png';
 }

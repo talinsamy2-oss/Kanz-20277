@@ -100,6 +100,8 @@ interface KanzAICompanionProps {
   onOpenAuth: () => void;
   onSelectMatch: (item: AiMatchedItem) => void;
   onNavigateSection?: (section: AppSection) => void;
+  activeAdminTab?: string;
+  onNavigateAdminTab?: (tabId: string) => void;
   onInspectOrder?: (orderId: string) => void;
   onOpenFullStudio?: () => void;
   appShellMode?: string;
@@ -294,6 +296,8 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
   onOpenAuth,
   onSelectMatch,
   onNavigateSection,
+  activeAdminTab,
+  onNavigateAdminTab,
   onInspectOrder,
   onOpenFullStudio,
   appShellMode,
@@ -841,6 +845,11 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
     return (
       <LiveAssistantPanel
         currentUser={effectiveUser}
+        activeScreen={activeScreen}
+        activeAdminTab={activeAdminTab}
+        dockSide={dockSide}
+        easyMode={easyMode}
+        appShellMode={appShellMode}
         governorates={governorates}
         config={effectiveLiveConfig}
         activeCurrency={activeCurrency}
@@ -850,6 +859,9 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
         onSelectMatch={onSelectMatch}
         onNavigateSection={(sec) => {
           onNavigateSection?.(sec);
+        }}
+        onNavigateAdminTab={(tabId) => {
+          onNavigateAdminTab?.(tabId);
         }}
         onCloseDrawer={() => setLiveOpen(false)}
       />

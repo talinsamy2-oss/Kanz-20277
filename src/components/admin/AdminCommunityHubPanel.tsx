@@ -10,8 +10,11 @@ import {
   PauseCircle,
   PlayCircle,
   RefreshCw,
+  Save,
   Search,
+  Settings2,
   ShieldCheck,
+  Sparkles,
   Stethoscope,
   Trash2,
   XCircle,
@@ -20,9 +23,12 @@ import { getAuthBearerHeaders } from '../../services/localAppStorage';
 import {
   APPOINTMENT_SLOT_LABELS,
   APPOINTMENT_STATUS_LABELS,
+  DEFAULT_JOBS_SECTION_CONFIG,
   HEALTHCARE_TYPE_LABELS,
+  JOB_APPROVAL_STATUS_LABELS,
   JOB_APP_STATUS_LABELS,
   JOB_CATEGORY_LABELS,
+  JOB_PAYMENT_STATUS_LABELS,
   JOB_STATUS_LABELS,
   JOB_WORK_TYPE_LABELS,
   type AppointmentStatus,
@@ -30,8 +36,11 @@ import {
   type HealthcareFacility,
   type JobApplication,
   type JobApplicationStatus,
+  type JobApprovalStatus,
   type JobListing,
+  type JobPaymentStatus,
   type JobStatus,
+  type JobsSectionConfig,
 } from '../../utils/communityHubEngine';
 import {
   MEDICAL_ROLE_LABELS,
@@ -99,13 +108,24 @@ export const AdminCommunityHubPanel: React.FC = () => {
   const [appointments, setAppointments] = useState<HealthcareAppointment[]>([]);
   const [jobs, setJobs] = useState<JobListing[]>([]);
   const [applications, setApplications] = useState<JobApplication[]>([]);
+  const [jobsConfig, setJobsConfig] = useState<JobsSectionConfig>(DEFAULT_JOBS_SECTION_CONFIG);
+  const [jobsStats, setJobsStats] = useState<{
+    total: number;
+    active: number;
+    pendingReview: number;
+    expired: number;
+    featured: number;
+    totalRevenueYer: number;
+    totalApplicants: number;
+  } | null>(null);
+  const [savingConfig, setSavingConfig] = useState(false);
 
   const fetchAll = useCallback(async () => {
     setLoading(true);
     setErrorMsg('');
     const headers = getAuthBearerHeaders();
     try {
-      const [subsRes, facRes, apptRes, jobsRes, appsRes] = await Promise.all([
+      const [subsRes, facRes, apptRes, jobsRes, appsRes, statsRes] = await Promise.all([
         fetch('/api/admin/medical/subscriptions', {
           credentials: 'include',
           headers,
@@ -118,7 +138,7 @@ export const AdminCommunityHubPanel: React.FC = () => {
           credentials: 'include',
           headers,
         }),
-        fetch('/api/jobs', {
+        fetch('/api/jobs?includeAll=true', {
           credentials: 'include',
           headers,
         }),
@@ -126,14 +146,19 @@ export const AdminCommunityHubPanel: React.FC = () => {
           credentials: 'include',
           headers,
         }),
+        fetch('/api/admin/jobs/stats', {
+          credentials: 'include',
+          headers,
+        }),
       ]);
 
-      const [subsData, facData, apptData, jobsData, appsData] = await Promise.all([
+      const [subsData, facData, apptData, jobsData, appsData, statsData] = await Promise.all([
         subsRes.json().catch(() => null),
         facRes.json().catch(() => null),
         apptRes.json().catch(() => null),
         jobsRes.json().catch(() => null),
         appsRes.json().catch(() => null),
+        statsRes.json().catch(() => null),
       ]);
 
       if (subsRes.ok && Array.isArray(subsData?.subscriptions)) {
@@ -148,8 +173,15 @@ export const AdminCommunityHubPanel: React.FC = () => {
       if (jobsRes.ok && Array.isArray(jobsData?.jobs)) {
         setJobs(jobsData.jobs);
       }
+      if (jobsData?.config) {
+        setJobsConfig(jobsData.config);
+      }
       if (appsRes.ok && Array.isArray(appsData?.applications)) {
         setApplications(appsData.applications);
+      }
+      if (statsRes.ok && statsData?.stats) {
+        setJobsStats(statsData.stats);
+        if (statsData.config) setJobsConfig(statsData.config);
       }
 
       if (!subsRes.ok && !facRes.ok && !apptRes.ok && !jobsRes.ok && !appsRes.ok) {
@@ -255,9 +287,42 @@ export const AdminCommunityHubPanel: React.FC = () => {
     }
   };
 
+  const handleSaveJobsConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingConfig(true);
+    setErrorMsg('');
+    try {
+      const res = await fetch('/api/admin/jobs/config', {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: getAuthBearerHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(jobsConfig),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setErrorMsg(data?.error || 'تعذر حفظ إعدادات قسم الوظائف.');
+        return;
+      }
+      if (data?.config) setJobsConfig(data.config);
+      showSuccess('تم حفظ إعدادات رسوم ومدة عرض الوظائف بنجاح.');
+    } catch {
+      setErrorMsg('تعذر الاتصال بالخادم لحفظ الإعدادات.');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
   const handleUpdateJob = async (
     job: JobListing,
-    patch: { status?: JobStatus; verified?: boolean }
+    patch: {
+      status?: JobStatus;
+      verified?: boolean;
+      featured?: boolean;
+      approvalStatus?: JobApprovalStatus;
+      paymentStatus?: JobPaymentStatus;
+      extendDays?: number;
+      adminNote?: string;
+    }
   ) => {
     setBusyId(job.id);
     setErrorMsg('');
@@ -730,14 +795,19 @@ export const AdminCommunityHubPanel: React.FC = () => {
                                     >
                                       تحميل ملف PDF للمعاينة
                                     </a>
-                                  ) : (
-                                    <a href={ref} target="_blank" rel="noreferrer">
+                                  ) : /^https?:\/\//i.test(ref) || /^data:image\//i.test(ref) ? (
+                                    <a href={ref} target="_blank" rel="noopener noreferrer">
                                       <img
                                         src={ref}
                                         alt={req.label}
+                                        referrerPolicy="no-referrer"
                                         className="w-full h-28 object-cover rounded-lg border border-[#D1CEC5]"
                                       />
                                     </a>
+                                  ) : (
+                                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-center text-[11px] font-semibold text-amber-800">
+                                      رابط مرفق غير صالح
+                                    </div>
                                   )
                                 ) : (
                                   <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-center text-[11px] font-semibold text-red-700">
@@ -949,7 +1019,208 @@ export const AdminCommunityHubPanel: React.FC = () => {
 
           {/* SUB-TAB 3: JOBS */}
           {subTab === 'jobs' && (
-            <div className="space-y-3">
+            <div className="space-y-4">
+              {/* Jobs Stats Strip */}
+              {jobsStats && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                  <div className="rounded-xl bg-white border border-[#E2DFD7] p-3">
+                    <div className="text-[#6B7280]">إجمالي الإعلانات</div>
+                    <div className="text-lg font-extrabold text-[#121619] font-mono-num">{jobsStats.total}</div>
+                  </div>
+                  <div className="rounded-xl bg-white border border-[#E2DFD7] p-3">
+                    <div className="text-[#6B7280]">نشطة حالياً</div>
+                    <div className="text-lg font-extrabold text-[#0E7C5B] font-mono-num">{jobsStats.active}</div>
+                  </div>
+                  <div className="rounded-xl bg-white border border-[#E2DFD7] p-3">
+                    <div className="text-[#6B7280]">بانتظار المراجعة</div>
+                    <div className="text-lg font-extrabold text-amber-700 font-mono-num">{jobsStats.pendingReview}</div>
+                  </div>
+                  <div className="rounded-xl bg-white border border-[#E2DFD7] p-3">
+                    <div className="text-[#6B7280]">منتهية</div>
+                    <div className="text-lg font-extrabold text-rose-700 font-mono-num">{jobsStats.expired}</div>
+                  </div>
+                  <div className="rounded-xl bg-white border border-[#E2DFD7] p-3">
+                    <div className="text-[#6B7280]">إعلانات مميزة</div>
+                    <div className="text-lg font-extrabold text-[#B45309] font-mono-num">{jobsStats.featured}</div>
+                  </div>
+                  <div className="rounded-xl bg-[#121619] text-white border border-[#272D33] p-3">
+                    <div className="text-[#CBD5E1]">إيرادات النشر</div>
+                    <div className="text-sm font-extrabold text-[#D4A459] font-mono-num mt-0.5">
+                      {formatYER(jobsStats.totalRevenueYer)}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Jobs Section Settings Form */}
+              <form
+                onSubmit={handleSaveJobsConfig}
+                className="bg-white border border-[#E2DFD7] rounded-2xl p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F0EDE6] pb-2.5">
+                  <div className="flex items-center gap-2 text-sm font-extrabold text-[#121619]">
+                    <Settings2 className="w-4 h-4 text-[#0E7C5B]" />
+                    <span>إعدادات قسم الوظائف (الرسوم، مدة العرض، والموافقة)</span>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingConfig}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingConfig ? 'جاري الحفظ...' : 'حفظ الإعدادات'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <div>
+                    <label className="block font-bold mb-1 text-[#374151]">رسوم نشر الوظيفة (ر.ي)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={jobsConfig.postingFeeYer}
+                      onChange={(e) =>
+                        setJobsConfig((prev) => ({
+                          ...prev,
+                          postingFeeYer: Math.max(0, Number(e.target.value || 0)),
+                        }))
+                      }
+                      className="w-full min-h-[40px] px-3 rounded-lg border border-[#D1CEC5] font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1 text-[#374151]">رسوم التمييز بالأعلى (ر.ي)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={jobsConfig.featuredFeeYer}
+                      onChange={(e) =>
+                        setJobsConfig((prev) => ({
+                          ...prev,
+                          featuredFeeYer: Math.max(0, Number(e.target.value || 0)),
+                        }))
+                      }
+                      className="w-full min-h-[40px] px-3 rounded-lg border border-[#D1CEC5] font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1 text-[#374151]">المدة الافتراضية (أيام)</label>
+                    <select
+                      value={jobsConfig.defaultDurationDays}
+                      onChange={(e) =>
+                        setJobsConfig((prev) => ({
+                          ...prev,
+                          defaultDurationDays: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full min-h-[40px] px-3 rounded-lg border border-[#D1CEC5] bg-white font-bold"
+                    >
+                      {jobsConfig.allowedDurationsDays.map((d) => (
+                        <option key={d} value={d}>
+                          {d} يوم
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1 text-[#374151]">المدد المسموحة للمعلنين</label>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {[7, 14, 30, 60, 90].map((d) => {
+                        const checked = jobsConfig.allowedDurationsDays.includes(d);
+                        return (
+                          <label
+                            key={d}
+                            className={`px-2 py-1 rounded-md border text-[11px] font-bold cursor-pointer ${
+                              checked
+                                ? 'bg-[#121619] text-white border-[#121619]'
+                                : 'bg-[#F7F6F2] text-[#374151] border-[#D1CEC5]'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="sr-only"
+                              checked={checked}
+                              onChange={() => {
+                                setJobsConfig((prev) => {
+                                  const nextAllowed = checked
+                                    ? prev.allowedDurationsDays.filter((x) => x !== d)
+                                    : [...prev.allowedDurationsDays, d].sort((a, b) => a - b);
+                                  if (nextAllowed.length === 0) return prev;
+                                  return {
+                                    ...prev,
+                                    allowedDurationsDays: nextAllowed,
+                                    defaultDurationDays: nextAllowed.includes(prev.defaultDurationDays)
+                                      ? prev.defaultDurationDays
+                                      : nextAllowed[0],
+                                  };
+                                });
+                              }}
+                            />
+                            {d}ي
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-semibold text-[#121619]">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={jobsConfig.enabled}
+                      onChange={(e) => setJobsConfig((p) => ({ ...p, enabled: e.target.checked }))}
+                      className="w-4 h-4 accent-[#0E7C5B]"
+                    />
+                    <span>تفعيل نشر الوظائف</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={jobsConfig.requireAdminApproval}
+                      onChange={(e) =>
+                        setJobsConfig((p) => ({ ...p, requireAdminApproval: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-[#0E7C5B]"
+                    />
+                    <span>يتطلب موافقة الإدارة قبل النشر</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={jobsConfig.allowWalletPayment}
+                      onChange={(e) =>
+                        setJobsConfig((p) => ({ ...p, allowWalletPayment: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-[#0E7C5B]"
+                    />
+                    <span>السماح بالدفع من المحفظة</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={jobsConfig.allowManualTransferRef}
+                      onChange={(e) =>
+                        setJobsConfig((p) => ({ ...p, allowManualTransferRef: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-[#0E7C5B]"
+                    />
+                    <span>السماح بالسداد عبر رقم حوالة</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={jobsConfig.allowFreeForAdmins}
+                      onChange={(e) =>
+                        setJobsConfig((p) => ({ ...p, allowFreeForAdmins: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-[#0E7C5B]"
+                    />
+                    <span>إعفاء حساب الإدارة من الرسوم</span>
+                  </label>
+                </div>
+              </form>
+
               {filteredJobs.length === 0 ? (
                 <div className="bg-white border border-[#E2DFD7] rounded-2xl p-8 text-center text-xs text-[#6B7280]">
                   لا توجد إعلانات وظائف مطابقة لخيارات البحث.
@@ -962,11 +1233,23 @@ export const AdminCommunityHubPanel: React.FC = () => {
                   return (
                     <div
                       key={job.id}
-                      className="bg-white border border-[#E2DFD7] rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                      className={`bg-white border rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                        job.approvalStatus === 'pending_review'
+                          ? 'border-amber-300 bg-amber-50/30'
+                          : job.isExpired
+                            ? 'border-rose-200 bg-rose-50/20'
+                            : 'border-[#E2DFD7]'
+                      }`}
                     >
                       <div className="space-y-1.5 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-bold text-sm text-[#121619]">{job.title}</span>
+                          {job.featured && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold bg-[#FEF3C7] text-[#92400E] border border-[#FCD34D]">
+                              <Sparkles className="w-3 h-3" />
+                              مميزة
+                            </span>
+                          )}
                           <span className="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-[#F7F6F2] text-[#374151] border border-[#E2DFD7]">
                             {JOB_CATEGORY_LABELS[job.category]}
                           </span>
@@ -980,30 +1263,114 @@ export const AdminCommunityHubPanel: React.FC = () => {
                             </span>
                           )}
                           <span
-                            className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold ${
-                              job.status === 'open'
-                                ? 'bg-[#0E7C5B]/10 text-[#0B6449]'
-                                : job.status === 'paused'
-                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                  : 'bg-red-50 text-red-700 border border-red-200'
+                            className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold border ${
+                              job.approvalStatus === 'pending_review'
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : job.approvalStatus === 'rejected'
+                                  ? 'bg-red-50 text-red-700 border-red-200'
+                                  : 'bg-[#0E7C5B]/10 text-[#0B6449] border-[#0E7C5B]/20'
                             }`}
                           >
-                            {JOB_STATUS_LABELS[job.status]}
+                            {JOB_APPROVAL_STATUS_LABELS[job.approvalStatus || 'approved']}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold ${
+                              job.isExpired
+                                ? 'bg-red-100 text-red-800'
+                                : job.status === 'open'
+                                  ? 'bg-[#0E7C5B]/10 text-[#0B6449]'
+                                  : job.status === 'paused'
+                                    ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                    : 'bg-red-50 text-red-700 border border-red-200'
+                            }`}
+                          >
+                            {job.isExpired ? 'منتهي الصلاحية' : JOB_STATUS_LABELS[job.status]}
                           </span>
                         </div>
                         <div className="text-xs text-[#6B7280] flex flex-wrap gap-x-3 gap-y-1">
                           <span>{job.companyName}</span>
                           <span>{job.governorate}</span>
                           <span className="font-mono-num">{job.applicantsCount} متقدم</span>
+                          <span className="font-mono-num">
+                            الانتهاء: {(job.expiresAt || job.deadline || '').slice(0, 10) || 'غير محدد'}
+                          </span>
+                          <span>
+                            الدفع: <strong>{JOB_PAYMENT_STATUS_LABELS[job.paymentStatus || 'free']}</strong>
+                            {typeof job.totalFeeYer === 'number' && job.totalFeeYer > 0
+                              ? ` (${formatYER(job.totalFeeYer)})`
+                              : ''}
+                          </span>
+                          {job.paymentRef && (
+                            <span className="font-mono-num text-[#121619]">
+                              مرجع: {job.paymentRef}
+                            </span>
+                          )}
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {job.approvalStatus === 'pending_review' && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                handleUpdateJob(job, {
+                                  approvalStatus: 'approved',
+                                  paymentStatus:
+                                    job.paymentStatus === 'pending_transfer'
+                                      ? 'verified'
+                                      : job.paymentStatus,
+                                  status: 'open',
+                                })
+                              }
+                              className="min-h-[36px] px-3 rounded-xl text-xs font-bold bg-[#0E7C5B] text-white cursor-pointer disabled:opacity-60 inline-flex items-center gap-1"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>اعتماد ونشر</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                handleUpdateJob(job, {
+                                  approvalStatus: 'rejected',
+                                  status: 'closed',
+                                })
+                              }
+                              className="min-h-[36px] px-3 rounded-xl text-xs font-bold border border-red-200 bg-red-50 text-red-700 cursor-pointer disabled:opacity-60 inline-flex items-center gap-1"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              <span>رفض</span>
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleUpdateJob(job, { featured: !job.featured })}
+                          className={`min-h-[36px] px-2.5 rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-60 inline-flex items-center gap-1 ${
+                            job.featured
+                              ? 'bg-[#FEF3C7] border-[#FCD34D] text-[#92400E]'
+                              : 'bg-white border-[#E2DFD7] text-[#121619]'
+                          }`}
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>{job.featured ? 'إلغاء التمييز' : 'تمييز'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleUpdateJob(job, { extendDays: 14, status: 'open' })}
+                          className="min-h-[36px] px-2.5 rounded-xl text-xs font-semibold border border-[#E2DFD7] bg-white hover:bg-[#F7F6F2] text-[#121619] cursor-pointer disabled:opacity-60"
+                        >
+                          +14 يوم
+                        </button>
                         <button
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleUpdateJob(job, { verified: !job.verified })}
-                          className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5 ${
+                          className={`min-h-[36px] px-2.5 rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-60 inline-flex items-center gap-1 ${
                             job.verified
                               ? 'bg-[#0E7C5B]/10 border-[#0E7C5B]/30 text-[#0B6449]'
                               : 'bg-white border-[#E2DFD7] text-[#121619] hover:bg-[#F7F6F2]'
@@ -1017,20 +1384,20 @@ export const AdminCommunityHubPanel: React.FC = () => {
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleUpdateJob(job, { status: 'paused' })}
-                            className="min-h-[38px] px-3 rounded-xl text-xs font-semibold border border-amber-200 bg-amber-50 text-amber-800 cursor-pointer disabled:opacity-60 inline-flex items-center gap-1"
+                            className="min-h-[36px] px-2.5 rounded-xl text-xs font-semibold border border-amber-200 bg-amber-50 text-amber-800 cursor-pointer disabled:opacity-60 inline-flex items-center gap-1"
                           >
                             <PauseCircle className="w-3.5 h-3.5" />
-                            <span>إيقاف مؤقت</span>
+                            <span>إيقاف</span>
                           </button>
                         ) : (
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleUpdateJob(job, { status: 'open' })}
-                            className="min-h-[38px] px-3 rounded-xl text-xs font-semibold border border-[#0E7C5B]/30 bg-[#0E7C5B]/10 text-[#0B6449] cursor-pointer disabled:opacity-60 inline-flex items-center gap-1"
+                            className="min-h-[36px] px-2.5 rounded-xl text-xs font-semibold border border-[#0E7C5B]/30 bg-[#0E7C5B]/10 text-[#0B6449] cursor-pointer disabled:opacity-60 inline-flex items-center gap-1"
                           >
                             <PlayCircle className="w-3.5 h-3.5" />
-                            <span>إعادة الفتح</span>
+                            <span>فتح</span>
                           </button>
                         )}
                         {job.status !== 'closed' && (
@@ -1038,7 +1405,7 @@ export const AdminCommunityHubPanel: React.FC = () => {
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleUpdateJob(job, { status: 'closed' })}
-                            className="min-h-[38px] px-3 rounded-xl text-xs font-semibold border border-[#E2DFD7] bg-white hover:bg-[#F7F6F2] text-[#374151] cursor-pointer disabled:opacity-60"
+                            className="min-h-[36px] px-2.5 rounded-xl text-xs font-semibold border border-[#E2DFD7] bg-white hover:bg-[#F7F6F2] text-[#374151] cursor-pointer disabled:opacity-60"
                           >
                             إغلاق
                           </button>

@@ -4,6 +4,7 @@ import {
   base64ToPcm16Float32,
   classifyLiveVoiceError,
   computeLiveWorkflowStage,
+  extractNavigationTarget,
   formatLiveDraftSummaryArabic,
   mapLiveOrderStatusArabic,
   normalizeArabicDigits,
@@ -168,3 +169,58 @@ test('classifyLiveVoiceError, resolveLiveMicrophoneMode, and sanitizeBase64Audio
     assert.equal(okAudio.data, validPayload);
   }
 });
+
+test('extractNavigationTarget and parseLiveCommandToActionIntent cover healthcare, jobs, nearby, admin tabs, dev notes, and Sovereign Q&A', () => {
+  assert.equal(extractNavigationTarget('افتح قسم المستشفيات والعيادات'), 'healthcare');
+  assert.equal(extractNavigationTarget('خذني إلى بوابة الوظائف الشاغرة'), 'jobs');
+  assert.equal(extractNavigationTarget('افتح كنز أعمال والفواتير'), 'business');
+  assert.equal(extractNavigationTarget('افتح لوحة المركز الطبي'), 'medical');
+  assert.equal(extractNavigationTarget('افتح لوحة الإدارة'), 'admin');
+
+  assert.equal(
+    parseLiveCommandToActionIntent('أريد البحث عن مستشفى أو عيادة أسنان').kind,
+    'search_healthcare'
+  );
+  assert.equal(
+    parseLiveCommandToActionIntent('هل توجد وظيفة محاسب شاغرة').kind,
+    'search_jobs'
+  );
+  assert.equal(
+    parseLiveCommandToActionIntent('ابحث عن متاجر قريبة مني على الخريطة').kind,
+    'find_nearby'
+  );
+  assert.equal(
+    parseLiveCommandToActionIntent('كم 50 دولار بالريال اليمني').kind,
+    'ask_knowledge'
+  );
+  assert.equal(
+    parseLiveCommandToActionIntent('1200 * 3').kind,
+    'ask_knowledge'
+  );
+  assert.equal(
+    parseLiveCommandToActionIntent('ما هي سياسة فحص الصندوق 24 ساعة؟').kind,
+    'ask_knowledge'
+  );
+  assert.equal(
+    parseLiveCommandToActionIntent('أعطني ملخص لوحة التحكم والموافقات المعلقة').kind,
+    'admin_overview'
+  );
+  assert.equal(
+    parseLiveCommandToActionIntent('سجل ملاحظة تطوير لتحسين عرض الجوال').kind,
+    'record_dev_note'
+  );
+  assert.equal(
+    parseLiveCommandToActionIntent('اعرض ملاحظات التطوير المفتوحة').kind,
+    'list_dev_notes'
+  );
+  const adminNav = parseLiveCommandToActionIntent('افتح النزاعات والتحكيم');
+  assert.equal(adminNav.kind, 'navigate_section');
+  assert.equal(adminNav.navigationSection, 'admin');
+  assert.equal(adminNav.adminTab, 'disputes');
+
+  const notesTabNav = parseLiveCommandToActionIntent('افتح ملاحظات التطوير');
+  assert.equal(notesTabNav.kind, 'navigate_section');
+  assert.equal(notesTabNav.navigationSection, 'admin');
+  assert.equal(notesTabNav.adminTab, 'dev_notes');
+});
+

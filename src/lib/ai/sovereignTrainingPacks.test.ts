@@ -6,10 +6,18 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createPlatformApp } from '../../../server/app';
 import { hashPassword } from '../../../server/security';
-import { runSovereignLocalAssistant } from '../../../server/sovereignAiEngine';
 import {
+  dismissSovereignKnowledgeGap,
+  evaluateSovereignModelAccuracy,
+  listSovereignKnowledgeGaps,
+  recordSovereignKnowledgeGap,
+  runSovereignLocalAssistant,
+} from '../../../server/sovereignAiEngine';
+import {
+  explainTextRelevance,
   mergeTrainedRulesBatch,
   sanitizeSovereignTrainingInput,
+  validateImportedTrainingEntries,
   type SovereignTrainingEntry,
 } from './sovereignNlpCore';
 import {
@@ -388,6 +396,235 @@ test('HTTP Integration: pre-seeded training pack, CRUD (GET/POST/PATCH/DELETE), 
     });
   }
 });
+
+test('explainTextRelevance, validateImportedTrainingEntries, and evaluateSovereignModelAccuracy work accurately', () => {
+  const exp = explainTextRelevance(
+    'مستشفى عيادة أسنان في صنعاء',
+    'دليل المستشفيات والعيادات والمراكز الطبية في صنعاء مع الحجز المباشر',
+    ['مستشفى', 'عيادة', 'حجز طبي']
+  );
+  assert.ok(exp.score > 0);
+  assert.ok(exp.confidencePercent >= 40 && exp.confidencePercent <= 99);
+  assert.ok(exp.matchedKeywords.length >= 1);
+
+  const importCheck = validateImportedTrainingEntries({
+    schemaVersion: 1,
+    entries: [
+      {
+        domain: 'storefront',
+        questionOrPrompt: 'كيف أحجز موعداً في عيادة؟',
+        triggerKeywords: ['عيادة', 'حجز طبي'],
+        answerTemplate: 'افتح قسم الرعاية الصحية ثم اضغط حجز موعد.',
+        priority: 88,
+      },
+      {
+        domain: 'storefront',
+        questionOrPrompt: '', // Invalid
+        answerTemplate: '',
+      },
+    ],
+  });
+  assert.equal(importCheck.entries.length, 1);
+  assert.equal(importCheck.rejectedCount, 1);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanz-sov-eval-'));
+  try {
+    const { db } = createPlatformApp({
+      dbFilePath: path.join(tmpDir, 'db.json'),
+      mediaDir: path.join(tmpDir, 'media'),
+      sessionSecret: 'test-secret-key-32-chars-minimum!!',
+      disableRateLimit: true,
+    });
+    const admin = db.users.find((u) => u.role === 'admin')!;
+    const summary = evaluateSovereignModelAccuracy({
+      db,
+      actor: admin,
+      communitySnapshot: { facilities: [], jobs: [] },
+    });
+    assert.ok(summary.totalCases >= 10);
+    assert.ok(summary.avgLatencyMs >= 0);
+    assert.ok(summary.passRatePercent >= 80, `Expected passRatePercent >= 80, got ${summary.passRatePercent}%`);
+    assert.equal(summary.results.length, summary.totalCases);
+
+    // Ensure knowledge gap queue deduplicates and rejects private tracking codes / phone numbers
+    const privateSkipped = recordSovereignKnowledgeGap({
+      query: 'تتبع طلبي KNZ-999999 ورقمي 777123456',
+      domain: 'storefront',
+      source: 'low_confidence',
+      confidencePercent: 18,
+    });
+    assert.equal(privateSkipped, null);
+
+    const uniqueQuery = `استفسار اختباري فريد ${Date.now()}`;
+    const g1 = recordSovereignKnowledgeGap({
+      query: uniqueQuery,
+      domain: 'storefront',
+      source: 'kanz_live',
+      confidencePercent: 20,
+      replyPreview: 'رد أولي',
+    });
+    assert.ok(g1);
+    const g2 = recordSovereignKnowledgeGap({
+      query: uniqueQuery,
+      domain: 'storefront',
+      source: 'kanz_live',
+      confidencePercent: 25,
+    });
+    assert.ok(g2);
+    assert.equal(g2.id, g1.id);
+    assert.ok(g2.occurrences >= 2);
+    assert.ok(listSovereignKnowledgeGaps().some((g) => g.id === g1.id));
+    dismissSovereignKnowledgeGap(g1.id);
+    assert.equal(listSovereignKnowledgeGaps().some((g) => g.id === g1.id), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('HTTP Integration: Sovereign export, import, evaluate, and knowledge gaps endpoints enforce RBAC', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanz-sov-v2-http-'));
+  const { app, db } = createPlatformApp({
+    dbFilePath: path.join(tmpDir, 'db.json'),
+    mediaDir: path.join(tmpDir, 'media'),
+    sessionSecret: 'test-secret-key-32-chars-minimum!!',
+    disableRateLimit: true,
+  });
+
+  const admin = db.users.find((u) => u.role === 'admin')!;
+  admin.passwordHash = hashPassword('AdminV2#2026');
+  admin.mustResetPassword = false;
+
+  const customer = db.users.find((u) => u.role === 'customer')!;
+  customer.passwordHash = hashPassword('CustV2#2026');
+  customer.mustResetPassword = false;
+
+  const server = await new Promise<import('node:http').Server>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const addr = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  let createdGapId: string | null = null;
+
+  try {
+    const login = async (id: string, pw: string) => {
+      const r = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: id, password: pw }),
+      });
+      const j = (await r.json()) as { token: string };
+      assert.equal(r.status, 200);
+      return j.token;
+    };
+
+    const adminToken = await login(admin.phone, 'AdminV2#2026');
+    const custToken = await login(customer.phone, 'CustV2#2026');
+
+    // Customer forbidden from admin Sovereign endpoints
+    assert.equal(
+      (await fetch(`${baseUrl}/api/ai/sovereign/export`, { headers: { Authorization: `Bearer ${custToken}` } })).status,
+      403
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/ai/sovereign/gaps`, { headers: { Authorization: `Bearer ${custToken}` } })).status,
+      403
+    );
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/ai/sovereign/evaluate`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${custToken}` },
+        })
+      ).status,
+      403
+    );
+
+    // Export JSON
+    const exportRes = await fetch(`${baseUrl}/api/ai/sovereign/export`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(exportRes.status, 200);
+    const exportJson = (await exportRes.json()) as { schemaVersion: number; entries: SovereignTrainingEntry[] };
+    assert.equal(exportJson.schemaVersion, 1);
+    assert.equal(exportJson.entries.length, COMPREHENSIVE_SOVEREIGN_TRAINING_SEEDS.length);
+
+    // Import JSON (1 new + 1 duplicate)
+    const importRes = await fetch(`${baseUrl}/api/ai/sovereign/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        payload: {
+          schemaVersion: 1,
+          entries: [
+            {
+              domain: 'storefront',
+              questionOrPrompt: 'هل يوجد توصيل لمدينة المكلا في حضرموت؟',
+              triggerKeywords: ['المكلا', 'حضرموت', 'توصيل المكلا'],
+              answerTemplate: 'نعم التوصيل متاح إلى مدينة المكلا خلال 24 إلى 48 ساعة.',
+              priority: 90,
+            },
+            exportJson.entries[0],
+          ],
+        },
+        overwrite: false,
+      }),
+    });
+    assert.equal(importRes.status, 200);
+    const importJson = (await importRes.json()) as { addedCount: number; skippedCount: number };
+    assert.equal(importJson.addedCount, 1);
+    assert.equal(importJson.skippedCount, 1);
+
+    // Evaluate benchmark via HTTP
+    const evalRes = await fetch(`${baseUrl}/api/ai/sovereign/evaluate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(evalRes.status, 200);
+    const evalJson = (await evalRes.json()) as { passRatePercent: number; totalCases: number };
+    assert.ok(evalJson.totalCases >= 10);
+    assert.ok(evalJson.passRatePercent >= 80);
+
+    // Customer reports a gap from Kanz Live -> Admin views -> Admin dismisses
+    const reportRes = await fetch(`${baseUrl}/api/ai/sovereign/gaps/report`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${custToken}` },
+      body: JSON.stringify({
+        query: `هل توجد خدمة توصيل مبرد للأدوية ${Date.now()}`,
+        reply: 'لم أجد إجابة كافية',
+        domain: 'storefront',
+      }),
+    });
+    assert.equal(reportRes.status, 200);
+    const reportJson = (await reportRes.json()) as { gap?: { id: string } };
+    assert.ok(reportJson.gap?.id);
+    createdGapId = reportJson.gap.id;
+
+    const listGapsRes = await fetch(`${baseUrl}/api/ai/sovereign/gaps`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(listGapsRes.status, 200);
+    const listGapsJson = (await listGapsRes.json()) as { gaps: Array<{ id: string }> };
+    assert.ok(listGapsJson.gaps.some((g) => g.id === createdGapId));
+
+    const delGapRes = await fetch(`${baseUrl}/api/ai/sovereign/gaps/${encodeURIComponent(createdGapId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(delGapRes.status, 200);
+    createdGapId = null;
+  } finally {
+    if (createdGapId) {
+      dismissSovereignKnowledgeGap(createdGapId);
+    }
+    await new Promise<void>((resolve) => {
+      server.close(() => {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+        resolve();
+      });
+    });
+  }
+});
+
 
 test('Legacy db.json with older sov-pack-* entries auto-merges newly upgraded Sovereign AI seeds on startup', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanz-sov-upgrade-'));

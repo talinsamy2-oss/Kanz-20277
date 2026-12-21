@@ -544,7 +544,20 @@ export interface DomainAssistantResponse {
     domain: AiInterfaceDomain | 'all';
     questionOrPrompt: string;
     score: number;
+    confidencePercent?: number;
+    matchedTerms?: string[];
+    matchedKeywords?: string[];
   };
+  confidencePercent?: number;
+  topCandidates?: Array<{
+    id: string;
+    domain: AiInterfaceDomain | 'all';
+    title: string;
+    score: number;
+    confidencePercent: number;
+    matchedTerms: string[];
+    matchedKeywords: string[];
+  }>;
 }
 
 export async function invokeInterfaceAiAssistant(params: {

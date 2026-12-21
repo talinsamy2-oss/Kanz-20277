@@ -1020,7 +1020,8 @@ export function confirmDeliveryWithEscrowRelease(params: {
     | 'hospital'
     | 'clinic'
     | 'pharmacy'
-    | 'medical_wholesaler';
+    | 'medical_wholesaler'
+    | 'doctor';
   now?: string;
 }): {
   ok: boolean;

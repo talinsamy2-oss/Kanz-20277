@@ -9,6 +9,10 @@ import {
   convertFromBaseYer,
   formatCurrencyAmount,
 } from './currencyEngine';
+import {
+  parseLiveUiCommand,
+  type LiveUiActionDirective,
+} from './liveUiAgent';
 
 export type LiveConnectionState =
   | 'idle'
@@ -56,6 +60,14 @@ export type LiveTaskCategory =
   | 'accept_driver_job'
   | 'payment_reminder'
   | 'navigate_section'
+  | 'search_healthcare'
+  | 'search_jobs'
+  | 'find_nearby'
+  | 'ask_knowledge'
+  | 'admin_overview'
+  | 'record_dev_note'
+  | 'list_dev_notes'
+  | 'ui_interact'
   | 'purchase'
   | 'craft_booking'
   | 'transport_booking'
@@ -69,7 +81,11 @@ export type LiveBrowseItemKind =
   | 'store'
   | 'craftsman'
   | 'haraj'
-  | 'real_estate';
+  | 'real_estate'
+  | 'healthcare'
+  | 'job'
+  | 'dev_note'
+  | 'admin_stat';
 
 export interface LiveBrowseItem {
   kind: LiveBrowseItemKind;
@@ -82,7 +98,18 @@ export interface LiveBrowseItem {
   governorate?: string;
   rating?: number;
   badge?: string;
-  actionType: 'buy' | 'book_craft' | 'open_store' | 'open_haraj' | 'open_real_estate';
+  adminTab?: string;
+  section?: LiveNavigationTarget['section'];
+  actionType:
+    | 'buy'
+    | 'book_craft'
+    | 'open_store'
+    | 'open_haraj'
+    | 'open_real_estate'
+    | 'open_healthcare'
+    | 'open_job'
+    | 'open_admin_tab'
+    | 'open_dev_note';
 }
 
 export interface LiveBriefingItem {
@@ -115,12 +142,60 @@ export interface LiveNavigationTarget {
     | 'transport'
     | 'haraj'
     | 'real_estate'
+    | 'healthcare'
+    | 'jobs'
     | 'tracking'
     | 'craftsman'
     | 'merchant'
-    | 'driver';
+    | 'business'
+    | 'medical'
+    | 'doctor'
+    | 'driver'
+    | 'admin';
+  adminTab?: string;
   storeId?: string;
   labelAr: string;
+}
+
+export interface LiveAdminTabDescriptor {
+  id: string;
+  labelAr: string;
+  pattern: RegExp;
+}
+
+export const LIVE_ADMIN_TAB_REGISTRY: LiveAdminTabDescriptor[] = [
+  { id: 'dev_notes', labelAr: 'ملاحظات التطوير', pattern: /ملاحظات التطوير|سجل التطوير|تذاكر التطوير|dev.?notes/i },
+  { id: 'overview', labelAr: 'نظرة عامة', pattern: /نظره عامه|نظرة عامة|الرئيسيه للاداره|رئيسية الإدارة|ملخص لوحه|ملخص لوحة/i },
+  { id: 'live_ops', labelAr: 'مركز العمليات الحية', pattern: /العمليات الحيه|العمليات الحية|مركز العمليات|التشغيل المباشر/i },
+  { id: 'moderation', labelAr: 'حماية المحتوى والرقابة', pattern: /حمايه المحتوى|حماية المحتوى|الرقابه|الرقابة|البلاغات|المخالفات/i },
+  { id: 'community_hub', labelAr: 'المستشفيات والوظائف', pattern: /اداره المستشفيات|إدارة المستشفيات|اداره الوظائف|إدارة الوظائف|تبويب الوظائف|تبويب الصحه/i },
+  { id: 'vscodroid_sync', labelAr: 'الربط مع VsCodroid والتحديثات', pattern: /vscodroid|التحديثات|المزامنه|المزامنة/i },
+  { id: 'marketplace_styles', labelAr: 'هندسة الواجهات والأنماط', pattern: /هندسه الواجهات|هندسة الواجهات|الأنماط|الانماط|تصميم السوق/i },
+  { id: 'content', labelAr: 'الواجهات والإعلانات', pattern: /الواجهات والاعلانات|الواجهات والإعلانات|المحتوى|البانرات/i },
+  { id: 'ai_voice', labelAr: 'أصوات وشخصيات الذكاء', pattern: /اصوات الذكاء|أصوات الذكاء|شخصيات الذكاء|استوديو الصوت|اللهجات/i },
+  { id: 'ai_libraries', labelAr: 'مكتبات الذكاء والنموذج السيادي', pattern: /مكتبات الذكاء|النموذج السيادي|النموذج الخاص|فجوات المعرفه|فجوات المعرفة|تدريب النموذج|قياس الدقه|قياس الدقة/i },
+  { id: 'commissions', labelAr: 'العمولات والمحافظ الرسمية', pattern: /العمولات|المحافظ الرسميه|المحافظ الرسمية|الرسوم|أسعار الصرف الإدارية/i },
+  { id: 'categories', labelAr: 'الأقسام الرئيسية والفرعية', pattern: /الاقسام الرئيسيه|الأقسام الرئيسية|التصنيفات|الاقسام الفرعيه|الأقسام الفرعية/i },
+  { id: 'catalog', labelAr: 'المتاجر والمنتجات والطلبات', pattern: /اداره المتاجر|إدارة المتاجر|الكتالوج|المنتجات والطلبات|مراجعه المتاجر/i },
+  { id: 'finance', labelAr: 'المالية والحوالات', pattern: /الماليه|المالية|الحوالات|شحن المحافظ|التحويلات الماليه|التحويلات المالية/i },
+  { id: 'reconciliation', labelAr: 'المطابقة والتسويات', pattern: /المطابقه|المطابقة|التسويات|الجرد المالي/i },
+  { id: 'engagement', labelAr: 'تحليلات التفاعل', pattern: /تحليلات التفاعل|الاحصائيات|الإحصائيات|التقارير التفاعليه/i },
+  { id: 'disputes', labelAr: 'إدارة النزاعات والتحكيم', pattern: /النزاعات|التحكيم|الشكاوى|الاعتراضات/i },
+  { id: 'payment_methods', labelAr: 'بوابات الدفع والتقارير', pattern: /بوابات الدفع|طرق الدفع|وسائل الدفع/i },
+  { id: 'accounts', labelAr: 'الموظفون والحسابات', pattern: /الموظفين|الموظفون|الحسابات|الموافقات|اعتماد الحسابات|الصلاحيات|rbac/i },
+  { id: 'locations', labelAr: 'محافظات ومديريات اليمن', pattern: /المحافظات|المديريات|المناطق|المواقع الجغرافيه/i },
+  { id: 'security', labelAr: 'الأمان والدردشة', pattern: /الامان|الأمان|الدردشه|الدردشة|سجل التدقيق|الرقابه الامنيه|otp/i },
+  { id: 'database', labelAr: 'قاعدة البيانات والنسخ', pattern: /قاعده البيانات|قاعدة البيانات|النسخ الاحتياطي|الاستعاده|الاستعادة|backup/i },
+];
+
+export function extractAdminTabTarget(text: string): { id: string; labelAr: string } | undefined {
+  const norm = normalizeArabicDigits(text).trim();
+  for (const tab of LIVE_ADMIN_TAB_REGISTRY) {
+    if (tab.pattern.test(norm)) {
+      return { id: tab.id, labelAr: tab.labelAr };
+    }
+  }
+  return undefined;
 }
 
 export interface LivePaymentOptionSummary {
@@ -390,6 +465,8 @@ export interface ParsedLiveIntent {
   preferredSlot?: string;
   browseScope?: 'all' | 'product' | 'store' | 'craftsman' | 'haraj' | 'real_estate';
   navigationSection?: LiveNavigationTarget['section'];
+  adminTab?: string;
+  uiDirective?: LiveUiActionDirective;
 }
 
 const ARABIC_DIGIT_MAP: Record<string, string> = {
@@ -462,9 +539,14 @@ export function extractNavigationTarget(
   const lower = normalizeArabicDigits(text).toLowerCase();
   if (/الحراج|حراج|مزاد|مستعمل/i.test(lower)) return 'haraj';
   if (/العقار|عقارات|شقه|شقة|ارض|أرض|بيت|فيلا/i.test(lower)) return 'real_estate';
+  if (/المستشف|المستشفيات|مستشفى|العياد|عيادات|الصحه|الصحة|الرعايه الصحيه|الرعاية الصحية|صيدلي/i.test(lower)) return 'healthcare';
+  if (/الوظائف|وظائف|وظيفه|وظيفة|شواغر|التوظيف|يمن اتش ار/i.test(lower)) return 'jobs';
   if (/بوابه السائق|بوابة السائق|لوحه السائق|لوحة السائق/i.test(lower)) return 'driver';
   if (/بوابه التاجر|بوابة التاجر|لوحه التاجر|لوحة التاجر/i.test(lower)) return 'merchant';
+  if (/كنز اعمال|كنز أعمال|الفواتير|المحاسبه|المحاسبة|المخزون/i.test(lower)) return 'business';
+  if (/البوابه الطبيه|البوابة الطبية|لوحه الطبيب|لوحة الطبيب|بوابه العياده|بوابة العيادة|المركز الطبي|بوابه المستشفى|بوابة المستشفى|بوابه الصيدليه|بوابة الصيدلية/i.test(lower)) return 'medical';
   if (/بوابه المهن|بوابة المهن|الحرفيين|الفنيين/i.test(lower)) return 'craftsman';
+  if (/لوحه الاداره|لوحة الإدارة|لوحة التحكم|الاداره|الإدارة/i.test(lower)) return 'admin';
   if (/التتبع|تتبع الطلب/i.test(lower)) return 'tracking';
   if (/قسم النقل|النقل المباشر|الشحن المباشر/i.test(lower)) return 'transport';
   if (/المتاجر|السوق|الاقسام|الأقسام|الرئيسيه|الرئيسية/i.test(lower)) return 'storefront';
@@ -553,8 +635,70 @@ export function parseLiveCommandToActionIntent(rawCommand: string): ParsedLiveIn
     return { kind: 'accept_driver_job', query: normalized, quantity: 1 };
   }
 
-  // Section navigation commands
-  if (/^(?:افتح|انتقل|ودني|اذهب|اظهر|اعرض قسم)(?=$|\s)/i.test(lower)) {
+  // Development note recording ("سجل ملاحظة تطوير..." / "دوّن ملاحظة...")
+  if (
+    /^(?:لو\s+سمحت\s+)?(?:سجل|سجّل|أضف|اضف|اكتب|دوّن|دون|احفظ|ارسل|أرسل)\s+(?:لي\s+)?(?:ملاحظة\s+تطوير|ملاحظه\s+تطوير|ملاحظة\s+للتطوير|ملاحظه\s+للتطوير|ملاحظة|ملاحظه|فكرة\s+تطوير|بلاغ\s+تطوير|مهمة\s+تطوير|تذكرة\s+تطوير)/i.test(
+      normalized
+    )
+  ) {
+    return { kind: 'record_dev_note', query: normalized, quantity: 1 };
+  }
+
+  // Listing development notes
+  if (
+    /ملاحظات التطوير|سجل الملاحظات|تذاكر التطوير|اعرض الملاحظات|اظهر الملاحظات|مهام التطوير/i.test(
+      lower
+    ) &&
+    !/^(?:افتح|انتقل|ودني|اذهب|خذني|روح)\s+/i.test(lower)
+  ) {
+    return { kind: 'list_dev_notes', query: normalized, quantity: 1 };
+  }
+
+  // Admin live overview / pending approvals / disputes summary
+  if (
+    /ملخص لوحة|ملخص لوحه|حالة العمليات|حاله العمليات|ملخص الإدارة|ملخص الادارة|الموافقات المعلقة|الموافقات المعلقه|الحسابات المعلقة|الحسابات المعلقه|النزاعات المفتوحة|النزاعات المفتوحه|مهام المدير|وضع المنصة|وضع المنصه|إحصائيات المنصة|احصائيات المنصة/i.test(
+      lower
+    )
+  ) {
+    return { kind: 'admin_overview', query: normalized, quantity: 1 };
+  }
+
+  // Live UI control commands (compound navigate+search/click, in-screen search, click button, fill field, scroll, list controls)
+  const uiDirective = parseLiveUiCommand(normalized, (areaText) => {
+    const lowerArea = normalizeArabicDigits(areaText).toLowerCase();
+    const adminTab = extractAdminTabTarget(areaText);
+    if (
+      adminTab &&
+      !(/المستشفيات والعيادات|الوظائف الشاغرة/.test(lowerArea) && !/إدارة|ادارة|لوحة|لوحه|تبويب/.test(lowerArea))
+    ) {
+      return { section: 'admin', adminTab: adminTab.id };
+    }
+    const navSec = extractNavigationTarget(areaText);
+    return navSec ? { section: navSec } : null;
+  });
+  if (uiDirective) {
+    return {
+      kind: 'ui_interact',
+      query: normalized,
+      quantity: 1,
+      navigationSection: uiDirective.section,
+      adminTab: uiDirective.adminTab,
+      uiDirective,
+    };
+  }
+
+  // Section & Admin tab navigation commands
+  if (/^(?:افتح|انتقل|ودني|اذهب|اظهر|اعرض|خذني|روح)(?=$|\s)/i.test(lower)) {
+    const adminTab = extractAdminTabTarget(normalized);
+    if (adminTab && !(/المستشفيات والعيادات|الوظائف الشاغرة/.test(lower) && !/إدارة|ادارة|لوحة|لوحه|تبويب/.test(lower))) {
+      return {
+        kind: 'navigate_section',
+        query: normalized,
+        quantity: 1,
+        navigationSection: 'admin',
+        adminTab: adminTab.id,
+      };
+    }
     const navTarget = extractNavigationTarget(normalized);
     if (navTarget) {
       return {
@@ -611,6 +755,53 @@ export function parseLiveCommandToActionIntent(rawCommand: string): ParsedLiveIn
       amountYer: numMatch ? Number(numMatch[1]) : 10000,
       paymentHint,
     };
+  }
+
+  // Direct arithmetic expressions route to Sovereign Q&A calculator
+  if (/^\s*(?:احسب|كم)?\s*\d+(?:\.\d+)?\s*[+\-*/×÷]\s*\d+/i.test(normalized)) {
+    return { kind: 'ask_knowledge', query: normalized, quantity: 1 };
+  }
+
+  // Healthcare facilities & medical booking search
+  if (
+    /مستشف|مستشفيات|عياد|دكتور|طبيب|صيدلي|مختبر|اسنان|أسنان|طوارئ\s*طبي|موعد\s*طبي|حجز\s*طبي|كشفي|كشف\s*طبي/i.test(
+      lower
+    ) &&
+    !/^(?:كيف|ما هي|ما هو|اشرح|وضّح|وضح)/i.test(lower)
+  ) {
+    return { kind: 'search_healthcare', query: normalized, quantity: 1 };
+  }
+
+  // Jobs / YemenHR-style vacancies search
+  if (
+    /وظائف|وظيفه|وظيفة|شواغر|شاغر|توظيف|تقديم\s*على\s*وظيف|يمن\s*اتش\s*ار|اعلانات\s*عمل/i.test(
+      lower
+    ) &&
+    !/^(?:كيف|ما هي|ما هو|كم رسوم|رسوم نشر|اشرح)/i.test(lower)
+  ) {
+    return { kind: 'search_jobs', query: normalized, quantity: 1 };
+  }
+
+  // Nearby / map discovery intent
+  if (
+    /قريب\s*مني|اقرب|أقرب|حولي|على\s*الخريط|بالخريط|خريطه|خريطة|خرائط|موقعي/i.test(
+      lower
+    ) &&
+    !/^(?:كيف|ما هي|ما هو|اشرح)/i.test(lower)
+  ) {
+    return { kind: 'find_nearby', query: normalized, quantity: 1 };
+  }
+
+  // General Q&A / currency conversion / policy / Sovereign knowledge queries
+  if (
+    /^(?:كيف|ما هي|ما هو|ماهي|ماهو|ايش هي|ايش هو|وش هي|وش هو|اشرح|وضّح|وضح|هل يمكن|هل يوجد|كم سعر الصرف|اسعار الصرف|أسعار الصرف|حول\s+\d|كم\s+يعادل|كم\s+يساوي|كم\s+عمول|كم\s+رسوم|كم\s+المتبقي|ما\s+حالة|أين\s+|كم\s+\d+(?:\.\d+)?\s*(?:دولار|ريال|سعودي|درهم|يورو))/i.test(
+      lower
+    ) ||
+    /سياسه|سياسة|فحص الصندوق|24 ساعه|24 ساعة|اسعار الصرف|أسعار الصرف|سعر الصرف|العمولات|سقف العهدة|العهدة النقدية|الوضع الميسر|الوضع الميسّر|النموذج السيادي|ضمان الصيانة|المكاتب الصوتية|اللهجات اليمنية|بالريال اليمني/i.test(
+      lower
+    )
+  ) {
+    return { kind: 'ask_knowledge', query: normalized, quantity: 1 };
   }
 
   // Browse marketplace (products, stores, craftsmen, haraj, real estate)

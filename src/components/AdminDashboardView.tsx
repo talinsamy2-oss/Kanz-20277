@@ -10,6 +10,7 @@ import {
   UserPlus,
   MessageCircle,
   PackageCheck,
+  ClipboardList,
   Pencil,
   Trash2,
   X,
@@ -71,6 +72,7 @@ import type {
   PlatformOrder,
   PlatformUser,
   ProductItem,
+  PlatformSectionId,
   RealEstateAd,
   SecurityAuditLog,
   StockMovementType,
@@ -164,6 +166,7 @@ import { PrivateAiLibrariesPanel } from './admin/PrivateAiLibrariesPanel';
 import { VsCodroidSyncPanel } from './admin/VsCodroidSyncPanel';
 import { FinancialReconciliationPanel } from './admin/FinancialReconciliationPanel';
 import { AdminStorageQueuePanel } from './admin/AdminStorageQueuePanel';
+import { DevNotesPanel } from './admin/DevNotesPanel';
 import { ComprehensiveSalesReportPanel } from './business/ComprehensiveSalesReportPanel';
 import { downloadFinancialExcelReport } from '../utils/excelExport';
 import { resolveAdminWorkspaceMode } from '../utils/storefrontLayoutEngine';
@@ -196,7 +199,8 @@ type AdminTab =
   | 'database'
   | 'engagement'
   | 'moderation'
-  | 'community_hub';
+  | 'community_hub'
+  | 'dev_notes';
 
 interface AdminDashboardViewProps {
   currentUser: PlatformUser | null;
@@ -386,6 +390,9 @@ interface AdminDashboardViewProps {
     }
   ) => Promise<void>;
   onSaveModerationSettings?: (next: ModerationSettings) => Promise<void>;
+  externalTabRequest?: { tab: string; token: number } | null;
+  onActiveTabChange?: (tab: string) => void;
+  onNavigateSection?: (section: PlatformSectionId) => void;
 }
 
 const ROLE_LABELS: Record<UserRole, string> = ARCH_ROLE_LABELS;
@@ -454,6 +461,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onModerateContentItem,
   onResolveContentReport,
   onSaveModerationSettings,
+  externalTabRequest,
+  onActiveTabChange,
+  onNavigateSection,
 }) => {
   const canCommissions = hasPermission(currentUser, 'manage_commissions');
   const canStaffRbac = hasPermission(currentUser, 'manage_staff_rbac');
@@ -538,6 +548,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           hasPermission(currentUser, 'admin_dashboard') ||
           hasPermission(currentUser, 'jobs_post') ||
           canCatalog,
+      },
+      {
+        id: 'dev_notes',
+        label: 'ملاحظات التطوير',
+        group: 'ops',
+        icon: <ClipboardList className="w-4 h-4 shrink-0" />,
+        allowed:
+          currentUser?.role === 'admin' ||
+          currentUser?.role === 'staff' ||
+          hasPermission(currentUser, 'admin_dashboard'),
       },
       {
         id: 'vscodroid_sync',
@@ -759,6 +779,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       setTab(availableTabs[0].id);
     }
   }, [availableTabs, tab]);
+
+  useEffect(() => {
+    onActiveTabChange?.(tab);
+  }, [tab, onActiveTabChange]);
+
+  useEffect(() => {
+    if (!externalTabRequest?.tab) return;
+    const target = externalTabRequest.tab as AdminTab;
+    if (availableTabs.some((t) => t.id === target)) {
+      setTab(target);
+    }
+  }, [externalTabRequest, availableTabs]);
 
   const pendingUsers = useMemo(
     () => users.filter((u) => u.accountStatus === 'pending_approval'),
@@ -1282,6 +1314,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       locations: 'محافظات مديريات مناطق توصيل',
       security: 'واتساب otp امان سجل مراجعة',
       database: 'نسخة احتياطية قاعدة بيانات استعادة',
+      dev_notes: 'ملاحظات التطوير سجل تحسينات اخطاء ميزات كنز لايف',
     };
     return availableTabs.filter(
       (t) =>
@@ -3550,6 +3583,43 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           ? 'بانتظار الاعتماد'
                           : 'موقوف'}
                     </div>
+                    {(u.email ||
+                      u.storeName ||
+                      u.vehiclePlateNumber ||
+                      u.nationalIdNumber ||
+                      u.workshopName ||
+                      u.craftSpecialty ||
+                      u.medicalEntityPhone ||
+                      u.medicalCommercialRegisterNumber) && (
+                      <div className="text-[11px] text-[#374151] mt-1 leading-relaxed">
+                        {[
+                          u.email ? `بريد: ${u.email}` : '',
+                          u.storeName ? `متجر: ${u.storeName}` : '',
+                          u.storeCategory ? `تصنيف: ${u.storeCategory}` : '',
+                          u.commercialRegisterNumber
+                            ? `سجل تجاري: ${u.commercialRegisterNumber}`
+                            : '',
+                          u.vehiclePlateNumber ? `لوحة: ${u.vehiclePlateNumber}` : '',
+                          u.nationalIdNumber ? `هوية: ${u.nationalIdNumber}` : '',
+                          u.drivingLicenseNumber
+                            ? `رخصة: ${u.drivingLicenseNumber}`
+                            : '',
+                          u.workshopName ? `ورشة: ${u.workshopName}` : '',
+                          u.craftSpecialty ? `تخصص: ${u.craftSpecialty}` : '',
+                          u.craftExperienceYears !== undefined
+                            ? `خبرة: ${u.craftExperienceYears} سنة`
+                            : '',
+                          u.medicalEntityPhone
+                            ? `هاتف المنشأة: ${u.medicalEntityPhone}`
+                            : '',
+                          u.medicalCommercialRegisterNumber
+                            ? `سجل المنشأة: ${u.medicalCommercialRegisterNumber}`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                    )}
                     {(u.nationalIdPhoto || u.vehicleDocsPhoto) && (
                       <div className="flex flex-wrap items-center gap-2 mt-2">
                         {u.nationalIdPhoto && (
@@ -7801,6 +7871,22 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           <AdminCommunityHubPanel />
         )}
 
+      {/* TAB: Development Notes recorded via Kanz Live or Admin Dashboard */}
+      {tab === 'dev_notes' &&
+        (currentUser?.role === 'admin' ||
+          currentUser?.role === 'staff' ||
+          hasPermission(currentUser, 'admin_dashboard')) && (
+          <DevNotesPanel
+            activeAdminTab={tab}
+            onNavigateAdminTab={(tabId) => {
+              if (availableTabs.some((t) => t.id === tabId)) {
+                setTab(tabId as AdminTab);
+              }
+            }}
+            onNavigateSection={onNavigateSection}
+          />
+        )}
+
       {/* Full User & RBAC Permissions Editor Modal */}
       {editingUser && (
         <div
@@ -8045,13 +8131,140 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </div>
               </div>
 
+              {editingUser.role === 'merchant' &&
+                (editingUser.storeName ||
+                  editingUser.storeCategory ||
+                  editingUser.commercialRegisterNumber ||
+                  editingUser.workingHours ||
+                  editingUser.storeDescription) && (
+                  <div className="bg-white border border-[#E2DFD7] rounded-xl p-4 space-y-2 text-xs">
+                    <div className="font-bold text-[#121619] border-b border-[#E2DFD7] pb-2">
+                      بيانات المتجر والنشاط التجاري
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <span className="text-[#4B5563]">اسم المتجر: </span>
+                        <strong>{editingUser.storeName || 'غير محدد'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#4B5563]">التصنيف: </span>
+                        <strong>{editingUser.storeCategory || 'غير محدد'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#4B5563]">رقم السجل التجاري: </span>
+                        <strong className="font-mono-num">
+                          {editingUser.commercialRegisterNumber || 'غير مدخل'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[#4B5563]">أوقات العمل: </span>
+                        <strong>{editingUser.workingHours || 'غير محدد'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#4B5563]">خدمة توصيل ذاتي: </span>
+                        <strong>
+                          {editingUser.storeDeliveryAvailable === false ? 'لا' : 'نعم'}
+                        </strong>
+                      </div>
+                      {editingUser.savedAddress && (
+                        <div>
+                          <span className="text-[#4B5563]">العنوان: </span>
+                          <strong>{editingUser.savedAddress}</strong>
+                        </div>
+                      )}
+                    </div>
+                    {editingUser.storeDescription && (
+                      <p className="text-[#374151] pt-1">{editingUser.storeDescription}</p>
+                    )}
+                  </div>
+                )}
+
+              {editingUser.role === 'craftsman' &&
+                (editingUser.craftSpecialty ||
+                  editingUser.workshopName ||
+                  editingUser.nationalIdNumber ||
+                  editingUser.craftBio) && (
+                  <div className="bg-white border border-[#E2DFD7] rounded-xl p-4 space-y-2 text-xs">
+                    <div className="font-bold text-[#121619] border-b border-[#E2DFD7] pb-2">
+                      بيانات الحرفي والورشة والخبرة
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <span className="text-[#4B5563]">التخصص المهني: </span>
+                        <strong>{editingUser.craftSpecialty || 'غير محدد'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#4B5563]">اسم الورشة: </span>
+                        <strong>{editingUser.workshopName || 'فردي'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#4B5563]">سنوات الخبرة: </span>
+                        <strong className="font-mono-num">
+                          {editingUser.craftExperienceYears ?? 'غير محدد'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[#4B5563]">ضمان العمل (أيام): </span>
+                        <strong className="font-mono-num">
+                          {editingUser.craftWarrantyDays ?? 'غير محدد'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[#4B5563]">أوقات العمل: </span>
+                        <strong>{editingUser.craftWorkingHours || 'غير محدد'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#4B5563]">رقم البطاقة: </span>
+                        <strong className="font-mono-num">
+                          {editingUser.nationalIdNumber || 'غير مدخل'}
+                        </strong>
+                      </div>
+                    </div>
+                    {editingUser.craftBio && (
+                      <p className="text-[#374151] pt-1">{editingUser.craftBio}</p>
+                    )}
+                  </div>
+                )}
+
               {(editingUser.role === 'driver' ||
                 editingUser.nationalIdPhoto ||
                 editingUser.vehicleDocsPhoto) && (
                 <div className="bg-white border border-[#E2DFD7] rounded-xl p-4 space-y-3">
                   <div className="text-xs font-bold text-[#121619] border-b border-[#E2DFD7] pb-2">
-                    وثائق السائق المرفقة (صورة البطاقة الشخصية وأوراق المركبة)
+                    بيانات ووثائق {editingUser.role === 'driver' ? 'السائق والمركبة' : 'الهوية المرفقة'}
                   </div>
+                  {editingUser.role === 'driver' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                      <div>
+                        <span className="text-[#4B5563]">نوع المركبة: </span>
+                        <strong>{editingUser.vehicleType || 'غير محدد'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#4B5563]">رقم اللوحة: </span>
+                        <strong className="font-mono-num">
+                          {editingUser.vehiclePlateNumber || 'غير مدخل'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[#4B5563]">رقم البطاقة الشخصية: </span>
+                        <strong className="font-mono-num">
+                          {editingUser.nationalIdNumber || 'غير مدخل'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[#4B5563]">رخصة القيادة: </span>
+                        <strong className="font-mono-num">
+                          {editingUser.drivingLicenseNumber || 'غير مدخل'}
+                        </strong>
+                      </div>
+                      {editingUser.vehicleModel && (
+                        <div>
+                          <span className="text-[#4B5563]">الموديل واللون: </span>
+                          <strong>{editingUser.vehicleModel}</strong>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="bg-[#F7F6F2] border border-[#E2DFD7] rounded-lg p-2.5 space-y-2">
                       <div className="text-xs font-semibold text-[#121619]">
@@ -8155,6 +8368,37 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         {editingUser.medicalLicenseExpiry || 'غير محدد'}
                       </strong>
                     </div>
+                    <div>
+                      <span className="text-[#4B5563]">هاتف المنشأة / الطوارئ: </span>
+                      <strong className="font-mono-num">
+                        {editingUser.medicalEntityPhone || 'غير مدخل'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[#4B5563]">السجل التجاري: </span>
+                      <strong className="font-mono-num">
+                        {editingUser.medicalCommercialRegisterNumber || 'غير مدخل'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[#4B5563]">الرقم الضريبي: </span>
+                      <strong className="font-mono-num">
+                        {editingUser.medicalTaxNumber || 'غير مدخل'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[#4B5563]">أوقات الدوام: </span>
+                      <strong>
+                        {editingUser.medicalWorkingHours || 'غير محدد'}
+                        {editingUser.medicalHasEmergency24h ? ' (طوارئ 24 ساعة)' : ''}
+                      </strong>
+                    </div>
+                    {editingUser.medicalSpecialties && (
+                      <div className="sm:col-span-2">
+                        <span className="text-[#4B5563]">التخصصات / الأقسام: </span>
+                        <strong>{editingUser.medicalSpecialties}</strong>
+                      </div>
+                    )}
                   </div>
 
                   {isMedicalRole(editingUser.role) && (

@@ -38,14 +38,20 @@ import {
   sanitizeCurrencyConfig,
 } from '../src/utils/currencyEngine';
 import {
+  computeEvaluationSummary,
   evaluateSafeArithmetic,
+  explainTextRelevance,
   extractBudgetAmountYer,
   normalizeArabicDigits,
   normalizeArabicText,
   scoreTextRelevance,
   shapeArabicTextForRaster,
+  SOVEREIGN_BENCHMARK_CASES,
+  type SovereignBenchmarkCaseResult,
+  type SovereignEvaluationSummary,
   type SovereignTrainingEntry,
 } from '../src/lib/ai/sovereignNlpCore';
+import type { HealthcareFacility, JobListing } from '../src/utils/communityHubEngine';
 import type { PlatformDatabase } from './app';
 
 const execFileAsync = promisify(execFile);
@@ -179,13 +185,22 @@ export function findTopSovereignKnowledgeContext(params: {
   }));
 }
 
-function findBestTrainedRule(params: {
+interface RankedRuleCandidate {
+  entry: SovereignTrainingEntry;
+  score: number;
+  confidencePercent: number;
+  matchedTerms: string[];
+  matchedKeywords: string[];
+}
+
+function findTopRankedRules(params: {
   entries: SovereignTrainingEntry[];
   domain: AiInterfaceDomain;
   prompt: string;
   matchAllDomains?: boolean;
-}): { entry: SovereignTrainingEntry; score: number } | null {
-  let best: { entry: SovereignTrainingEntry; score: number } | null = null;
+  limit?: number;
+}): RankedRuleCandidate[] {
+  const ranked: RankedRuleCandidate[] = [];
   for (const entry of params.entries) {
     if (!entry.active) continue;
     if (
@@ -195,21 +210,42 @@ function findBestTrainedRule(params: {
     ) {
       continue;
     }
-    const baseScore = scoreTextRelevance(
+    const exp = explainTextRelevance(
       params.prompt,
       `${entry.questionOrPrompt} ${entry.suggestedTitle || ''}`,
       entry.triggerKeywords
     );
-    if (baseScore <= 0.45) continue;
+    if (exp.score <= 0.45) continue;
     const domainExactBonus =
       !params.matchAllDomains && entry.domain === params.domain ? 0.35 : 0;
     const weightedScore =
-      baseScore + domainExactBonus + Math.min(2, entry.priority * 0.03);
-    if (!best || weightedScore > best.score) {
-      best = { entry, score: weightedScore };
-    }
+      exp.score + domainExactBonus + Math.min(2, entry.priority * 0.03);
+    ranked.push({
+      entry,
+      score: weightedScore,
+      confidencePercent: Math.min(
+        99,
+        Math.max(
+          exp.confidencePercent,
+          Math.round((1 - Math.exp(-weightedScore / 5.4)) * 100)
+        )
+      ),
+      matchedTerms: exp.matchedTerms,
+      matchedKeywords: exp.matchedKeywords,
+    });
   }
-  return best && best.score >= 1.65 ? best : null;
+  ranked.sort((a, b) => b.score - a.score);
+  return ranked.slice(0, params.limit || 3);
+}
+
+function findBestTrainedRule(params: {
+  entries: SovereignTrainingEntry[];
+  domain: AiInterfaceDomain;
+  prompt: string;
+  matchAllDomains?: boolean;
+}): RankedRuleCandidate | null {
+  const top = findTopRankedRules({ ...params, limit: 1 });
+  return top[0] && top[0].score >= 1.65 ? top[0] : null;
 }
 
 function searchCatalogMatches(params: {
@@ -320,6 +356,10 @@ export function runSovereignLocalAssistant(params: {
   personaName: string;
   hasImageAttachment?: boolean;
   matchAllDomains?: boolean;
+  communitySnapshot?: {
+    facilities: HealthcareFacility[];
+    jobs: JobListing[];
+  };
 }): {
   mode: AiAssistantMode;
   model: string;
@@ -333,12 +373,25 @@ export function runSovereignLocalAssistant(params: {
   generatedTitle?: string;
   generatedDescription?: string;
   promoOfferText?: string;
+  confidencePercent?: number;
   matchedRule?: {
     id: string;
     domain: AiInterfaceDomain | 'all';
     questionOrPrompt: string;
     score: number;
+    confidencePercent?: number;
+    matchedTerms?: string[];
+    matchedKeywords?: string[];
   };
+  topCandidates?: Array<{
+    id: string;
+    domain: AiInterfaceDomain | 'all';
+    title: string;
+    score: number;
+    confidencePercent: number;
+    matchedTerms: string[];
+    matchedKeywords: string[];
+  }>;
 } {
   const finalize = <
     T extends {
@@ -353,12 +406,25 @@ export function runSovereignLocalAssistant(params: {
       generatedTitle?: string;
       generatedDescription?: string;
       promoOfferText?: string;
+      confidencePercent?: number;
       matchedRule?: {
         id: string;
         domain: AiInterfaceDomain | 'all';
         questionOrPrompt: string;
         score: number;
+        confidencePercent?: number;
+        matchedTerms?: string[];
+        matchedKeywords?: string[];
       };
+      topCandidates?: Array<{
+        id: string;
+        domain: AiInterfaceDomain | 'all';
+        title: string;
+        score: number;
+        confidencePercent: number;
+        matchedTerms: string[];
+        matchedKeywords: string[];
+      }>;
     },
   >(
     res: T
@@ -459,14 +525,118 @@ export function runSovereignLocalAssistant(params: {
       normDigits
     );
 
-  const trainedMatch = isStructuredErpTelemetry
-    ? null
-    : findBestTrainedRule({
+  const rankedCandidates = isStructuredErpTelemetry
+    ? []
+    : findTopRankedRules({
         entries: params.db.sovereignTrainingEntries || [],
         domain: params.interfaceDomain,
         prompt: `${params.productTitle || ''} ${cleanPrompt}`.trim(),
         matchAllDomains: params.matchAllDomains,
+        limit: 3,
       });
+
+  const topCandidatesSummary = rankedCandidates.map((c) => ({
+    id: c.entry.id,
+    domain: c.entry.domain,
+    title: c.entry.suggestedTitle || c.entry.questionOrPrompt,
+    score: Number(c.score.toFixed(2)),
+    confidencePercent: c.confidencePercent,
+    matchedTerms: c.matchedTerms,
+    matchedKeywords: c.matchedKeywords,
+  }));
+
+  const trainedMatch =
+    rankedCandidates[0] && rankedCandidates[0].score >= 1.65
+      ? rankedCandidates[0]
+      : null;
+
+  // 2b. Live Healthcare & Jobs queries return real directory data directly
+  const liveFacilities = params.communitySnapshot?.facilities || [];
+  const liveJobs = params.communitySnapshot?.jobs || [];
+  const isHealthcareQuery =
+    /(?:مستشف|عياد|صيدلي|دكتور|طبيب|مختبر|اسنان|طوارئ|حجز\s*طبي|موعد\s*طبي)/i.test(normPrompt) &&
+    params.interfaceDomain === 'storefront' &&
+    !/(?:خريط|المتاجر\s*والمستشفيات|كيف\s*ابحث|كيف\s*أبحث|قريبين\s*مني\s*على)/i.test(normPrompt);
+  const isJobsQuery =
+    /(?:وظيف|وظائف|شواغر|شاغر|توظيف|اعلان\s*وظيفي|يمن\s*اتش\s*ار)/i.test(normPrompt) &&
+    params.interfaceDomain === 'storefront' &&
+    !/(?:رسوم|انتهاء|مدة\s*عرض|كيف\s*انشر|كيف\s*أعلن|طريقة\s*نشر)/i.test(normPrompt);
+
+  if (isHealthcareQuery && liveFacilities.length > 0 && !isStructuredErpTelemetry) {
+    const scoredFac = liveFacilities
+      .map((f) => ({
+        f,
+        score: scoreTextRelevance(
+          cleanPrompt,
+          `${f.name} ${f.facilityType} ${f.governorate} ${f.district} ${(f.specialties || []).join(' ')} ${(f.services || []).join(' ')}`
+        ),
+      }))
+      .sort((a, b) => b.score - a.score);
+    const picked = (scoredFac.some((x) => x.score > 0.8) ? scoredFac.filter((x) => x.score > 0.6) : scoredFac).slice(0, 4);
+    const lines = picked.map(
+      ({ f }, i) =>
+        `${i + 1}. ${f.name} — ${f.governorate} (${f.district})${f.emergency24h ? ' · طوارئ 24 ساعة' : ''}${f.consultationFeeYer ? ` · الكشف: ${formatYER(f.consultationFeeYer)}` : ''}`
+    );
+    return finalize({
+      mode: params.mode,
+      model: SOVEREIGN_MODEL_ID,
+      engineUsed: 'sovereign_local',
+      interfaceDomain: params.interfaceDomain,
+      confidencePercent: 88,
+      reply: `${opener}\n\nإليك أبرز المستشفيات والعيادات المتاحة حالياً لحجز موعد مباشر:\n${lines.join('\n')}\n\nيمكنك فتح قسم «الرعاية الصحية» للحجز الفوري أو عرض الموقع على الخريطة والاتجاهات.`,
+      matches: picked.map(({ f }) => ({
+        kind: 'store',
+        id: f.id,
+        title: f.name,
+        subtitle: `${f.governorate} - ${f.district}${f.emergency24h ? ' · طوارئ 24س' : ''}`,
+        price: f.consultationFeeYer || undefined,
+        reason: f.specialties?.slice(0, 2).join(' · ') || 'منشأة صحية موثقة',
+      })),
+      suggestedActions: [
+        { type: 'navigate', label: 'فتح قسم الرعاية الصحية', section: 'healthcare' },
+      ],
+      followUpChips: ['كيف أحجز موعداً طبياً؟', 'أقرب صيدلية أو مستشفى على الخريطة'],
+      topCandidates: topCandidatesSummary,
+    });
+  }
+
+  if (isJobsQuery && liveJobs.length > 0 && !isStructuredErpTelemetry) {
+    const scoredJobs = liveJobs
+      .map((j) => ({
+        j,
+        score: scoreTextRelevance(
+          cleanPrompt,
+          `${j.title} ${j.companyName} ${j.category} ${j.governorate} ${j.district || ''} ${j.workType}`
+        ),
+      }))
+      .sort((a, b) => b.score - a.score);
+    const picked = (scoredJobs.some((x) => x.score > 0.8) ? scoredJobs.filter((x) => x.score > 0.6) : scoredJobs).slice(0, 4);
+    const lines = picked.map(
+      ({ j }, i) =>
+        `${i + 1}. ${j.title} — ${j.companyName} (${j.governorate})${j.deadline ? ` · آخر موعد: ${j.deadline}` : ''}`
+    );
+    return finalize({
+      mode: params.mode,
+      model: SOVEREIGN_MODEL_ID,
+      engineUsed: 'sovereign_local',
+      interfaceDomain: params.interfaceDomain,
+      confidencePercent: 88,
+      reply: `${opener}\n\nإليك أحدث الوظائف الشاغرة المفتوحة حالياً في كنز اليمن:\n${lines.join('\n')}\n\nالتصفح والتقديم مجاني تماماً عبر قسم «الوظائف».`,
+      matches: picked.map(({ j }) => ({
+        kind: 'store',
+        id: j.id,
+        title: j.title,
+        subtitle: `${j.companyName} · ${j.governorate}`,
+        price: j.salaryMaxYer || j.salaryMinYer || undefined,
+        reason: j.deadline ? `ينتهي ${j.deadline}` : 'وظيفة مفتوحة',
+      })),
+      suggestedActions: [
+        { type: 'navigate', label: 'تصفح بوابة الوظائف', section: 'jobs' },
+      ],
+      followUpChips: ['كم رسوم نشر وظيفة جديدة؟', 'تحديد الموقع على الخريطة'],
+      topCandidates: topCandidatesSummary,
+    });
+  }
 
   if (trainedMatch) {
     const e = trainedMatch.entry;
@@ -522,7 +692,12 @@ export function runSovereignLocalAssistant(params: {
         domain: e.domain,
         questionOrPrompt: e.questionOrPrompt,
         score: Number(trainedMatch.score.toFixed(2)),
+        confidencePercent: trainedMatch.confidencePercent,
+        matchedTerms: trainedMatch.matchedTerms,
+        matchedKeywords: trainedMatch.matchedKeywords,
       },
+      confidencePercent: trainedMatch.confidencePercent,
+      topCandidates: topCandidatesSummary,
     });
   }
 
@@ -881,6 +1056,8 @@ export function runSovereignLocalAssistant(params: {
     interfaceDomain: params.interfaceDomain,
     reply: `${opener}${imageNote}\n\n${matchSummary}`,
     matches,
+    confidencePercent: matches.length > 0 ? 52 : 20,
+    topCandidates: topCandidatesSummary,
     suggestedActions: [
       { type: 'navigate', label: 'تصفح المتاجر', section: 'storefront' },
     ],
@@ -1193,6 +1370,190 @@ export async function generateSovereignAdPoster(params: {
   } finally {
     fs.rmSync(tmpWorkDir, { recursive: true, force: true });
   }
+}
+
+// ---------------------------------------------------------------------------
+// Knowledge Gap Queue (Real unanswered / user-flagged prompts for continuous training)
+// ---------------------------------------------------------------------------
+export interface SovereignKnowledgeGap {
+  id: string;
+  query: string;
+  domain: AiInterfaceDomain | 'all';
+  source: 'low_confidence' | 'user_feedback' | 'kanz_live';
+  occurrences: number;
+  lastConfidencePercent: number;
+  lastReplyPreview?: string;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+const GAPS_FILE = path.resolve(process.cwd(), 'data', 'sovereign-gaps.json');
+const MAX_GAPS = 150;
+let gapsLoaded = false;
+let memoryGaps: SovereignKnowledgeGap[] = [];
+
+function loadGapsOnce(): void {
+  if (gapsLoaded) return;
+  gapsLoaded = true;
+  try {
+    if (fs.existsSync(GAPS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(GAPS_FILE, 'utf8'));
+      if (Array.isArray(parsed)) {
+        memoryGaps = parsed.slice(0, MAX_GAPS);
+      }
+    }
+  } catch {
+    memoryGaps = [];
+  }
+}
+
+function persistGaps(): void {
+  try {
+    const dir = path.dirname(GAPS_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${GAPS_FILE}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(memoryGaps.slice(0, MAX_GAPS), null, 2), 'utf8');
+    fs.renameSync(tmp, GAPS_FILE);
+  } catch {
+    // Non-fatal persistence
+  }
+}
+
+export function listSovereignKnowledgeGaps(): SovereignKnowledgeGap[] {
+  loadGapsOnce();
+  return [...memoryGaps].sort((a, b) => {
+    if (b.occurrences !== a.occurrences) return b.occurrences - a.occurrences;
+    return b.updatedAt.localeCompare(a.updatedAt);
+  });
+}
+
+export function recordSovereignKnowledgeGap(input: {
+  query: string;
+  domain: AiInterfaceDomain | 'all';
+  source: SovereignKnowledgeGap['source'];
+  confidencePercent: number;
+  replyPreview?: string;
+  note?: string;
+}): SovereignKnowledgeGap | null {
+  loadGapsOnce();
+  const cleanQuery = String(input.query || '').trim().slice(0, 260);
+  if (cleanQuery.length < 5) return null;
+  // Avoid recording private tracking codes or phone numbers
+  if (/\b(?:KNZ|TR)-\d{3,6}\b/i.test(cleanQuery) || /\b7[01378]\d{7}\b/.test(cleanQuery)) {
+    return null;
+  }
+  const normKey = normalizeArabicText(cleanQuery);
+  if (normKey.length < 4) return null;
+
+  const now = new Date().toISOString();
+  const existing = memoryGaps.find((g) => normalizeArabicText(g.query) === normKey);
+  if (existing) {
+    existing.occurrences += 1;
+    existing.updatedAt = now;
+    existing.lastConfidencePercent = Math.min(100, Math.max(0, Math.round(input.confidencePercent)));
+    if (input.replyPreview) existing.lastReplyPreview = input.replyPreview.slice(0, 240);
+    if (input.note) existing.note = input.note.slice(0, 240);
+    if (input.source === 'user_feedback' || input.source === 'kanz_live') {
+      existing.source = input.source;
+    }
+    persistGaps();
+    return existing;
+  }
+
+  const created: SovereignKnowledgeGap = {
+    id: `gap-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+    query: cleanQuery,
+    domain: input.domain,
+    source: input.source,
+    occurrences: 1,
+    lastConfidencePercent: Math.min(100, Math.max(0, Math.round(input.confidencePercent))),
+    lastReplyPreview: input.replyPreview ? input.replyPreview.slice(0, 240) : undefined,
+    note: input.note ? input.note.slice(0, 240) : undefined,
+    createdAt: now,
+    updatedAt: now,
+  };
+  memoryGaps.unshift(created);
+  if (memoryGaps.length > MAX_GAPS) {
+    memoryGaps = memoryGaps.slice(0, MAX_GAPS);
+  }
+  persistGaps();
+  return created;
+}
+
+export function dismissSovereignKnowledgeGap(id: string): boolean {
+  loadGapsOnce();
+  const before = memoryGaps.length;
+  memoryGaps = memoryGaps.filter((g) => g.id !== id);
+  if (memoryGaps.length !== before) {
+    persistGaps();
+    return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// Real Benchmark Evaluator (runs actual local engine, zero fake scores)
+// ---------------------------------------------------------------------------
+export function evaluateSovereignModelAccuracy(params: {
+  db: PlatformDatabase;
+  actor: PlatformUser;
+  communitySnapshot?: {
+    facilities: HealthcareFacility[];
+    jobs: JobListing[];
+  };
+}): SovereignEvaluationSummary {
+  const results: SovereignBenchmarkCaseResult[] = [];
+  for (const tc of SOVEREIGN_BENCHMARK_CASES) {
+    const startMs = Date.now();
+    const response = runSovereignLocalAssistant({
+      db: params.db,
+      actor: params.actor,
+      interfaceDomain: tc.domain,
+      mode: 'customer_chat',
+      prompt: tc.prompt,
+      dialect: 'yemeni_balanced',
+      personaName: 'مختبر الدقة',
+      matchAllDomains: tc.matchAllDomains,
+      communitySnapshot: params.communitySnapshot,
+    });
+    const latencyMs = Math.max(0, Date.now() - startMs);
+    const replyLower = response.reply.toLowerCase();
+    const matchedKeywordsFound: string[] = [];
+    const missingKeywords: string[] = [];
+    for (const kw of tc.expectedKeywords) {
+      if (replyLower.includes(kw.toLowerCase())) {
+        matchedKeywordsFound.push(kw);
+      } else {
+        missingKeywords.push(kw);
+      }
+    }
+    const keywordsOk =
+      tc.expectedKeywords.length === 0 ||
+      matchedKeywordsFound.length >= Math.max(1, Math.ceil(tc.expectedKeywords.length * 0.66));
+    const ruleOk = tc.expectRuleMatch ? Boolean(response.matchedRule) : true;
+    const mathOk = tc.expectArithmetic ? response.reply.includes(tc.expectArithmetic) : true;
+    const passed = keywordsOk && ruleOk && mathOk;
+
+    results.push({
+      id: tc.id,
+      labelAr: tc.labelAr,
+      domain: tc.domain,
+      prompt: tc.prompt,
+      passed,
+      confidencePercent:
+        response.matchedRule?.confidencePercent ??
+        response.confidencePercent ??
+        (tc.expectArithmetic && mathOk ? 100 : 0),
+      latencyMs,
+      matchedRuleId: response.matchedRule?.id,
+      matchedKeywordsFound,
+      missingKeywords,
+      replyPreview: response.reply.slice(0, 180),
+    });
+  }
+
+  return computeEvaluationSummary(results);
 }
 
 export async function generateSovereignAdVideo(params: {

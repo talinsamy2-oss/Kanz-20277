@@ -128,6 +128,7 @@ import {
   LazyKanzAICompanion,
   LazyMerchantPortalView,
   LazyMedicalPortalView,
+  LazyDoctorPortalView,
   LazyOrderTrackingView,
   LazyPendingApprovalView,
   LazyPlatformEnhancementsModal,
@@ -295,6 +296,11 @@ export default function App() {
       ? 'tracking'
       : initialSectionParam || 'storefront'
   );
+  const [activeAdminTab, setActiveAdminTab] = useState<string>('overview');
+  const [adminTabRequest, setAdminTabRequest] = useState<{
+    tab: string;
+    token: number;
+  } | null>(null);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [deepLinkStoreId, setDeepLinkStoreId] = useState<string | null>(
     initialStoreParam
@@ -495,7 +501,7 @@ export default function App() {
   }, [state.config.siteContent]);
 
   useEffect(() => {
-    if (!currentUser || mapsApiKey) return;
+    if (mapsApiKey) return;
     let active = true;
     fetch('/api/maps/config')
       .then((res) => (res.ok ? res.json() : null))
@@ -510,7 +516,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [currentUser, mapsApiKey]);
+  }, [mapsApiKey]);
 
   // Sync Tailwind v4 `.dark` class with admin-selected platform surface theme (must run before any early return)
   useEffect(() => {
@@ -786,7 +792,12 @@ export default function App() {
               notifications: [notif, ...currentList].slice(0, 120),
             };
           });
-          notifySystem(`${notif.title}: ${notif.body}`, 'info');
+          const notifType = (notif as { type?: string }).type;
+          notifySystem(
+            `${notif.title}: ${notif.body}`,
+            notifType === 'healthcare_call' ? 'warning' : 'info',
+            notifType === 'healthcare_call' ? 9000 : undefined
+          );
           const prefs = state.notificationPreferences;
           if (!prefs || prefs.soundEnabled !== false) {
             playNotificationChime();
@@ -2491,6 +2502,7 @@ export default function App() {
           <GuestMarketplaceShell
             governorates={state.governorates}
             config={state.config}
+            mapsApiKey={mapsApiKey}
             onAuthSuccess={handleGuestAuthComplete}
             AuthGatewayComponent={LazyAuthGatewayView}
           />
@@ -2702,6 +2714,7 @@ export default function App() {
                 governorates={state.governorates}
                 config={state.config}
                 currentUser={currentUser}
+                mapsApiKey={mapsApiKey}
                 customerTrustScore={state.customerTrustScore}
                 initialStoreId={deepLinkStoreId}
                 favoriteStoreIds={state.favoriteStores
@@ -2826,6 +2839,7 @@ export default function App() {
               <LazyHealthcareView
                 currentUser={currentUser}
                 governorates={state.governorates}
+                mapsApiKey={mapsApiKey}
                 onOpenAuth={() => setAuthModalOpen(true)}
               />
             )}
@@ -2927,6 +2941,19 @@ export default function App() {
                 currentUser={currentUser}
                 governorates={state.governorates}
                 onNavigateSection={(sec: AppSection) => setActiveSection(sec)}
+              />
+            )}
+
+            {activeSection === 'doctor' && (
+              <LazyDoctorPortalView
+                currentUser={currentUser}
+                notify={(
+                  title: string,
+                  body?: string,
+                  type?: 'success' | 'info' | 'warning' | 'error'
+                ) => {
+                  notifySystem(body ? `${title}: ${body}` : title, type || 'info');
+                }}
               />
             )}
 
@@ -3054,6 +3081,9 @@ export default function App() {
                 onModerateContentItem={handleModerateContentItem}
                 onResolveContentReport={handleResolveContentReport}
                 onSaveModerationSettings={handleSaveModerationSettings}
+                externalTabRequest={adminTabRequest}
+                onActiveTabChange={setActiveAdminTab}
+                onNavigateSection={setActiveSection}
               />
             )}
           </Suspense>
@@ -3106,6 +3136,13 @@ export default function App() {
             onNavigateSection={(sec: AppSection) => {
               if (easyMode) setEasyMode(false);
               setActiveSection(sec);
+            }}
+            activeAdminTab={activeSection === 'admin' ? activeAdminTab : undefined}
+            onNavigateAdminTab={(tabId: string) => {
+              if (easyMode) setEasyMode(false);
+              setActiveSection('admin');
+              setActiveAdminTab(tabId);
+              setAdminTabRequest({ tab: tabId, token: Date.now() });
             }}
             onInspectOrder={(orderId: string) => {
               if (easyMode) setEasyMode(false);
@@ -3177,6 +3214,7 @@ export default function App() {
             onClose={() => setAuthModalOpen(false)}
             governorates={state.governorates}
             currentUser={currentUser}
+            mapsApiKey={mapsApiKey}
             transactions={state.transactions}
             stores={state.stores}
             paymentMethods={state.config.paymentMethods}

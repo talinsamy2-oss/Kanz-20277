@@ -115,6 +115,12 @@ const importers = {
         toDefaultExport(m, 'MedicalPortalView')
       )
     ),
+  doctor: () =>
+    retryImport(() =>
+      import('../components/DoctorPortalView').then((m) =>
+        toDefaultExport(m, 'DoctorPortalView')
+      )
+    ),
   admin: () =>
     retryImport(() =>
       import('../components/AdminDashboardView').then((m) =>
@@ -183,6 +189,7 @@ export const LazyDriverPortalView = lazy<ComponentType<any>>(importers.driver);
 export const LazyMerchantPortalView = lazy<ComponentType<any>>(importers.merchant);
 export const LazyCraftsmanPortalView = lazy<ComponentType<any>>(importers.craftsman);
 export const LazyMedicalPortalView = lazy<ComponentType<any>>(importers.medical);
+export const LazyDoctorPortalView = lazy<ComponentType<any>>(importers.doctor);
 export const LazyAdminDashboardView = lazy<ComponentType<any>>(importers.admin);
 export const LazyWaslaBusinessView = lazy<ComponentType<any>>(importers.business);
 export const LazyAuthGatewayView = lazy<ComponentType<any>>(importers.auth_gateway);

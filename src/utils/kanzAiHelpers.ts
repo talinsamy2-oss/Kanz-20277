@@ -22,11 +22,14 @@ export type AiTargetSection =
   | 'transport'
   | 'haraj'
   | 'real_estate'
+  | 'healthcare'
+  | 'jobs'
   | 'tracking'
   | 'driver'
   | 'craftsman'
   | 'merchant'
   | 'business'
+  | 'medical'
   | 'admin';
 
 export interface AiMatchedItem {

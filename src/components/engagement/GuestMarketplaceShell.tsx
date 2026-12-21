@@ -40,6 +40,12 @@ import { AppManualUpdateControl, AppUpdateButton } from '../PWAInstallButton';
 import { HealthcareView } from '../HealthcareView';
 import { JobsView } from '../JobsView';
 import {
+  NearbyDiscoveryMapModal,
+  type NearbyPlaceItem,
+} from '../maps/NearbyDiscoveryMapModal';
+import type { HealthcareFacility } from '../../utils/communityHubEngine';
+import { buildGoogleMapsDirectionsUrl } from '../../utils/geoLocationEngine';
+import {
   formatCategoryLabel,
   formatStoreName,
   PORTAL_LABELS,
@@ -65,11 +71,13 @@ interface PublicCatalogPayload {
 interface GuestMarketplaceShellProps {
   governorates: YemenGovernorate[];
   config: CommissionConfig;
+  mapsApiKey?: string;
   onAuthSuccess: (user: PlatformUser, updatedConfig?: CommissionConfig, token?: string) => void;
   AuthGatewayComponent: React.ComponentType<{
     governorates: YemenGovernorate[];
     config: CommissionConfig;
     embedded?: boolean;
+    mapsApiKey?: string;
     onLoginSuccess: (user: PlatformUser, updatedConfig?: CommissionConfig, token?: string) => void;
     onRegisterSuccess: (user: PlatformUser, token?: string) => void;
   }>;
@@ -83,6 +91,7 @@ const formatYer = (value: number) => `${Math.round(Number(value || 0)).toLocaleS
 export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
   governorates,
   config,
+  mapsApiKey = '',
   onAuthSuccess,
   AuthGatewayComponent,
 }) => {
@@ -106,6 +115,22 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
   const [pendingAction, setPendingAction] = useState<PendingGuestAction | null>(null);
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const [carouselPaused, setCarouselPaused] = useState(false);
+  const [nearbyMapOpen, setNearbyMapOpen] = useState(false);
+  const [nearbyFacilities, setNearbyFacilities] = useState<HealthcareFacility[]>([]);
+
+  const handleOpenNearbyMap = () => {
+    setNearbyMapOpen(true);
+    if (nearbyFacilities.length === 0) {
+      fetch('/api/healthcare/facilities')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data?.ok && Array.isArray(data.facilities)) {
+            setNearbyFacilities(data.facilities);
+          }
+        })
+        .catch(() => {});
+    }
+  };
 
   const handleSetGridColumns = (cols: 3 | 4) => {
     setGridColumns(cols);
@@ -249,6 +274,41 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
       );
     });
   }, [realEstateAds, searchQuery]);
+
+  const nearbyDiscoveryItems = useMemo<NearbyPlaceItem[]>(() => {
+    const storeItems: NearbyPlaceItem[] = stores.map((s) => ({
+      id: s.id,
+      type: s.vendorType === 'craftsman' ? 'craftsman' : 'store',
+      name: formatStoreName(s.name),
+      subtitle: formatCategoryLabel(s.category),
+      governorate: s.governorate,
+      district: s.locationLabel || '',
+      address: s.address || s.locationLabel,
+      lat: s.lat,
+      lng: s.lng,
+      verified: s.verified,
+      rating: s.rating,
+      actionLabel: 'عرض المنتجات',
+    }));
+    const facItems: NearbyPlaceItem[] = nearbyFacilities.map((f) => ({
+      id: f.id,
+      type: f.facilityType === 'pharmacy' ? 'pharmacy' : 'healthcare',
+      name: f.name,
+      subtitle: f.facilityType === 'pharmacy' ? 'صيدلية' : 'منشأة طبية',
+      governorate: f.governorate,
+      district: f.district,
+      address: f.address,
+      workingHours: f.workingHours,
+      phone: f.phone,
+      lat: f.lat,
+      lng: f.lng,
+      verified: f.verified,
+      emergency24h: f.emergency24h,
+      rating: f.rating,
+      actionLabel: 'فتح القسم الطبي',
+    }));
+    return [...storeItems, ...facItems];
+  }, [stores, nearbyFacilities]);
 
   const openAuthPrompt = (kind?: ProtectedActionKind, labelAr?: string) => {
     if (kind) {
@@ -603,11 +663,22 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                   </p>
                 </div>
 
-                {/* Desktop 3 / 4 Columns Switcher */}
-                <div
-                  className="hidden lg:inline-flex items-center gap-1 p-1 rounded-xl bg-stone-100 dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700"
-                  role="group"
-                  aria-label="عدد البطاقات في الصف"
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="guest-open-nearby-map"
+                    onClick={handleOpenNearbyMap}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white px-3.5 text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <MapPin className="w-3.5 h-3.5 shrink-0" />
+                    <span>الخريطة والقريب مني</span>
+                  </button>
+
+                  {/* Desktop 3 / 4 Columns Switcher */}
+                  <div
+                    className="hidden lg:inline-flex items-center gap-1 p-1 rounded-xl bg-stone-100 dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700"
+                    role="group"
+                    aria-label="عدد البطاقات في الصف"
                   data-testid="guest-grid-density-toggle"
                 >
                   <button
@@ -636,6 +707,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                     <LayoutGrid className="w-3.5 h-3.5" />
                     <span>4 في الصف</span>
                   </button>
+                </div>
                 </div>
               </div>
 
@@ -696,17 +768,17 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                             {store.isOpen ? 'مفتوح الآن' : 'مغلق مؤقتاً'}
                           </span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedStoreId(isActiveStore ? null : store.id);
-                            if (!isActiveStore) {
-                              document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
-                            }
-                          }}
-                          className="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-between text-right gap-2 cursor-pointer"
-                        >
-                          <div className="space-y-0.5">
+                        <div className="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-between text-right gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedStoreId(isActiveStore ? null : store.id);
+                              if (!isActiveStore) {
+                                document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
+                              }
+                            }}
+                            className="space-y-0.5 text-right cursor-pointer"
+                          >
                             <div className="text-[11px] text-stone-500 dark:text-stone-400 flex items-center gap-1 truncate">
                               {store.verified && (
                                 <BadgeCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
@@ -721,16 +793,38 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                             <p className="text-[11px] text-amber-800 dark:text-amber-400 font-medium truncate">
                               {formatCategoryLabel(store.category)}
                             </p>
-                          </div>
+                          </button>
                           <div className="pt-2 border-t border-stone-100 dark:border-stone-800 flex items-center justify-between gap-2 text-[11px] sm:text-xs">
                             <span className="font-semibold tabular-nums text-stone-800 dark:text-stone-200">
                               ★ {Number(store.rating || 0).toFixed(1)}
                             </span>
-                            <span className="font-semibold text-amber-800 dark:text-amber-400 whitespace-nowrap">
-                              {isActiveStore ? 'عرض الكل' : 'المنتجات ←'}
-                            </span>
+                            <div className="flex items-center gap-2">
+                              {typeof store.lat === 'number' && typeof store.lng === 'number' && (
+                                <a
+                                  href={buildGoogleMapsDirectionsUrl(store.lat, store.lng)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+                                >
+                                  <MapPin className="w-3 h-3 shrink-0" />
+                                  <span>خريطة</span>
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedStoreId(isActiveStore ? null : store.id);
+                                  if (!isActiveStore) {
+                                    document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
+                                  }
+                                }}
+                                className="font-semibold text-amber-800 dark:text-amber-400 whitespace-nowrap cursor-pointer hover:underline"
+                              >
+                                {isActiveStore ? 'عرض الكل' : 'المنتجات ←'}
+                              </button>
+                            </div>
                           </div>
-                        </button>
+                        </div>
                       </article>
                     );
                   })}
@@ -840,24 +934,94 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
 
         {/* Guest Haraj Section */}
         {section === 'haraj' && (
-          <section className="space-y-4" aria-label="سوق الحراج" data-testid="guest-haraj-view">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h1 className="text-lg sm:text-xl font-bold">سوق الحراج المباشر</h1>
-                <p className="text-xs text-stone-500">تصفّح الإعلانات بحرية · سجّل دخولك عند التفاوض أو النشر</p>
+          <section className="space-y-5" aria-label="سوق الحراج" data-testid="guest-haraj-view">
+            <div className="rounded-2xl bg-gradient-to-l from-[#0E171D] via-[#0B2E26] to-[#0E7C5B] text-white p-5 sm:p-7 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-2 max-w-2xl">
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300">
+                  <Tag className="w-4 h-4" />
+                  <span>سوق الحراج المباشر في كنز اليمن</span>
+                </div>
+                <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold leading-tight text-balance">
+                  بيع وشراء مباشر بين المستخدمين بكل ثقة
+                </h1>
+                <p className="text-xs sm:text-sm text-emerald-50/90 leading-relaxed">
+                  سيارات، جوالات، طاقة شمسية، أثاث منزلي، ومعدات مهنية في جميع المحافظات اليمنية مع تفاوض مباشر وإمكانية حفظ المبلغ بالضمان.
+                </p>
+                <div className="flex flex-wrap items-center gap-3 pt-1 text-xs font-semibold text-amber-100 tabular-nums">
+                  <span>{filteredHaraj.length} إعلان نشط</span>
+                  <span aria-hidden="true" className="text-white/40">·</span>
+                  <span>فحص قبل التسليم</span>
+                  <span aria-hidden="true" className="text-white/40">·</span>
+                  <span>تغطية 22 محافظة</span>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => openAuthPrompt('post_haraj', 'نشر إعلان في الحراج')}
-                className="min-h-[44px] px-4 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="min-h-[46px] px-5 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#121619] text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer shadow-xs whitespace-nowrap"
               >
                 + أضف إعلان حراج
               </button>
             </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+              {['سيارات', 'جوالات', 'طاقة شمسية', 'أثاث', 'لابتوب'].map((kw) => (
+                <button
+                  key={kw}
+                  type="button"
+                  onClick={() => setSearchQuery(searchQuery === kw ? '' : kw)}
+                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    searchQuery === kw
+                      ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
+                      : 'bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 border-stone-200 dark:border-stone-700 hover:border-[#0E7C5B]/50'
+                  }`}
+                >
+                  {kw}
+                </button>
+              ))}
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="min-h-[38px] px-3 rounded-xl text-xs font-semibold text-amber-800 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  عرض الكل
+                </button>
+              )}
+            </div>
+
             {filteredHaraj.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-stone-300 dark:border-stone-700 p-10 text-center space-y-2">
-                <Tag className="w-7 h-7 mx-auto text-stone-400" />
-                <p className="text-sm text-stone-500">لا توجد إعلانات حراج نشطة حالياً.</p>
+              <div className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-8 sm:p-12 text-center space-y-4">
+                <Tag className="w-8 h-8 mx-auto text-[#0E7C5B]" />
+                <div className="space-y-1">
+                  <h2 className="text-base font-bold text-stone-900 dark:text-stone-100">
+                    {searchQuery ? 'لا توجد إعلانات مطابقة لبحثك حالياً' : 'سوق الحراج جاهز لاستقبال أول إعلان'}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-stone-500 max-w-md mx-auto leading-relaxed">
+                    {searchQuery
+                      ? 'جرّب مسح البحث أو اختيار تصنيف آخر، أو أضف طلبك أو سلعتك للبيع مباشرة.'
+                      : 'انشر سيارتك، هاتفك، أو معداتك مجاناً ووصلها لآلاف المشترين الموثقين في محافظتك.'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => openAuthPrompt('post_haraj', 'نشر إعلان في الحراج')}
+                    className="min-h-[42px] px-5 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-bold cursor-pointer"
+                  >
+                    + نشر إعلان الآن
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSection('storefront');
+                    }}
+                    className="min-h-[42px] px-5 rounded-xl border border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-200 text-xs font-semibold hover:bg-stone-50 dark:hover:bg-stone-800 cursor-pointer"
+                  >
+                    تصفح المتاجر المعتمدة
+                  </button>
+                </div>
               </div>
             ) : (
               <div
@@ -868,7 +1032,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                 {filteredHaraj.map((item) => (
                   <article
                     key={item.id}
-                    className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden flex flex-col"
+                    className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden flex flex-col hover:border-[#0E7C5B]/50 transition-colors"
                   >
                     <img
                       src={item.images?.[0] || FALLBACK_IMG}
@@ -882,19 +1046,19 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                     <div className="p-4 flex flex-col flex-1 justify-between gap-2.5">
                       <div>
                         <div className="text-[11px] text-stone-500 flex items-center gap-1">
-                          <MapPin className="w-3 h-3" />
+                          <MapPin className="w-3 h-3 text-[#0E7C5B]" />
                           <span>{item.governorate} · {item.district}</span>
                         </div>
                         <h3 className="mt-1 text-sm font-bold line-clamp-1">{item.title}</h3>
                       </div>
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
-                        <span className="text-sm font-bold text-amber-800 dark:text-amber-400 tabular-nums whitespace-nowrap">
+                        <span className="text-sm font-bold text-[#0E7C5B] dark:text-emerald-400 tabular-nums whitespace-nowrap">
                           {formatYer(item.price)}
                         </span>
                         <button
                           type="button"
                           onClick={() => openAuthPrompt('message_seller', `التفاوض حول "${item.title}"`)}
-                          className="min-h-[40px] px-3 rounded-lg bg-stone-100 dark:bg-stone-800 text-xs font-semibold hover:bg-amber-700 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                          className="min-h-[40px] px-3 rounded-lg bg-stone-100 dark:bg-stone-800 text-xs font-semibold hover:bg-[#0E7C5B] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
                         >
                           تفاوض ←
                         </button>
@@ -909,68 +1073,138 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
 
         {/* Guest Real Estate Section */}
         {section === 'real_estate' && (
-          <section className="space-y-4" aria-label="سوق العقارات" data-testid="guest-real-estate-view">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h1 className="text-lg sm:text-xl font-bold">العقارات في اليمن</h1>
-                <p className="text-xs text-stone-500">شقق، أراضٍ، محلات ومخازن موثّقة</p>
+          <section className="space-y-5" aria-label="سوق العقارات" data-testid="guest-real-estate-view">
+            <div className="rounded-2xl bg-gradient-to-l from-[#0E171D] via-[#0B2E26] to-[#0E7C5B] text-white p-5 sm:p-7 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-2 max-w-2xl">
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300">
+                  <Building2 className="w-4 h-4" />
+                  <span>بوابة العقارات الموثّقة في كنز اليمن</span>
+                </div>
+                <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold leading-tight text-balance">
+                  شقق، أراضٍ، فلل، ومحلات تجارية في جميع المحافظات
+                </h1>
+                <p className="text-xs sm:text-sm text-emerald-50/90 leading-relaxed">
+                  استعرض عروض البيع والإيجار مع المساحة والموقع الجغرافي والتواصل المباشر مع الملاك والمكاتب العقارية المعتمدة.
+                </p>
+                <div className="flex flex-wrap items-center gap-3 pt-1 text-xs font-semibold text-amber-100 tabular-nums">
+                  <span>{filteredRealEstate.length} عقار معروض حالياً</span>
+                  <span aria-hidden="true" className="text-white/40">·</span>
+                  <span>مواقع جغرافية واضحة</span>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => openAuthPrompt('post_real_estate', 'إضافة إعلان عقاري')}
-                className="min-h-[44px] px-4 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="min-h-[46px] px-5 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#121619] text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer shadow-xs whitespace-nowrap"
               >
                 + أضف عقار
               </button>
             </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+              {['شقة', 'أرض', 'فيلا', 'محل', 'مخزن'].map((kw) => (
+                <button
+                  key={kw}
+                  type="button"
+                  onClick={() => setSearchQuery(searchQuery === kw ? '' : kw)}
+                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    searchQuery === kw
+                      ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
+                      : 'bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 border-stone-200 dark:border-stone-700 hover:border-[#0E7C5B]/50'
+                  }`}
+                >
+                  {kw}
+                </button>
+              ))}
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="min-h-[38px] px-3 rounded-xl text-xs font-semibold text-amber-800 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  عرض الكل
+                </button>
+              )}
+            </div>
+
             {filteredRealEstate.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-stone-300 dark:border-stone-700 p-10 text-center space-y-2">
-                <Building2 className="w-7 h-7 mx-auto text-stone-400" />
-                <p className="text-sm text-stone-500">لا توجد إعلانات عقارية نشطة حالياً.</p>
+              <div className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-8 sm:p-12 text-center space-y-4">
+                <Building2 className="w-8 h-8 mx-auto text-[#0E7C5B]" />
+                <div className="space-y-1">
+                  <h2 className="text-base font-bold text-stone-900 dark:text-stone-100">
+                    لا توجد إعلانات عقارية مطابقة حالياً
+                  </h2>
+                  <p className="text-xs sm:text-sm text-stone-500 max-w-md mx-auto leading-relaxed">
+                    جرّب البحث بنوع عقار آخر أو أضف عرضك العقاري ليظهر للباحثين عن الشراء أو الإيجار.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openAuthPrompt('post_real_estate', 'إضافة إعلان عقاري')}
+                  className="min-h-[42px] px-5 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-bold cursor-pointer"
+                >
+                  + إضافة إعلان عقاري
+                </button>
               </div>
             ) : (
               <div
-                className={`grid grid-cols-2 md:grid-cols-3 ${
+                className={`grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 ${
                   gridColumns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
-                } gap-2.5 sm:gap-3.5 lg:gap-4`}
+                } gap-3 sm:gap-4`}
               >
-                {filteredRealEstate.map((ad) => (
-                  <article
-                    key={ad.id}
-                    className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden flex flex-col"
-                  >
-                    <img
-                      src={ad.images?.[0] || FALLBACK_IMG}
-                      alt={ad.title}
-                      referrerPolicy="no-referrer"
-                      className="aspect-[4/3] w-full object-cover bg-stone-100"
-                      onError={(e) => {
-                        (e.currentTarget as HTMLImageElement).src = FALLBACK_IMG;
-                      }}
-                    />
-                    <div className="p-4 flex flex-col flex-1 justify-between gap-2.5">
-                      <div>
-                        <div className="text-[11px] text-stone-500">
-                          {ad.governorate} · {ad.district}
-                          {ad.areaSquareMeters ? ` · ${ad.areaSquareMeters} م²` : ''}
+                {filteredRealEstate.map((ad) => {
+                  const currencyLabel =
+                    !ad.currency || ad.currency === 'YER'
+                      ? 'ر.ي'
+                      : ad.currency === 'SAR'
+                        ? 'ر.س'
+                        : ad.currency === 'USD'
+                          ? '$'
+                          : ad.currency;
+                  return (
+                    <article
+                      key={ad.id}
+                      className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden flex flex-col hover:border-[#0E7C5B]/50 transition-colors"
+                    >
+                      <img
+                        src={ad.images?.[0] || FALLBACK_IMG}
+                        alt={ad.title}
+                        referrerPolicy="no-referrer"
+                        className="aspect-[4/3] w-full object-cover bg-stone-100"
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).src = FALLBACK_IMG;
+                        }}
+                      />
+                      <div className="p-4 flex flex-col flex-1 justify-between gap-2.5">
+                        <div className="space-y-1">
+                          <div className="text-[11px] text-stone-500 flex flex-wrap items-center gap-1.5">
+                            <MapPin className="w-3 h-3 text-[#0E7C5B] shrink-0" />
+                            <span>{ad.governorate} · {ad.district}</span>
+                            {ad.areaSquareMeters ? (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="tabular-nums">{ad.areaSquareMeters} م²</span>
+                              </>
+                            ) : null}
+                          </div>
+                          <h3 className="text-sm font-bold line-clamp-1">{ad.title}</h3>
                         </div>
-                        <h3 className="mt-1 text-sm font-bold line-clamp-1">{ad.title}</h3>
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
+                          <span className="text-sm font-bold text-[#0E7C5B] dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                            {Math.round(ad.price).toLocaleString('en-US')} {currencyLabel}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openAuthPrompt('message_seller', `التواصل حول "${ad.title}"`)}
+                            className="min-h-[40px] px-3 rounded-lg bg-stone-100 dark:bg-stone-800 text-xs font-semibold hover:bg-[#0E7C5B] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            تواصل ←
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
-                        <span className="text-sm font-bold text-emerald-800 dark:text-emerald-400 tabular-nums whitespace-nowrap">
-                          {Math.round(ad.price).toLocaleString('en-US')} {ad.currency || 'YER'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => openAuthPrompt('message_seller', `التواصل حول "${ad.title}"`)}
-                          className="min-h-[40px] px-3 rounded-lg bg-stone-100 dark:bg-stone-800 text-xs font-semibold hover:bg-amber-700 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                        >
-                          تواصل ←
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                ))}
+                    </article>
+                  );
+                })}
               </div>
             )}
           </section>
@@ -980,6 +1214,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             <HealthcareView
               currentUser={null}
               governorates={resolvedGovernorates}
+              mapsApiKey={mapsApiKey}
               onOpenAuth={() => openAuthPrompt('checkout', 'تسجيل الدخول لحجز موعد أو إضافة منشأة طبية')}
             />
           </div>
@@ -1132,12 +1367,33 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
         pendingAction={pendingAction}
         governorates={resolvedGovernorates}
         config={resolvedConfig}
+        mapsApiKey={mapsApiKey}
         onClose={() => setAuthSheetOpen(false)}
         onAuthSuccess={(user, updatedConfig, token) => {
           setAuthSheetOpen(false);
           onAuthSuccess(user, updatedConfig, token);
         }}
         AuthGatewayComponent={AuthGatewayComponent}
+      />
+
+      <NearbyDiscoveryMapModal
+        isOpen={nearbyMapOpen}
+        onClose={() => setNearbyMapOpen(false)}
+        apiKey={mapsApiKey}
+        defaultFilter="all"
+        items={nearbyDiscoveryItems}
+        onSelectItem={(item) => {
+          setNearbyMapOpen(false);
+          if (item.type === 'healthcare' || item.type === 'pharmacy') {
+            setSection('healthcare');
+          } else {
+            setSection('storefront');
+            setSelectedStoreId(item.id);
+            setTimeout(() => {
+              document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
+            }, 80);
+          }
+        }}
       />
     </div>
   );

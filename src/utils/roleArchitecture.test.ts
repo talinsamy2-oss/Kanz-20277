@@ -48,12 +48,13 @@ test('Every permission key belongs to exactly one permission group without dupli
   }
 });
 
-test('ROLE_CATALOG & seed config cover all 10 roles cleanly with strict signup guards', () => {
-  assert.equal(ROLE_ORDER.length, 10);
-  assert.equal(NON_ADMIN_ROLES.length, 9);
+test('ROLE_CATALOG & seed config cover all 11 roles cleanly with strict signup guards', () => {
+  assert.equal(ROLE_ORDER.length, 11);
+  assert.equal(NON_ADMIN_ROLES.length, 10);
   assert.equal(SELF_SIGNUP_ROLES.length, 8);
   assert.equal(SELF_SIGNUP_ROLES.includes('admin'), false);
   assert.equal(SELF_SIGNUP_ROLES.includes('staff'), false);
+  assert.equal(SELF_SIGNUP_ROLES.includes('doctor'), false);
 
   for (const role of ROLE_ORDER) {
     assert.ok(ROLE_CATALOG[role], `Missing ROLE_CATALOG entry for ${role}`);
@@ -94,6 +95,15 @@ test('Each role resolves to its dedicated portal and respects RBAC section acces
   assert.equal(canUserAccessSection(null, 'jobs'), true);
   assert.equal(canUserAccessSection(null, 'admin'), false);
   assert.equal(canUserAccessSection(null, 'medical'), false);
+  assert.equal(canUserAccessSection(null, 'doctor'), false);
+
+  const doctor = makeUser({ role: 'doctor', doctorFacilityId: 'hc-1', doctorProfileId: 'doc-1' });
+  assert.equal(resolveDefaultSectionForUser(doctor), 'doctor');
+  assert.equal(resolvePrimaryPortalTarget(doctor).section, 'doctor');
+  assert.equal(canUserAccessSection(doctor, 'doctor'), true);
+  assert.equal(canUserAccessSection(doctor, 'healthcare'), true);
+  assert.equal(canUserAccessSection(doctor, 'medical'), false);
+  assert.equal(canUserAccessSection(doctor, 'admin'), false);
 });
 
 test('Suspended or pending users receive zero accessible sections and zero primary portals', () => {

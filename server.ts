@@ -49,7 +49,14 @@ async function startServer() {
     }
   };
 
-  const { app, db, sessionManager, handleLiveAiUpgrade, serverBuildId } = createPlatformApp({
+  const {
+    app,
+    db,
+    sessionManager,
+    handleLiveAiUpgrade,
+    handleTelehealthUpgrade,
+    serverBuildId,
+  } = createPlatformApp({
     onRealtimeEvent: broadcastWsEvent,
   });
   const httpServer = http.createServer(app);
@@ -130,6 +137,8 @@ async function startServer() {
         });
       } else if (pathname === '/ws/ai-live') {
         handleLiveAiUpgrade(req, socket, head);
+      } else if (pathname === '/ws/telehealth') {
+        void handleTelehealthUpgrade(req, socket, head);
       }
     } catch {
       // Ignore malformed upgrade URL; let other handlers manage or close

@@ -1,3 +1,5 @@
+import { normalizeGeoCoords } from './geoLocationEngine.ts';
+
 export type HealthcareFacilityType =
   | 'hospital'
   | 'clinic'
@@ -10,6 +12,24 @@ export type HealthcareFacilityType =
 export type AppointmentStatus = 'pending' | 'confirmed' | 'completed' | 'cancelled';
 
 export type AppointmentTimeSlot = 'morning' | 'afternoon' | 'evening';
+
+export type ConsultationType = 'in_person' | 'remote';
+
+export const CONSULTATION_TYPE_LABELS: Record<ConsultationType, string> = {
+  in_person: 'معاينة حضورية',
+  remote: 'استشارة عن بُعد',
+};
+
+export interface AppointmentAttachment {
+  id: string;
+  name: string;
+  url: string;
+  mimeType: string;
+  sizeBytes?: number;
+  kind: 'image' | 'pdf' | 'file';
+  uploadedByRole?: 'patient' | 'doctor' | 'facility' | 'admin';
+  uploadedAt?: string;
+}
 
 export type JobCategory =
   | 'medical'
@@ -29,11 +49,76 @@ export type JobStatus = 'open' | 'paused' | 'closed';
 
 export type JobApplicationStatus = 'submitted' | 'shortlisted' | 'accepted' | 'rejected';
 
+export type DoctorTitle =
+  | 'استشاري'
+  | 'مستشار طبي'
+  | 'أخصائي'
+  | 'طبيب عام'
+  | 'معالج'
+  | 'فني مختبر'
+  | 'صيدلي سريري';
+
+export const DOCTOR_TITLES: DoctorTitle[] = [
+  'استشاري',
+  'مستشار طبي',
+  'أخصائي',
+  'طبيب عام',
+  'معالج',
+  'فني مختبر',
+  'صيدلي سريري',
+];
+
+export const WEEKDAY_LABELS: string[] = [
+  'السبت',
+  'الأحد',
+  'الاثنين',
+  'الثلاثاء',
+  'الأربعاء',
+  'الخميس',
+  'الجمعة',
+];
+
+export interface HealthcareDoctor {
+  id: string;
+  name: string;
+  title: DoctorTitle;
+  specialty: string;
+  consultationFeeYer: number;
+  followUpFeeYer?: number | null;
+  remoteConsultationEnabled?: boolean;
+  remoteConsultationFeeYer?: number | null;
+  linkedUserId?: string;
+  loginPhone?: string;
+  loginUsername?: string;
+  portalAccountActive?: boolean;
+  qualifications?: string;
+  experienceYears?: number;
+  bio?: string;
+  photoUrl?: string;
+  availableDays: string[];
+  availableSlots: AppointmentTimeSlot[];
+  slotDurationMinutes: number;
+  maxPatientsPerSlot: number;
+  available: boolean;
+}
+
+export interface AppointmentMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderRole: 'patient' | 'doctor' | 'facility' | 'admin';
+  body: string;
+  attachments?: AppointmentAttachment[];
+  createdAt: string;
+}
+
 export interface HealthcareServiceItem {
   id: string;
   name: string;
+  specialty?: string;
   priceYer?: number | null;
   durationMinutes?: number | null;
+  preparationNotes?: string;
 }
 
 export interface HealthcareFacility {
@@ -49,13 +134,19 @@ export interface HealthcareFacility {
   description: string;
   specialties: string[];
   services: HealthcareServiceItem[];
+  doctors?: HealthcareDoctor[];
   consultationFeeYer: number;
+  remoteConsultationEnabled?: boolean;
+  remoteConsultationFeeYer?: number | null;
   workingHours: string;
   emergency24h: boolean;
   verified: boolean;
   active: boolean;
   rating: number;
   image?: string;
+  lat?: number;
+  lng?: number;
+  locationLabel?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -71,14 +162,59 @@ export interface HealthcareAppointment {
   patientAge?: number | null;
   specialty: string;
   serviceName: string;
+  consultationType?: ConsultationType;
+  doctorId?: string;
+  doctorName?: string;
+  doctorUserId?: string;
   appointmentDate: string;
   timeSlot: AppointmentTimeSlot;
+  scheduledTime?: string;
+  queueNumber?: number | null;
+  roomLabel?: string;
+  facilityNotes?: string;
+  diagnosisSummary?: string;
+  prescriptionNotes?: string;
+  completedAt?: string;
+  lastCallStatus?: 'idle' | 'ringing' | 'active' | 'ended';
+  lastCallAt?: string;
+  attachments?: AppointmentAttachment[];
+  messages?: AppointmentMessage[];
   notes?: string;
   feeYer: number;
   status: AppointmentStatus;
   createdAt: string;
   updatedAt: string;
 }
+
+export type JobApprovalStatus = 'pending_review' | 'approved' | 'rejected';
+
+export type JobPaymentStatus = 'free' | 'paid_wallet' | 'pending_transfer' | 'verified';
+
+export type JobPaymentMethod = 'free' | 'wallet' | 'transfer_ref';
+
+export interface JobsSectionConfig {
+  enabled: boolean;
+  postingFeeYer: number;
+  featuredFeeYer: number;
+  allowedDurationsDays: number[];
+  defaultDurationDays: number;
+  requireAdminApproval: boolean;
+  allowFreeForAdmins: boolean;
+  allowWalletPayment: boolean;
+  allowManualTransferRef: boolean;
+}
+
+export const DEFAULT_JOBS_SECTION_CONFIG: JobsSectionConfig = {
+  enabled: true,
+  postingFeeYer: 2000,
+  featuredFeeYer: 5000,
+  allowedDurationsDays: [7, 14, 30, 60],
+  defaultDurationDays: 30,
+  requireAdminApproval: false,
+  allowFreeForAdmins: true,
+  allowWalletPayment: true,
+  allowManualTransferRef: true,
+};
 
 export interface JobListing {
   id: string;
@@ -95,12 +231,28 @@ export interface JobListing {
   salaryNegotiable: boolean;
   description: string;
   requirements: string[];
+  experienceRequired?: string;
+  educationLevel?: string;
   contactPhone?: string;
   contactEmail?: string;
   deadline?: string;
+  durationDays?: number;
+  expiresAt?: string;
+  featured?: boolean;
+  approvalStatus?: JobApprovalStatus;
+  feeYer?: number;
+  featuredFeeYer?: number;
+  totalFeeYer?: number;
+  paymentStatus?: JobPaymentStatus;
+  paymentMethod?: JobPaymentMethod;
+  paymentRef?: string;
+  adminNote?: string;
+  viewsCount?: number;
   verified: boolean;
   status: JobStatus;
   applicantsCount: number;
+  isExpired?: boolean;
+  daysRemaining?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -180,6 +332,19 @@ export const JOB_APP_STATUS_LABELS: Record<JobApplicationStatus, string> = {
   rejected: 'مرفوض',
 };
 
+export const JOB_APPROVAL_STATUS_LABELS: Record<JobApprovalStatus, string> = {
+  pending_review: 'بانتظار مراجعة الإدارة',
+  approved: 'معتمد ومنشور',
+  rejected: 'مرفوض',
+};
+
+export const JOB_PAYMENT_STATUS_LABELS: Record<JobPaymentStatus, string> = {
+  free: 'مجاني',
+  paid_wallet: 'مدفوع من المحفظة',
+  pending_transfer: 'حوالة قيد التحقق',
+  verified: 'تم تأكيد الدفع',
+};
+
 const FACILITY_TYPES = new Set<string>(Object.keys(HEALTHCARE_TYPE_LABELS));
 const APPOINTMENT_SLOTS = new Set<string>(Object.keys(APPOINTMENT_SLOT_LABELS));
 const JOB_CATEGORIES = new Set<string>(Object.keys(JOB_CATEGORY_LABELS));
@@ -234,6 +399,81 @@ export function splitCommaLines(value: unknown, maxItems = 12): string[] {
     .slice(0, maxItems);
 }
 
+const ALLOWED_ATTACHMENT_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+]);
+
+export function sanitizeAppointmentAttachments(
+  raw: unknown,
+  defaultUploaderRole?: 'patient' | 'doctor' | 'facility' | 'admin'
+): AppointmentAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  const list: AppointmentAttachment[] = [];
+  for (let i = 0; i < raw.length && list.length < 10; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const rawUrl = typeof obj.url === 'string' ? obj.url.trim() : '';
+    if (!rawUrl) continue;
+
+    // Allow only internal /api/media/generated/... paths or https:// URLs (never javascript:, svg, html)
+    let safeUrl = '';
+    if (rawUrl.startsWith('/api/media/generated/') && /^\/api\/media\/generated\/[a-zA-Z0-9_-]{8,96}\.(png|jpg|jpeg|webp|pdf)$/.test(rawUrl)) {
+      safeUrl = rawUrl;
+    } else {
+      try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol === 'https:') {
+          safeUrl = parsed.toString();
+        }
+      } catch {
+        safeUrl = '';
+      }
+    }
+    if (!safeUrl) continue;
+
+    const rawMime = typeof obj.mimeType === 'string' ? obj.mimeType.trim().toLowerCase() : '';
+    const mimeType =
+      rawMime === 'image/jpg'
+        ? 'image/jpeg'
+        : ALLOWED_ATTACHMENT_MIMES.has(rawMime)
+          ? rawMime
+          : safeUrl.endsWith('.pdf')
+            ? 'application/pdf'
+            : safeUrl.endsWith('.png')
+              ? 'image/png'
+              : safeUrl.endsWith('.webp')
+                ? 'image/webp'
+                : 'image/jpeg';
+
+    const kind: 'image' | 'pdf' | 'file' =
+      mimeType === 'application/pdf' ? 'pdf' : mimeType.startsWith('image/') ? 'image' : 'file';
+    const name = cleanText(obj.name, 120) || (kind === 'pdf' ? 'تقرير طبي PDF' : 'صورة طبية');
+    const sizeNum = Number(obj.sizeBytes);
+    const sizeBytes = Number.isFinite(sizeNum) && sizeNum > 0 ? Math.min(20_000_000, Math.round(sizeNum)) : undefined;
+    const rawRole = typeof obj.uploadedByRole === 'string' ? obj.uploadedByRole : '';
+    const uploadedByRole =
+      rawRole === 'patient' || rawRole === 'doctor' || rawRole === 'facility' || rawRole === 'admin'
+        ? rawRole
+        : defaultUploaderRole;
+
+    list.push({
+      id: cleanText(obj.id, 60) || `att-${i + 1}-${Date.now().toString(36)}`,
+      name,
+      url: safeUrl,
+      mimeType,
+      ...(sizeBytes ? { sizeBytes } : {}),
+      kind,
+      ...(uploadedByRole ? { uploadedByRole } : {}),
+      uploadedAt: cleanText(obj.uploadedAt, 40) || new Date().toISOString(),
+    });
+  }
+  return list;
+}
+
 export function validateFacilityInput(raw: Record<string, unknown>):
   | {
       ok: true;
@@ -249,9 +489,14 @@ export function validateFacilityInput(raw: Record<string, unknown>):
         specialties: string[];
         services: HealthcareServiceItem[];
         consultationFeeYer: number;
+        remoteConsultationEnabled: boolean;
+        remoteConsultationFeeYer: number | null;
         workingHours: string;
         emergency24h: boolean;
         image: string;
+        lat?: number;
+        lng?: number;
+        locationLabel?: string;
       };
     }
   | { ok: false; error: string } {
@@ -274,7 +519,7 @@ export function validateFacilityInput(raw: Record<string, unknown>):
   const specialties = splitCommaLines(raw.specialties, 14);
   if (specialties.length === 0) specialties.push('طب عام');
 
-  const rawServices = Array.isArray(raw.services) ? raw.services : splitCommaLines(raw.services, 12);
+  const rawServices = Array.isArray(raw.services) ? raw.services : splitCommaLines(raw.services, 20);
   const services: HealthcareServiceItem[] = rawServices
     .map((item, idx): HealthcareServiceItem | null => {
       if (typeof item === 'string') {
@@ -288,23 +533,41 @@ export function validateFacilityInput(raw: Record<string, unknown>):
         if (!svcName) return null;
         const priceNum = Number(obj.priceYer);
         const durNum = Number(obj.durationMinutes);
+        const specialty = cleanText(obj.specialty, 80);
+        const preparationNotes = cleanText(obj.preparationNotes, 220);
         return {
           id: cleanText(obj.id, 40) || `svc-${idx + 1}`,
           name: svcName,
-          priceYer: Number.isFinite(priceNum) && priceNum >= 0 ? Math.round(priceNum) : null,
+          ...(specialty ? { specialty } : {}),
+          priceYer:
+            obj.priceYer !== null && obj.priceYer !== '' && Number.isFinite(priceNum) && priceNum >= 0
+              ? Math.round(priceNum)
+              : null,
           durationMinutes: Number.isFinite(durNum) && durNum > 0 ? Math.min(240, Math.round(durNum)) : 30,
+          ...(preparationNotes ? { preparationNotes } : {}),
         };
       }
       return null;
     })
     .filter((x): x is HealthcareServiceItem => x !== null)
-    .slice(0, 15);
+    .slice(0, 30);
 
   const feeRaw = Number(raw.consultationFeeYer);
   const consultationFeeYer = Number.isFinite(feeRaw) && feeRaw >= 0 ? Math.round(feeRaw) : 0;
+  const remoteConsultationEnabled = typeof raw.remoteConsultationEnabled === 'boolean' ? raw.remoteConsultationEnabled : false;
+  let remoteConsultationFeeYer: number | null = null;
+  if (raw.remoteConsultationFeeYer !== undefined && raw.remoteConsultationFeeYer !== null && raw.remoteConsultationFeeYer !== '') {
+    const rf = Number(raw.remoteConsultationFeeYer);
+    if (!Number.isFinite(rf) || rf < 0 || rf > 1_000_000) {
+      return { ok: false, error: 'سعر الاستشارة عن بعد غير صالح.' };
+    }
+    remoteConsultationFeeYer = Math.round(rf);
+  }
   const workingHours = cleanText(raw.workingHours, 90) || '8:30 صباحاً - 9:30 مساءً';
   const emergency24h = Boolean(raw.emergency24h);
   const image = normalizeSafeUrl(raw.image);
+  const coords = normalizeGeoCoords(raw.lat, raw.lng);
+  const locationLabel = cleanText(raw.locationLabel, 140);
 
   return {
     ok: true,
@@ -323,9 +586,117 @@ export function validateFacilityInput(raw: Record<string, unknown>):
           ? services
           : [{ id: 'svc-1', name: 'كشفية استشارية', priceYer: consultationFeeYer || null, durationMinutes: 30 }],
       consultationFeeYer,
+      remoteConsultationEnabled,
+      remoteConsultationFeeYer,
       workingHours,
       emergency24h,
       image,
+      ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
+      ...(locationLabel ? { locationLabel } : {}),
+    },
+  };
+}
+
+export function validateDoctorInput(raw: Record<string, unknown>):
+  | {
+      ok: true;
+      data: Omit<HealthcareDoctor, 'id'>;
+    }
+  | { ok: false; error: string } {
+  const name = cleanText(raw.name, 90);
+  if (name.length < 3) {
+    return { ok: false, error: 'يرجى إدخال اسم الطبيب أو الأخصائي (3 أحرف على الأقل).' };
+  }
+
+  const rawTitle = cleanText(raw.title, 40) as DoctorTitle;
+  const title: DoctorTitle = DOCTOR_TITLES.includes(rawTitle) ? rawTitle : 'أخصائي';
+
+  const specialty = cleanText(raw.specialty, 80);
+  if (specialty.length < 2) {
+    return { ok: false, error: 'يرجى تحديد التخصص الطبي للطبيب.' };
+  }
+
+  const feeNum = Number(raw.consultationFeeYer);
+  if (!Number.isFinite(feeNum) || feeNum < 0 || feeNum > 1_000_000) {
+    return { ok: false, error: 'يرجى إدخال سعر معاينة صالح بالريال اليمني.' };
+  }
+  const consultationFeeYer = Math.round(feeNum);
+
+  let followUpFeeYer: number | null = null;
+  if (raw.followUpFeeYer !== undefined && raw.followUpFeeYer !== '' && raw.followUpFeeYer !== null) {
+    const f = Number(raw.followUpFeeYer);
+    if (!Number.isFinite(f) || f < 0 || f > 1_000_000) {
+      return { ok: false, error: 'يرجى إدخال سعر مراجعة/متابعة صالح.' };
+    }
+    followUpFeeYer = Math.round(f);
+  }
+
+  const remoteConsultationEnabled =
+    typeof raw.remoteConsultationEnabled === 'boolean' ? raw.remoteConsultationEnabled : false;
+  let remoteConsultationFeeYer: number | null = null;
+  if (
+    raw.remoteConsultationFeeYer !== undefined &&
+    raw.remoteConsultationFeeYer !== '' &&
+    raw.remoteConsultationFeeYer !== null
+  ) {
+    const rf = Number(raw.remoteConsultationFeeYer);
+    if (!Number.isFinite(rf) || rf < 0 || rf > 1_000_000) {
+      return { ok: false, error: 'يرجى إدخال رسوم استشارة عن بعد صالحة.' };
+    }
+    remoteConsultationFeeYer = Math.round(rf);
+  }
+
+  const qualifications = cleanText(raw.qualifications, 160);
+  const expNum = Number(raw.experienceYears);
+  const experienceYears =
+    Number.isFinite(expNum) && expNum >= 0 ? Math.min(60, Math.round(expNum)) : undefined;
+  const bio = cleanText(raw.bio, 400);
+  const photoUrl = normalizeSafeUrl(raw.photoUrl);
+
+  const validDays = new Set(WEEKDAY_LABELS);
+  const rawDays = Array.isArray(raw.availableDays)
+    ? raw.availableDays.map((d) => cleanText(d, 20)).filter((d) => validDays.has(d))
+    : [];
+  const availableDays =
+    rawDays.length > 0 ? Array.from(new Set(rawDays)) : ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'];
+
+  const rawSlots = Array.isArray(raw.availableSlots)
+    ? raw.availableSlots
+        .map((s) => String(s))
+        .filter((s): s is AppointmentTimeSlot => APPOINTMENT_SLOTS.has(s))
+    : [];
+  const availableSlots: AppointmentTimeSlot[] =
+    rawSlots.length > 0 ? Array.from(new Set(rawSlots)) : ['morning', 'evening'];
+
+  const durRaw = Number(raw.slotDurationMinutes);
+  const slotDurationMinutes =
+    Number.isFinite(durRaw) && durRaw >= 5 && durRaw <= 180 ? Math.round(durRaw) : 20;
+
+  const maxRaw = Number(raw.maxPatientsPerSlot);
+  const maxPatientsPerSlot =
+    Number.isFinite(maxRaw) && maxRaw >= 1 && maxRaw <= 100 ? Math.round(maxRaw) : 12;
+
+  const available = typeof raw.available === 'boolean' ? raw.available : true;
+
+  return {
+    ok: true,
+    data: {
+      name,
+      title,
+      specialty,
+      consultationFeeYer,
+      followUpFeeYer,
+      remoteConsultationEnabled,
+      remoteConsultationFeeYer,
+      ...(qualifications ? { qualifications } : {}),
+      ...(experienceYears !== undefined ? { experienceYears } : {}),
+      ...(bio ? { bio } : {}),
+      ...(photoUrl ? { photoUrl } : {}),
+      availableDays,
+      availableSlots,
+      slotDurationMinutes,
+      maxPatientsPerSlot,
+      available,
     },
   };
 }
@@ -340,9 +711,13 @@ export function validateAppointmentInput(raw: Record<string, unknown>):
         patientAge: number | null;
         specialty: string;
         serviceName: string;
+        consultationType: ConsultationType;
+        doctorId?: string;
+        doctorName?: string;
         appointmentDate: string;
         timeSlot: AppointmentTimeSlot;
         notes: string;
+        attachments: AppointmentAttachment[];
       };
     }
   | { ok: false; error: string } {
@@ -364,8 +739,15 @@ export function validateAppointmentInput(raw: Record<string, unknown>):
     patientAge = Math.round(n);
   }
 
+  const rawType = String(raw.consultationType || 'in_person');
+  const consultationType: ConsultationType = rawType === 'remote' ? 'remote' : 'in_person';
+
   const specialty = cleanText(raw.specialty, 80) || 'طب عام';
-  const serviceName = cleanText(raw.serviceName, 100) || 'كشفية استشارية';
+  const serviceName =
+    cleanText(raw.serviceName, 100) ||
+    (consultationType === 'remote' ? 'استشارة طبية عن بُعد' : 'كشفية استشارية');
+  const doctorId = cleanText(raw.doctorId, 80) || undefined;
+  const doctorName = cleanText(raw.doctorName, 90) || undefined;
   const appointmentDate = cleanText(raw.appointmentDate, 20);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(appointmentDate)) {
     return { ok: false, error: 'يرجى اختيار تاريخ صحيح للموعد.' };
@@ -377,6 +759,7 @@ export function validateAppointmentInput(raw: Record<string, unknown>):
     : 'morning';
 
   const notes = cleanText(raw.notes, 400);
+  const attachments = sanitizeAppointmentAttachments(raw.attachments, 'patient');
 
   return {
     ok: true,
@@ -387,11 +770,310 @@ export function validateAppointmentInput(raw: Record<string, unknown>):
       patientAge,
       specialty,
       serviceName,
+      consultationType,
+      ...(doctorId ? { doctorId } : {}),
+      ...(doctorName ? { doctorName } : {}),
       appointmentDate,
       timeSlot,
       notes,
+      attachments,
     },
   };
+}
+
+export function validateAppointmentScheduleUpdate(raw: Record<string, unknown>):
+  | {
+      ok: true;
+      data: {
+        doctorId?: string;
+        doctorName?: string;
+        appointmentDate?: string;
+        timeSlot?: AppointmentTimeSlot;
+        scheduledTime?: string;
+        queueNumber?: number | null;
+        roomLabel?: string;
+        facilityNotes?: string;
+      };
+    }
+  | { ok: false; error: string } {
+  const data: {
+    doctorId?: string;
+    doctorName?: string;
+    appointmentDate?: string;
+    timeSlot?: AppointmentTimeSlot;
+    scheduledTime?: string;
+    queueNumber?: number | null;
+    roomLabel?: string;
+    facilityNotes?: string;
+  } = {};
+
+  if (raw.doctorId !== undefined) {
+    data.doctorId = cleanText(raw.doctorId, 80);
+  }
+  if (raw.doctorName !== undefined) {
+    data.doctorName = cleanText(raw.doctorName, 90);
+  }
+  if (raw.appointmentDate !== undefined) {
+    const dt = cleanText(raw.appointmentDate, 20);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) {
+      return { ok: false, error: 'صيغة تاريخ الموعد غير صحيحة (YYYY-MM-DD).' };
+    }
+    data.appointmentDate = dt;
+  }
+  if (raw.timeSlot !== undefined) {
+    const slot = String(raw.timeSlot);
+    if (!APPOINTMENT_SLOTS.has(slot)) {
+      return { ok: false, error: 'الفترة الزمنية المحددة غير صالحة.' };
+    }
+    data.timeSlot = slot as AppointmentTimeSlot;
+  }
+  if (raw.scheduledTime !== undefined) {
+    data.scheduledTime = cleanText(raw.scheduledTime, 30);
+  }
+  if (raw.queueNumber !== undefined) {
+    if (raw.queueNumber === null || raw.queueNumber === '') {
+      data.queueNumber = null;
+    } else {
+      const q = Number(raw.queueNumber);
+      if (!Number.isFinite(q) || q < 1 || q > 500) {
+        return { ok: false, error: 'رقم الدور يجب أن يكون بين 1 و 500.' };
+      }
+      data.queueNumber = Math.round(q);
+    }
+  }
+  if (raw.roomLabel !== undefined) {
+    data.roomLabel = cleanText(raw.roomLabel, 50);
+  }
+  if (raw.facilityNotes !== undefined) {
+    data.facilityNotes = cleanText(raw.facilityNotes, 400);
+  }
+
+  return { ok: true, data };
+}
+
+export function validateAppointmentMessageInput(
+  raw: Record<string, unknown>,
+  uploaderRole?: 'patient' | 'doctor' | 'facility' | 'admin'
+):
+  | { ok: true; body: string; attachments: AppointmentAttachment[] }
+  | { ok: false; error: string } {
+  const body = cleanText(raw.body, 800);
+  const attachments = sanitizeAppointmentAttachments(raw.attachments, uploaderRole);
+  if (body.length < 2 && attachments.length === 0) {
+    return { ok: false, error: 'يرجى كتابة نص الرسالة (حرفين على الأقل) أو إرفاق ملف/صورة طبية.' };
+  }
+  return {
+    ok: true,
+    body: body || 'مرفق طبي جديد',
+    attachments,
+  };
+}
+
+export function validateConsultationCompletionInput(raw: Record<string, unknown>):
+  | {
+      ok: true;
+      data: {
+        diagnosisSummary: string;
+        prescriptionNotes: string;
+        facilityNotes: string;
+        attachments: AppointmentAttachment[];
+      };
+    }
+  | { ok: false; error: string } {
+  const diagnosisSummary = cleanText(raw.diagnosisSummary, 1000);
+  if (diagnosisSummary.length < 4) {
+    return { ok: false, error: 'يرجى كتابة ملخص التقييم الطبي أو التشخيص (4 أحرف على الأقل).' };
+  }
+  const prescriptionNotes = cleanText(raw.prescriptionNotes, 1200);
+  const facilityNotes = cleanText(raw.facilityNotes, 600);
+  const attachments = sanitizeAppointmentAttachments(raw.attachments, 'doctor');
+
+  return {
+    ok: true,
+    data: {
+      diagnosisSummary,
+      prescriptionNotes,
+      facilityNotes,
+      attachments,
+    },
+  };
+}
+
+const SLOT_BASE_MINUTES: Record<AppointmentTimeSlot, number> = {
+  morning: 8 * 60 + 30, // 08:30
+  afternoon: 13 * 60, // 13:00
+  evening: 17 * 60, // 17:00
+};
+
+function formatArabicMinutesTime(totalMinutes: number): string {
+  const h24 = Math.floor(totalMinutes / 60) % 24;
+  const mins = totalMinutes % 60;
+  const suffix = h24 >= 12 ? 'م' : 'ص';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${String(mins).padStart(2, '0')} ${suffix}`;
+}
+
+export function getArabicWeekdayFromIsoDate(isoDate: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return '';
+  const dt = new Date(`${isoDate}T12:00:00Z`);
+  if (!Number.isFinite(dt.getTime())) return '';
+  // JS getUTCDay: 0=Sunday ... 6=Saturday
+  const map: Record<number, string> = {
+    6: 'السبت',
+    0: 'الأحد',
+    1: 'الاثنين',
+    2: 'الثلاثاء',
+    3: 'الأربعاء',
+    4: 'الخميس',
+    5: 'الجمعة',
+  };
+  return map[dt.getUTCDay()] || '';
+}
+
+export interface SlotAvailabilityItem {
+  slot: AppointmentTimeSlot;
+  label: string;
+  enabled: boolean;
+  bookedCount: number;
+  capacity: number;
+  remaining: number;
+  isFull: boolean;
+  nextQueueNumber: number;
+  suggestedTime: string;
+}
+
+export function computeSlotAvailability(params: {
+  facility: Pick<HealthcareFacility, 'id' | 'doctors'>;
+  appointments: HealthcareAppointment[];
+  date: string;
+  doctorId?: string;
+}): {
+  dayName: string;
+  doctorWorksOnDay: boolean;
+  slots: SlotAvailabilityItem[];
+} {
+  const { facility, appointments, date, doctorId } = params;
+  const doctor = doctorId
+    ? (facility.doctors || []).find((d) => d.id === doctorId)
+    : undefined;
+  const dayName = getArabicWeekdayFromIsoDate(date);
+  const doctorWorksOnDay =
+    !doctor || !dayName || doctor.availableDays.length === 0 || doctor.availableDays.includes(dayName);
+
+  const capacity = doctor ? Math.max(1, doctor.maxPatientsPerSlot || 12) : 20;
+  const duration = doctor ? Math.max(10, doctor.slotDurationMinutes || 20) : 20;
+
+  const activeForDay = appointments.filter(
+    (a) =>
+      a.facilityId === facility.id &&
+      a.appointmentDate === date &&
+      a.status !== 'cancelled' &&
+      (!doctorId || !a.doctorId || a.doctorId === doctorId)
+  );
+
+  const slotKeys: AppointmentTimeSlot[] = ['morning', 'afternoon', 'evening'];
+  const slots = slotKeys.map((slot): SlotAvailabilityItem => {
+    const enabled =
+      doctorWorksOnDay &&
+      (!doctor || doctor.available) &&
+      (!doctor || doctor.availableSlots.length === 0 || doctor.availableSlots.includes(slot));
+    const bookedCount = activeForDay.filter((a) => a.timeSlot === slot).length;
+    const remaining = Math.max(0, capacity - bookedCount);
+    const nextQueueNumber = bookedCount + 1;
+    const suggestedTime = formatArabicMinutesTime(
+      SLOT_BASE_MINUTES[slot] + bookedCount * duration
+    );
+    return {
+      slot,
+      label: APPOINTMENT_SLOT_LABELS[slot],
+      enabled,
+      bookedCount,
+      capacity,
+      remaining,
+      isFull: !enabled || remaining === 0,
+      nextQueueNumber,
+      suggestedTime,
+    };
+  });
+
+  return { dayName, doctorWorksOnDay, slots };
+}
+
+export function resolveConsultationFeeYer(params: {
+  facility: Pick<
+    HealthcareFacility,
+    'consultationFeeYer' | 'remoteConsultationEnabled' | 'remoteConsultationFeeYer' | 'services' | 'doctors'
+  >;
+  doctorId?: string;
+  serviceName?: string;
+  consultationType?: ConsultationType;
+}): number {
+  const { facility, doctorId, serviceName, consultationType } = params;
+  const doctor = doctorId
+    ? (facility.doctors || []).find((d) => d.id === doctorId)
+    : undefined;
+
+  if (consultationType === 'remote') {
+    if (
+      doctor &&
+      typeof doctor.remoteConsultationFeeYer === 'number' &&
+      doctor.remoteConsultationFeeYer >= 0
+    ) {
+      return doctor.remoteConsultationFeeYer;
+    }
+    if (
+      typeof facility.remoteConsultationFeeYer === 'number' &&
+      facility.remoteConsultationFeeYer >= 0
+    ) {
+      return facility.remoteConsultationFeeYer;
+    }
+    if (doctor && typeof doctor.consultationFeeYer === 'number') {
+      return doctor.consultationFeeYer;
+    }
+    return Math.max(0, facility.consultationFeeYer || 0);
+  }
+
+  const matchedService = serviceName
+    ? facility.services.find((s) => s.name === serviceName)
+    : undefined;
+
+  const isDoctorConsultChoice =
+    !serviceName ||
+    serviceName === 'معاينة عند الطبيب' ||
+    serviceName === 'كشفية واستشارة عند الطبيب' ||
+    serviceName === 'كشفية استشارية' ||
+    serviceName === 'استشارة طبية عن بُعد';
+
+  if (doctor && isDoctorConsultChoice && typeof doctor.consultationFeeYer === 'number') {
+    return doctor.consultationFeeYer;
+  }
+
+  if (matchedService && typeof matchedService.priceYer === 'number' && matchedService.priceYer >= 0) {
+    return matchedService.priceYer;
+  }
+
+  if (doctor && typeof doctor.consultationFeeYer === 'number') {
+    return doctor.consultationFeeYer;
+  }
+
+  return Math.max(0, facility.consultationFeeYer || 0);
+}
+
+export function buildAppointmentWhatsAppUrl(phone: string, text?: string): string {
+  const digits = String(phone || '').replace(/[^\d]/g, '');
+  if (!digits) return '';
+  let intl = digits;
+  if (digits.startsWith('00')) {
+    intl = digits.slice(2);
+  } else if (digits.length === 9 && digits.startsWith('7')) {
+    intl = `967${digits}`;
+  } else if (digits.length === 8 && digits.startsWith('0')) {
+    intl = `967${digits.slice(1)}`;
+  } else if (digits.startsWith('0') && digits.length >= 9) {
+    intl = `967${digits.slice(1)}`;
+  }
+  const q = text ? `?text=${encodeURIComponent(text)}` : '';
+  return `https://wa.me/${intl}${q}`;
 }
 
 export function validateJobInput(raw: Record<string, unknown>):
@@ -410,6 +1092,8 @@ export function validateJobInput(raw: Record<string, unknown>):
         salaryNegotiable: boolean;
         description: string;
         requirements: string[];
+        experienceRequired: string;
+        educationLevel: string;
         contactPhone: string;
         contactEmail: string;
         deadline: string;
@@ -446,12 +1130,14 @@ export function validateJobInput(raw: Record<string, unknown>):
     return { ok: false, error: 'الحد الأعلى للراتب يجب أن يكون أكبر من أو يساوي الحد الأدنى.' };
   }
 
-  const description = cleanText(raw.description, 1200);
+  const description = cleanText(raw.description, 1600);
   if (description.length < 10) {
     return { ok: false, error: 'يرجى كتابة وصف واضح للمهام والمسؤوليات الوظيفية.' };
   }
 
-  const requirements = splitCommaLines(raw.requirements, 12);
+  const requirements = splitCommaLines(raw.requirements, 14);
+  const experienceRequired = cleanText(raw.experienceRequired, 80);
+  const educationLevel = cleanText(raw.educationLevel, 80);
   const contactPhone = normalizeYemenPhone(raw.contactPhone);
   const contactEmailRaw = cleanText(raw.contactEmail, 100);
   const contactEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmailRaw) ? contactEmailRaw : '';
@@ -474,10 +1160,155 @@ export function validateJobInput(raw: Record<string, unknown>):
       salaryNegotiable,
       description,
       requirements,
+      experienceRequired,
+      educationLevel,
       contactPhone,
       contactEmail,
       deadline,
     },
+  };
+}
+
+export function normalizeJobsSectionConfig(raw?: Partial<JobsSectionConfig> | null): JobsSectionConfig {
+  const base = { ...DEFAULT_JOBS_SECTION_CONFIG };
+  if (!raw || typeof raw !== 'object') return base;
+
+  const allowed = Array.isArray(raw.allowedDurationsDays)
+    ? Array.from(
+        new Set(
+          raw.allowedDurationsDays
+            .map((d) => Math.round(Number(d)))
+            .filter((d) => Number.isFinite(d) && d >= 1 && d <= 365)
+        )
+      ).sort((a, b) => a - b)
+    : base.allowedDurationsDays;
+
+  const finalAllowed = allowed.length > 0 ? allowed : base.allowedDurationsDays;
+  const rawDefault = Math.round(Number(raw.defaultDurationDays));
+  const defaultDurationDays = finalAllowed.includes(rawDefault)
+    ? rawDefault
+    : finalAllowed.includes(base.defaultDurationDays)
+      ? base.defaultDurationDays
+      : finalAllowed[0];
+
+  const postingFee = Number(raw.postingFeeYer);
+  const featuredFee = Number(raw.featuredFeeYer);
+
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : base.enabled,
+    postingFeeYer: Number.isFinite(postingFee) && postingFee >= 0 ? Math.min(1_000_000, Math.round(postingFee)) : base.postingFeeYer,
+    featuredFeeYer: Number.isFinite(featuredFee) && featuredFee >= 0 ? Math.min(1_000_000, Math.round(featuredFee)) : base.featuredFeeYer,
+    allowedDurationsDays: finalAllowed,
+    defaultDurationDays,
+    requireAdminApproval:
+      typeof raw.requireAdminApproval === 'boolean'
+        ? raw.requireAdminApproval
+        : base.requireAdminApproval,
+    allowFreeForAdmins:
+      typeof raw.allowFreeForAdmins === 'boolean' ? raw.allowFreeForAdmins : base.allowFreeForAdmins,
+    allowWalletPayment:
+      typeof raw.allowWalletPayment === 'boolean' ? raw.allowWalletPayment : base.allowWalletPayment,
+    allowManualTransferRef:
+      typeof raw.allowManualTransferRef === 'boolean'
+        ? raw.allowManualTransferRef
+        : base.allowManualTransferRef,
+  };
+}
+
+export function validateJobsConfigInput(
+  raw: Record<string, unknown>
+): { ok: true; data: JobsSectionConfig } | { ok: false; error: string } {
+  if (raw.postingFeeYer !== undefined) {
+    const n = Number(raw.postingFeeYer);
+    if (!Number.isFinite(n) || n < 0 || n > 1_000_000) {
+      return { ok: false, error: 'رسوم نشر الوظيفة يجب أن تكون رقماً بين 0 و 1,000,000 ر.ي.' };
+    }
+  }
+  if (raw.featuredFeeYer !== undefined) {
+    const n = Number(raw.featuredFeeYer);
+    if (!Number.isFinite(n) || n < 0 || n > 1_000_000) {
+      return { ok: false, error: 'رسوم التمييز يجب أن تكون رقماً بين 0 و 1,000,000 ر.ي.' };
+    }
+  }
+  if (raw.allowedDurationsDays !== undefined) {
+    if (!Array.isArray(raw.allowedDurationsDays) || raw.allowedDurationsDays.length === 0) {
+      return { ok: false, error: 'يرجى تحديد مدة عرض واحدة على الأقل (بالأيام).' };
+    }
+    const invalid = raw.allowedDurationsDays.some((d) => {
+      const n = Number(d);
+      return !Number.isFinite(n) || n < 1 || n > 365;
+    });
+    if (invalid) {
+      return { ok: false, error: 'مدة عرض الإعلان يجب أن تكون بين 1 و 365 يوماً.' };
+    }
+  }
+  return { ok: true, data: normalizeJobsSectionConfig(raw as Partial<JobsSectionConfig>) };
+}
+
+export function computeJobExpiryIso(durationDays: number, fromMs = Date.now()): string {
+  const safeDays = Math.max(1, Math.min(365, Math.round(durationDays)));
+  return new Date(fromMs + safeDays * 86_400_000).toISOString();
+}
+
+export function resolveEffectiveJobExpiryMs(job: Pick<JobListing, 'expiresAt' | 'deadline'>): number | null {
+  if (job.expiresAt) {
+    const t = Date.parse(job.expiresAt);
+    if (Number.isFinite(t)) return t;
+  }
+  if (job.deadline && /^\d{4}-\d{2}-\d{2}$/.test(job.deadline)) {
+    const t = Date.parse(`${job.deadline}T23:59:59.999Z`);
+    if (Number.isFinite(t)) return t;
+  }
+  return null;
+}
+
+export function isJobExpired(job: Pick<JobListing, 'expiresAt' | 'deadline'>, nowMs = Date.now()): boolean {
+  const expiryMs = resolveEffectiveJobExpiryMs(job);
+  if (expiryMs === null) return false;
+  return expiryMs < nowMs;
+}
+
+export function getJobDaysRemaining(
+  job: Pick<JobListing, 'expiresAt' | 'deadline'>,
+  nowMs = Date.now()
+): number | null {
+  const expiryMs = resolveEffectiveJobExpiryMs(job);
+  if (expiryMs === null) return null;
+  const diff = expiryMs - nowMs;
+  if (diff <= 0) return 0;
+  return Math.ceil(diff / 86_400_000);
+}
+
+export function computeJobFeeSummary(params: {
+  config: JobsSectionConfig;
+  featured: boolean;
+  isAdmin: boolean;
+}): { feeYer: number; featuredFeeYer: number; totalFeeYer: number } {
+  const { config, featured, isAdmin } = params;
+  if (isAdmin && config.allowFreeForAdmins) {
+    return { feeYer: 0, featuredFeeYer: 0, totalFeeYer: 0 };
+  }
+  const feeYer = Math.max(0, Math.round(config.postingFeeYer || 0));
+  const featuredFeeYer = featured ? Math.max(0, Math.round(config.featuredFeeYer || 0)) : 0;
+  return { feeYer, featuredFeeYer, totalFeeYer: feeYer + featuredFeeYer };
+}
+
+export function enrichJobWithLifecycle(job: JobListing, nowMs = Date.now()): JobListing {
+  const expired = isJobExpired(job, nowMs);
+  const daysRemaining = getJobDaysRemaining(job, nowMs);
+  return {
+    ...job,
+    featured: Boolean(job.featured),
+    approvalStatus: job.approvalStatus || 'approved',
+    paymentStatus: job.paymentStatus || 'free',
+    durationDays: job.durationDays || 30,
+    expiresAt:
+      job.expiresAt ||
+      (job.deadline && /^\d{4}-\d{2}-\d{2}$/.test(job.deadline)
+        ? `${job.deadline}T23:59:59.999Z`
+        : undefined),
+    isExpired: expired,
+    daysRemaining,
   };
 }
 
@@ -567,13 +1398,71 @@ export function getSeedHealthcareFacilities(): HealthcareFacility[] {
       phone: '01442211',
       whatsapp: '777442211',
       description: 'مستشفى متكامل يضم أقسام الطوارئ على مدار الساعة، العناية المركزة، الجراحة، الباطنية، والأطفال مع كادر طبي معتمد.',
-      specialties: ['طوارئ', 'باطنية', 'أطفال', 'جراحة عامة', 'قلب وأوعية'],
+      specialties: ['باطنية', 'أطفال', 'قلب وأوعية', 'جراحة عامة', 'طوارئ'],
       services: [
-        { id: 'svc-1', name: 'كشفية أخصائي باطنية', priceYer: 5000, durationMinutes: 25 },
-        { id: 'svc-2', name: 'كشفية أطفال وحديثي ولادة', priceYer: 4500, durationMinutes: 20 },
-        { id: 'svc-3', name: 'تخطيط قلب وإيكو', priceYer: 12000, durationMinutes: 35 },
+        { id: 'svc-1', name: 'كشفية استشاري باطنية', specialty: 'باطنية', priceYer: 6000, durationMinutes: 25 },
+        { id: 'svc-2', name: 'كشفية أخصائي أطفال وحديثي ولادة', specialty: 'أطفال', priceYer: 4500, durationMinutes: 20 },
+        { id: 'svc-3', name: 'كشفية قلب + تخطيط وإيكو', specialty: 'قلب وأوعية', priceYer: 12000, durationMinutes: 35, preparationNotes: 'يفضل إحضار أي فحوصات أو أدوية قلبية سابقة.' },
+        { id: 'svc-4', name: 'استشارة جراحة عامة ومناظير', specialty: 'جراحة عامة', priceYer: 6500, durationMinutes: 25 },
       ],
-      consultationFeeYer: 5000,
+      doctors: [
+        {
+          id: 'doc-shifa-1',
+          name: 'د. عبدالملك الأصبحي',
+          title: 'استشاري',
+          specialty: 'باطنية',
+          consultationFeeYer: 6000,
+          followUpFeeYer: 2500,
+          remoteConsultationEnabled: true,
+          remoteConsultationFeeYer: 4000,
+          qualifications: 'البورد العربي في الأمراض الباطنية والسكري',
+          experienceYears: 15,
+          bio: 'خبرة واسعة في تشخيص وعلاج أمراض الجهاز الهضمي والسكري وضغط الدم.',
+          availableDays: ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء'],
+          availableSlots: ['morning', 'evening'],
+          slotDurationMinutes: 20,
+          maxPatientsPerSlot: 12,
+          available: true,
+        },
+        {
+          id: 'doc-shifa-2',
+          name: 'د. أروى الشامي',
+          title: 'أخصائي',
+          specialty: 'أطفال',
+          consultationFeeYer: 4500,
+          followUpFeeYer: 2000,
+          remoteConsultationEnabled: true,
+          remoteConsultationFeeYer: 3500,
+          qualifications: 'ماجستير طب الأطفال وحديثي الولادة — جامعة صنعاء',
+          experienceYears: 9,
+          bio: 'متخصصة في متابعة نمو الأطفال والتطعيمات وأمراض الصدر والحساسية.',
+          availableDays: ['السبت', 'الأحد', 'الثلاثاء', 'الخميس'],
+          availableSlots: ['morning', 'afternoon'],
+          slotDurationMinutes: 20,
+          maxPatientsPerSlot: 15,
+          available: true,
+        },
+        {
+          id: 'doc-shifa-3',
+          name: 'د. طارق السقاف',
+          title: 'استشاري',
+          specialty: 'قلب وأوعية',
+          consultationFeeYer: 8000,
+          followUpFeeYer: 3500,
+          remoteConsultationEnabled: true,
+          remoteConsultationFeeYer: 5500,
+          qualifications: 'زمالة أمراض القلب والقسطرة التشخيصية',
+          experienceYears: 14,
+          availableDays: ['الأحد', 'الاثنين', 'الأربعاء', 'الخميس'],
+          availableSlots: ['afternoon', 'evening'],
+          slotDurationMinutes: 25,
+          maxPatientsPerSlot: 10,
+          available: true,
+        },
+      ],
+      consultationFeeYer: 4500,
+      remoteConsultationEnabled: true,
+      remoteConsultationFeeYer: 3500,
       workingHours: 'مفتوح 24 ساعة (طوارئ واستقبال)',
       emergency24h: true,
       verified: true,
@@ -596,11 +1485,50 @@ export function getSeedHealthcareFacilities(): HealthcareFacility[] {
       description: 'عيادات أسنان حديثة مجهزة بأحدث أجهزة التصوير الرقمي وتقويم وزراعة الأسنان وتبييض الليزر مع تعقيم كامل.',
       specialties: ['زراعة أسنان', 'تقويم أسنان', 'علاج عصب', 'تبييض وتجميل'],
       services: [
-        { id: 'svc-1', name: 'فحص واستشارة أسنان', priceYer: 3000, durationMinutes: 20 },
-        { id: 'svc-2', name: 'تنظيف وإزالة جير وتلميع', priceYer: 8000, durationMinutes: 35 },
-        { id: 'svc-3', name: 'حشوة تجميلية للسن', priceYer: 12000, durationMinutes: 40 },
+        { id: 'svc-1', name: 'فحص واستشارة أسنان مع أشعة', specialty: 'علاج عصب', priceYer: 3000, durationMinutes: 20 },
+        { id: 'svc-2', name: 'تنظيف وإزالة جير وتلميع', specialty: 'تبييض وتجميل', priceYer: 8000, durationMinutes: 35 },
+        { id: 'svc-3', name: 'حشوة تجميلية للسن', specialty: 'علاج عصب', priceYer: 12000, durationMinutes: 40 },
+        { id: 'svc-4', name: 'معاينة زراعة أو تقويم أسنان', specialty: 'تقويم أسنان', priceYer: 5000, durationMinutes: 30 },
+      ],
+      doctors: [
+        {
+          id: 'doc-aden-1',
+          name: 'د. مروان باوزير',
+          title: 'استشاري',
+          specialty: 'زراعة أسنان',
+          consultationFeeYer: 5000,
+          followUpFeeYer: 2000,
+          remoteConsultationEnabled: true,
+          remoteConsultationFeeYer: 3500,
+          qualifications: 'زمالة زراعة وجراحة الفم والوجه والفكين',
+          experienceYears: 12,
+          availableDays: ['السبت', 'الأحد', 'الاثنين', 'الأربعاء'],
+          availableSlots: ['morning', 'evening'],
+          slotDurationMinutes: 30,
+          maxPatientsPerSlot: 8,
+          available: true,
+        },
+        {
+          id: 'doc-aden-2',
+          name: 'د. ريم العولقي',
+          title: 'أخصائي',
+          specialty: 'تقويم أسنان',
+          consultationFeeYer: 3000,
+          followUpFeeYer: 1500,
+          remoteConsultationEnabled: true,
+          remoteConsultationFeeYer: 2500,
+          qualifications: 'ماجستير تقويم الأسنان والتجميل',
+          experienceYears: 8,
+          availableDays: ['السبت', 'الثلاثاء', 'الأربعاء', 'الخميس'],
+          availableSlots: ['afternoon', 'evening'],
+          slotDurationMinutes: 25,
+          maxPatientsPerSlot: 10,
+          available: true,
+        },
       ],
       consultationFeeYer: 3000,
+      remoteConsultationEnabled: true,
+      remoteConsultationFeeYer: 2500,
       workingHours: '9:00 صباحاً - 9:00 مساءً',
       emergency24h: false,
       verified: true,
@@ -623,9 +1551,26 @@ export function getSeedHealthcareFacilities(): HealthcareFacility[] {
       description: 'فحوصات مخبرية دقيقة، تحاليل شاملة، هرمونات، فيتامينات، مع خدمة السحب المنزلي وإرسال النتائج عبر الواتساب.',
       specialties: ['تحاليل شاملة', 'هرمونات وفيتامينات', 'فحص ما قبل الزواج', 'سحب منزلي'],
       services: [
-        { id: 'svc-1', name: 'تحليل دم شامل (CBC)', priceYer: 2500, durationMinutes: 15 },
-        { id: 'svc-2', name: 'باقة الفحص الشامل والسكري', priceYer: 14000, durationMinutes: 20 },
-        { id: 'svc-3', name: 'سحب عينات منزلي', priceYer: 3500, durationMinutes: 30 },
+        { id: 'svc-1', name: 'تحليل دم شامل (CBC)', specialty: 'تحاليل شاملة', priceYer: 2500, durationMinutes: 15 },
+        { id: 'svc-2', name: 'باقة الفحص الشامل والسكري والدهون', specialty: 'تحاليل شاملة', priceYer: 14000, durationMinutes: 20, preparationNotes: 'يتطلب صيام 8 - 10 ساعات قبل سحب العينة (يُسمح بالماء).' },
+        { id: 'svc-3', name: 'سحب عينات منزلي', specialty: 'سحب منزلي', priceYer: 3500, durationMinutes: 30 },
+      ],
+      doctors: [
+        {
+          id: 'doc-lab-1',
+          name: 'د. مازن الشرعبي',
+          title: 'استشاري',
+          specialty: 'تحاليل شاملة',
+          consultationFeeYer: 2500,
+          followUpFeeYer: 0,
+          qualifications: 'دكتوراه المختبرات الطبية وأمراض الدم',
+          experienceYears: 11,
+          availableDays: ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'],
+          availableSlots: ['morning', 'afternoon', 'evening'],
+          slotDurationMinutes: 15,
+          maxPatientsPerSlot: 20,
+          available: true,
+        },
       ],
       consultationFeeYer: 2500,
       workingHours: '7:30 صباحاً - 10:00 مساءً',
@@ -650,10 +1595,49 @@ export function getSeedHealthcareFacilities(): HealthcareFacility[] {
       description: 'متابعة الحمل، السونار الرباعي، عيادة الأطفال والتطعيمات، واستشارات التغذية بقيادة طبيبات متخصصات.',
       specialties: ['نساء وولادة', 'أطفال', 'سونار رباعي', 'تغذية علاجية'],
       services: [
-        { id: 'svc-1', name: 'كشفية ومتابعة حمل', priceYer: 4000, durationMinutes: 25 },
-        { id: 'svc-2', name: 'فحص سونار متقدم', priceYer: 6500, durationMinutes: 20 },
+        { id: 'svc-1', name: 'كشفية ومتابعة حمل', specialty: 'نساء وولادة', priceYer: 4000, durationMinutes: 25 },
+        { id: 'svc-2', name: 'فحص سونار رباعي متقدم', specialty: 'سونار رباعي', priceYer: 6500, durationMinutes: 20 },
+        { id: 'svc-3', name: 'كشفية عيادة الأطفال والتغذية', specialty: 'أطفال', priceYer: 3500, durationMinutes: 20 },
       ],
-      consultationFeeYer: 4000,
+      doctors: [
+        {
+          id: 'doc-taiz-1',
+          name: 'د. نادية المقطري',
+          title: 'أخصائي',
+          specialty: 'نساء وولادة',
+          consultationFeeYer: 4000,
+          followUpFeeYer: 2000,
+          remoteConsultationEnabled: true,
+          remoteConsultationFeeYer: 3000,
+          qualifications: 'أخصائية أمراض النساء والتوليد والطب التناسلي',
+          experienceYears: 10,
+          availableDays: ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'],
+          availableSlots: ['morning', 'afternoon'],
+          slotDurationMinutes: 25,
+          maxPatientsPerSlot: 12,
+          available: true,
+        },
+        {
+          id: 'doc-taiz-2',
+          name: 'د. سمية العريقي',
+          title: 'أخصائي',
+          specialty: 'تغذية علاجية',
+          consultationFeeYer: 3500,
+          followUpFeeYer: 1500,
+          remoteConsultationEnabled: true,
+          remoteConsultationFeeYer: 2500,
+          qualifications: 'ماجستير التغذية العلاجية وصحة الأم والطفل',
+          experienceYears: 7,
+          availableDays: ['الأحد', 'الثلاثاء', 'الخميس'],
+          availableSlots: ['afternoon', 'evening'],
+          slotDurationMinutes: 20,
+          maxPatientsPerSlot: 10,
+          available: true,
+        },
+      ],
+      consultationFeeYer: 3500,
+      remoteConsultationEnabled: true,
+      remoteConsultationFeeYer: 2500,
       workingHours: '8:30 صباحاً - 8:30 مساءً',
       emergency24h: false,
       verified: true,
@@ -676,8 +1660,25 @@ export function getSeedHealthcareFacilities(): HealthcareFacility[] {
       description: 'برامج تأهيل ما بعد الإصابات والعمليات، علاج آلام الظهر والانزلاق الغضروفي، وجلسات علاج طبيعي منزلية.',
       specialties: ['علاج طبيعي', 'تأهيل إصابات رياضية', 'آلام العمود الفقري'],
       services: [
-        { id: 'svc-1', name: 'جلسة تقييم وعلاج طبيعي', priceYer: 6000, durationMinutes: 45 },
-        { id: 'svc-2', name: 'باقة 6 جلسات تأهيل', priceYer: 30000, durationMinutes: 45 },
+        { id: 'svc-1', name: 'جلسة تقييم وعلاج طبيعي', specialty: 'علاج طبيعي', priceYer: 6000, durationMinutes: 45 },
+        { id: 'svc-2', name: 'باقة 6 جلسات تأهيل شاملة', specialty: 'تأهيل إصابات رياضية', priceYer: 30000, durationMinutes: 45 },
+      ],
+      doctors: [
+        {
+          id: 'doc-phys-1',
+          name: 'د. سالم بن محفوظ',
+          title: 'معالج',
+          specialty: 'علاج طبيعي',
+          consultationFeeYer: 6000,
+          followUpFeeYer: 5000,
+          qualifications: 'دكتوراه العلاج الطبيعي وتأهيل العمود الفقري',
+          experienceYears: 9,
+          availableDays: ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء'],
+          availableSlots: ['morning', 'evening'],
+          slotDurationMinutes: 45,
+          maxPatientsPerSlot: 6,
+          available: true,
+        },
       ],
       consultationFeeYer: 6000,
       workingHours: '9:00 صباحاً - 8:00 مساءً',
@@ -702,10 +1703,31 @@ export function getSeedHealthcareFacilities(): HealthcareFacility[] {
       description: 'أدوية أصلية، مستلزمات طبية منزلية، حليب وعناية أطفال، مع خدمة توصيل الوصفات الطبية طوال اليوم.',
       specialties: ['أدوية ووصفات', 'مستلزمات طبية', 'عناية بالبشرة', 'توصيل فوري'],
       services: [
-        { id: 'svc-1', name: 'استشارة دوائية وتوفير وصفة', priceYer: 0, durationMinutes: 15 },
-        { id: 'svc-2', name: 'قياس ضغط وسكر', priceYer: 500, durationMinutes: 10 },
+        { id: 'svc-1', name: 'استشارة دوائية وتوفير وصفة', specialty: 'أدوية ووصفات', priceYer: 0, durationMinutes: 15 },
+        { id: 'svc-2', name: 'قياس ضغط وسكر ومؤشرات حيوية', specialty: 'مستلزمات طبية', priceYer: 500, durationMinutes: 10 },
+      ],
+      doctors: [
+        {
+          id: 'doc-pharm-1',
+          name: 'د. هيثم الوشلي',
+          title: 'صيدلي سريري',
+          specialty: 'أدوية ووصفات',
+          consultationFeeYer: 0,
+          followUpFeeYer: 0,
+          remoteConsultationEnabled: true,
+          remoteConsultationFeeYer: 1000,
+          qualifications: 'بكالوريوس صيدلة سريرية ومراجعة التداخلات الدوائية',
+          experienceYears: 8,
+          availableDays: ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'],
+          availableSlots: ['morning', 'afternoon', 'evening'],
+          slotDurationMinutes: 15,
+          maxPatientsPerSlot: 20,
+          available: true,
+        },
       ],
       consultationFeeYer: 0,
+      remoteConsultationEnabled: true,
+      remoteConsultationFeeYer: 1000,
       workingHours: 'مفتوح 24 ساعة يومياً',
       emergency24h: true,
       verified: true,
@@ -719,9 +1741,11 @@ export function getSeedHealthcareFacilities(): HealthcareFacility[] {
 }
 
 export function getSeedJobListings(): JobListing[] {
-  const now = new Date().toISOString();
-  const inTwoWeeks = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
-  const inOneMonth = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const inThreeDays = new Date(nowMs + 3 * 86_400_000).toISOString();
+  const inTwoWeeks = new Date(nowMs + 14 * 86_400_000).toISOString();
+  const inOneMonth = new Date(nowMs + 30 * 86_400_000).toISOString();
 
   return [
     {
@@ -739,9 +1763,19 @@ export function getSeedJobListings(): JobListing[] {
       salaryNegotiable: true,
       description: 'مطلوب صيدلي/ـة بخبرة في صرف الوصفات الطبية وإرشاد المرضى وإدارة مخزون الأدوية بنظام النقاط والباركود.',
       requirements: ['بكالوريوس صيدلة', 'ترخيص مزاولة مهنة ساري', 'خبرة لا تقل عن سنة', 'إجادة الحاسوب'],
+      experienceRequired: 'سنة إلى سنتين',
+      educationLevel: 'بكالوريوس صيدلة',
       contactPhone: '777600700',
       contactEmail: 'jobs@kanz-care.example',
-      deadline: inTwoWeeks,
+      deadline: inTwoWeeks.slice(0, 10),
+      durationDays: 14,
+      expiresAt: inTwoWeeks,
+      featured: true,
+      approvalStatus: 'approved',
+      paymentStatus: 'free',
+      feeYer: 0,
+      featuredFeeYer: 0,
+      totalFeeYer: 0,
       verified: true,
       status: 'open',
       applicantsCount: 4,
@@ -763,8 +1797,18 @@ export function getSeedJobListings(): JobListing[] {
       salaryNegotiable: true,
       description: 'فرصة عمل في قسم الطوارئ والعناية المركزة بنظام نوبات مرنة مع بيئة عمل احترافية وحوافز شهرية.',
       requirements: ['دبلوم أو بكالوريوس تمريض', 'خبرة عملية سنة في الطوارئ أو العناية', 'تحمل ضغط العمل'],
+      experienceRequired: 'سنة على الأقل',
+      educationLevel: 'دبلوم / بكالوريوس تمريض',
       contactPhone: '777442211',
-      deadline: inOneMonth,
+      deadline: inOneMonth.slice(0, 10),
+      durationDays: 30,
+      expiresAt: inOneMonth,
+      featured: false,
+      approvalStatus: 'approved',
+      paymentStatus: 'free',
+      feeYer: 0,
+      featuredFeeYer: 0,
+      totalFeeYer: 0,
       verified: true,
       status: 'open',
       applicantsCount: 7,
@@ -786,8 +1830,18 @@ export function getSeedJobListings(): JobListing[] {
       salaryNegotiable: true,
       description: 'نبحث عن مطور واجهات مبدع لبناء تطبيقات تجارة إلكترونية عربية متجاوبة وسريعة الأداء مع فريق عمل عن بُعد.',
       requirements: ['إجادة React و TypeScript و Tailwind', 'فهم جيد لتصميم RTL والهواتف', 'معرض أعمال سابق'],
+      experienceRequired: '2 - 4 سنوات',
+      educationLevel: 'بكالوريوس علوم حاسوب أو خبرة مكافئة',
       contactEmail: 'careers@madar-tech.example',
-      deadline: inOneMonth,
+      deadline: inOneMonth.slice(0, 10),
+      durationDays: 30,
+      expiresAt: inOneMonth,
+      featured: true,
+      approvalStatus: 'approved',
+      paymentStatus: 'free',
+      feeYer: 0,
+      featuredFeeYer: 0,
+      totalFeeYer: 0,
       verified: true,
       status: 'open',
       applicantsCount: 9,
@@ -809,8 +1863,18 @@ export function getSeedJobListings(): JobListing[] {
       salaryNegotiable: false,
       description: 'مسؤولية مطابقة المبيعات اليومية، متابعة الذمم، وإعداد التقارير المالية الشهرية عبر الأنظمة المحاسبية.',
       requirements: ['بكالوريوس محاسبة', 'خبرة سنتين في أنظمة نقاط البيع أو ERP', 'دقة عالية في الإدخال'],
+      experienceRequired: 'سنتان',
+      educationLevel: 'بكالوريوس محاسبة',
       contactPhone: '772551100',
-      deadline: inTwoWeeks,
+      deadline: inThreeDays.slice(0, 10),
+      durationDays: 14,
+      expiresAt: inThreeDays,
+      featured: false,
+      approvalStatus: 'approved',
+      paymentStatus: 'free',
+      feeYer: 0,
+      featuredFeeYer: 0,
+      totalFeeYer: 0,
       verified: true,
       status: 'open',
       applicantsCount: 5,
@@ -832,8 +1896,18 @@ export function getSeedJobListings(): JobListing[] {
       salaryNegotiable: true,
       description: 'دخل يومي مجزٍ وحوافز أسبوعية لتوصيل طلبات المتاجر والمطاعم والصيدليات مع مرونة كاملة في أوقات العمل.',
       requirements: ['رخصة قيادة سارية', 'معرفة جيدة بأحياء المدينة', 'هاتف ذكي واتصال إنترنت'],
+      experienceRequired: 'سنة قيادة',
+      educationLevel: 'ثانوية عامة',
       contactPhone: '777100200',
-      deadline: inOneMonth,
+      deadline: inOneMonth.slice(0, 10),
+      durationDays: 30,
+      expiresAt: inOneMonth,
+      featured: false,
+      approvalStatus: 'approved',
+      paymentStatus: 'free',
+      feeYer: 0,
+      featuredFeeYer: 0,
+      totalFeeYer: 0,
       verified: true,
       status: 'open',
       applicantsCount: 12,
@@ -855,8 +1929,18 @@ export function getSeedJobListings(): JobListing[] {
       salaryNegotiable: true,
       description: 'تركيب وصيانة وحدات التكييف السبليت ومنظومات الطاقة الشمسية للمنازل والشركات داخل المدينة وضواحيها.',
       requirements: ['خبرة عملية في التكييف والكهرباء', 'الالتزام بالمواعيد وسلامة العمل'],
+      experienceRequired: 'سنة إلى 3 سنوات',
+      educationLevel: 'دبلوم فني أو خبرة عملية',
       contactPhone: '775889900',
-      deadline: inTwoWeeks,
+      deadline: inTwoWeeks.slice(0, 10),
+      durationDays: 14,
+      expiresAt: inTwoWeeks,
+      featured: false,
+      approvalStatus: 'approved',
+      paymentStatus: 'free',
+      feeYer: 0,
+      featuredFeeYer: 0,
+      totalFeeYer: 0,
       verified: true,
       status: 'open',
       applicantsCount: 3,

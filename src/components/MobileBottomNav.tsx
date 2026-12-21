@@ -9,6 +9,7 @@ import {
   Store,
   Tag,
   Truck,
+  UserCheck,
   Wrench,
 } from 'lucide-react';
 import type {
@@ -77,6 +78,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           return <Shield className="w-4 h-4 shrink-0" />;
         case 'medical':
           return <Stethoscope className="w-4 h-4 shrink-0" />;
+        case 'doctor':
+          return <UserCheck className="w-4 h-4 shrink-0" />;
         case 'craftsman':
           return <Wrench className="w-4 h-4 shrink-0" />;
         case 'driver':

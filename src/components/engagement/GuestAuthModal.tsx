@@ -8,12 +8,14 @@ interface GuestAuthSheetProps {
   pendingAction: PendingGuestAction | null;
   governorates: YemenGovernorate[];
   config: CommissionConfig;
+  mapsApiKey?: string;
   onClose: () => void;
   onAuthSuccess: (user: PlatformUser, updatedConfig?: CommissionConfig, token?: string) => void;
   AuthGatewayComponent: React.ComponentType<{
     governorates: YemenGovernorate[];
     config: CommissionConfig;
     embedded?: boolean;
+    mapsApiKey?: string;
     onLoginSuccess: (user: PlatformUser, updatedConfig?: CommissionConfig, token?: string) => void;
     onRegisterSuccess: (user: PlatformUser, token?: string) => void;
   }>;
@@ -24,6 +26,7 @@ export const GuestAuthSheet: React.FC<GuestAuthSheetProps> = ({
   pendingAction,
   governorates,
   config,
+  mapsApiKey = '',
   onClose,
   onAuthSuccess,
   AuthGatewayComponent,
@@ -73,6 +76,7 @@ export const GuestAuthSheet: React.FC<GuestAuthSheetProps> = ({
             governorates={governorates}
             config={config}
             embedded
+            mapsApiKey={mapsApiKey}
             onLoginSuccess={(user, updatedConfig, token) => {
               onAuthSuccess(user, updatedConfig, token);
             }}
