@@ -477,8 +477,10 @@ export function resolveCategoryLiveImage(
   products: ProductItem[] = [],
   allCategories: PlatformCategory[] = []
 ): string {
-  const explicit = sanitizeSafeMediaUrl(category.imageUrl, '');
+  const rawImageUrl = typeof category.imageUrl === 'string' ? category.imageUrl.trim() : '';
+  const explicit = sanitizeSafeMediaUrl(rawImageUrl, '');
   if (explicit) return explicit;
+  if (rawImageUrl) return DEFAULT_CATEGORY_FALLBACK_IMAGE;
 
   const byId = BUILTIN_CATEGORY_IMAGE_BY_ID[category.id];
   if (byId) return byId;

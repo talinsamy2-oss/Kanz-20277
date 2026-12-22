@@ -218,20 +218,6 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         allowed: true,
       },
       {
-        id: 'healthcare',
-        label: 'المستشفيات والعيادات',
-        group: 'markets',
-        icon: <Stethoscope className="w-4 h-4 shrink-0" />,
-        allowed: true,
-      },
-      {
-        id: 'jobs',
-        label: 'الوظائف',
-        group: 'markets',
-        icon: <Briefcase className="w-4 h-4 shrink-0" />,
-        allowed: true,
-      },
-      {
         id: 'tracking',
         label: 'طلباتي',
         group: 'markets',
@@ -294,7 +280,12 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         allowed: hasPermission(currentUser, 'admin_dashboard', roleEntryPermissions),
       },
     ];
-    return all.filter((item) => item.allowed);
+    const seenIds = new Set<AppSection>();
+    return all.filter((item) => {
+      if (!item.allowed || seenIds.has(item.id)) return false;
+      seenIds.add(item.id);
+      return true;
+    });
   }, [currentUser, hasBusinessAccess]);
 
   const activeNavItem =
