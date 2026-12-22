@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ExternalLink,
   FileText,
@@ -83,6 +83,34 @@ export const AppointmentChatDrawer: React.FC<AppointmentChatDrawerProps> = ({
       ? `مرحباً ${appointment.patientName}، بخصوص موعدك رقم ${appointment.bookingCode} في ${appointment.facilityName} بتاريخ ${appointment.appointmentDate}${appointment.scheduledTime ? ` الساعة ${appointment.scheduledTime}` : ''}`
       : `مرحباً ${appointment.facilityName}، أستفسر عن حجزي رقم ${appointment.bookingCode} بتاريخ ${appointment.appointmentDate}`;
   const waUrl = targetPhone ? buildAppointmentWhatsAppUrl(targetPhone, waSummary) : '';
+
+  useEffect(() => {
+    let disposed = false;
+    const refreshMessages = async () => {
+      try {
+        const res = await fetch(
+          `/api/healthcare/appointments/${encodeURIComponent(appointment.id)}/messages`,
+          {
+            credentials: 'include',
+            headers: getAuthBearerHeaders(),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!disposed && res.ok && Array.isArray(data.messages)) {
+          onUpdatedAppointment({ ...appointment, messages: data.messages });
+        }
+      } catch {
+        // Keep the existing conversation visible during a transient network glitch.
+      }
+    };
+
+    const timer = window.setInterval(refreshMessages, 5000);
+    void refreshMessages();
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [appointment.id, onUpdatedAppointment]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

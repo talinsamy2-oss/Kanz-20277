@@ -266,7 +266,9 @@ export interface RealtimeNotification {
     | 'real_estate:approved'
     | 'craftsman'
     | 'craft:quote'
-    | 'business';
+    | 'business'
+    | 'healthcare_call'
+    | 'healthcare_message';
   type?: string;
   entityType?:
     | 'store'

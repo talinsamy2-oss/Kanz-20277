@@ -103,11 +103,15 @@ export interface CommunityHubRouteDeps {
     severity?: 'info' | 'warning' | 'critical'
   ) => void;
   dispatchNotification?: (params: {
-    userId: string;
-    type: string;
+    userId?: string;
+    type?: string;
+    eventType?: 'chat_message' | 'system_alert';
+    kind?: 'chat:message' | 'system:alert' | 'healthcare_call' | 'healthcare_message';
+    targetUserIds?: string[];
+    actorUserId?: string;
     title: string;
     body: string;
-    section?: string;
+    section?: 'healthcare' | 'doctor';
   }) => void;
 }
 
@@ -2265,8 +2269,10 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         targetIds.delete(actor.id);
         for (const targetUserId of targetIds) {
           dispatchNotification?.({
-            userId: targetUserId,
-            type: 'healthcare_call',
+            targetUserIds: [targetUserId],
+            actorUserId: actor.id,
+            eventType: 'system_alert',
+            kind: 'healthcare_call',
             title: `مكالمة فيديو مباشرة (${existing.bookingCode})`,
             body: `${actor.name} يدعوك للدخول إلى غرفة الاستشارة المرئية المباشرة.`,
             section: targetUserId === existing.doctorUserId ? 'doctor' : 'healthcare',
@@ -2395,8 +2401,10 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
       if (senderRole === 'patient') {
         if (facilityOwnerId && facilityOwnerId !== 'system' && facilityOwnerId !== actor.id) {
           dispatchNotification?.({
-            userId: facilityOwnerId,
-            type: 'healthcare_message',
+            targetUserIds: [facilityOwnerId],
+            actorUserId: actor.id,
+            eventType: 'chat_message',
+            kind: 'healthcare_message',
             title: `رسالة من المريض (${existing.bookingCode})`,
             body: `${existing.patientName}: ${validated.body.slice(0, 110)}`,
             section: 'healthcare',
@@ -2408,8 +2416,10 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
           existing.doctorUserId !== facilityOwnerId
         ) {
           dispatchNotification?.({
-            userId: existing.doctorUserId,
-            type: 'healthcare_message',
+            targetUserIds: [existing.doctorUserId],
+            actorUserId: actor.id,
+            eventType: 'chat_message',
+            kind: 'healthcare_message',
             title: `رسالة/مرفق جديد من المريض (${existing.bookingCode})`,
             body: `${existing.patientName}: ${validated.body.slice(0, 110)}`,
             section: 'doctor',
@@ -2417,8 +2427,10 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         }
       } else if (existing.userId !== actor.id) {
         dispatchNotification?.({
-          userId: existing.userId,
-          type: 'healthcare_message',
+          targetUserIds: [existing.userId],
+          actorUserId: actor.id,
+          eventType: 'chat_message',
+          kind: 'healthcare_message',
           title: `رسالة جديدة من ${message.senderName}`,
           body: `${validated.body.slice(0, 120)}`,
           section: 'healthcare',
