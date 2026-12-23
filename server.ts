@@ -66,10 +66,8 @@ async function startServer() {
   wss.on('connection', (socket: AuthenticatedSocket, req: http.IncomingMessage) => {
     socket.isAlive = true;
     try {
-      const reqUrl = new URL(req.url || '/ws', 'http://localhost');
-      const queryToken = reqUrl.searchParams.get('token')?.trim();
       const cookies = parseCookies(req.headers.cookie);
-      const token = queryToken || cookies[SESSION_COOKIE_NAME];
+      const token = cookies[SESSION_COOKIE_NAME];
       if (token) {
         const session = sessionManager.verifyToken(token);
         if (session) {
@@ -149,9 +147,20 @@ async function startServer() {
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
     app.use((req, res, next) => {
       if (!req.path.startsWith('/api/') && !req.path.startsWith('/ws')) {
-        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-        res.setHeader('Pragma', 'no-cache');
-        res.setHeader('Expires', '0');
+        const isVersionedViteDep =
+          req.path.startsWith('/node_modules/.vite/') &&
+          typeof req.query?.v === 'string' &&
+          req.query.v.length > 0;
+        const isStaticMediaAsset =
+          req.path.startsWith('/src/assets/images/') ||
+          /\.(?:png|jpe?g|webp|svg|ico|woff2?)$/i.test(req.path);
+        if (isVersionedViteDep || isStaticMediaAsset) {
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+        } else {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          res.setHeader('Pragma', 'no-cache');
+          res.setHeader('Expires', '0');
+        }
       }
       next();
     });

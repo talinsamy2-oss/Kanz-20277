@@ -415,6 +415,8 @@ export interface PlatformUser {
   medicalVerificationNote?: string;
   doctorFacilityId?: string;
   doctorProfileId?: string;
+  parentMedicalUserId?: string;
+  medicalSubAccountTitle?: string;
   isVerified?: boolean;
   lat?: number;
   lng?: number;
@@ -1027,6 +1029,7 @@ export interface VsCodroidSyncConfig {
 export interface CommissionConfig {
   merchantCommissionPercent: number;
   craftsmanCommissionPercent: number;
+  healthcareCommissionPercent?: number;
   driverDeliveryCommissionPercent: number;
   directTransportCommissionPercent?: number;
   harajEscrowCommissionPercent?: number;

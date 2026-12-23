@@ -41,7 +41,7 @@ function isAppSectionTarget(
   return target !== 'external';
 }
 
-export const GlobalAnnouncementBar: React.FC<GlobalAnnouncementBarProps> = ({
+export const GlobalAnnouncementBar: React.FC<GlobalAnnouncementBarProps> = React.memo(({
   config,
   onNavigateSection,
 }) => {
@@ -83,7 +83,7 @@ export const GlobalAnnouncementBar: React.FC<GlobalAnnouncementBarProps> = ({
       </div>
     </div>
   );
-};
+});
 
 interface InterfacePromoBannersProps {
   config: CommissionConfig;
@@ -285,7 +285,7 @@ interface SiteFooterProps {
   onNavigateSection?: (section: AppSection) => void;
 }
 
-export const SiteFooter: React.FC<SiteFooterProps> = ({
+export const SiteFooter: React.FC<SiteFooterProps> = React.memo(({
   config,
   onNavigateSection,
 }) => {
@@ -457,4 +457,4 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({
         </div>
       )}    </footer>
   );
-};
+});

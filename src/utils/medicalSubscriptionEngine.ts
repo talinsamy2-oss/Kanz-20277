@@ -1,3 +1,5 @@
+import type { PermissionKey, PlatformUser, StoreMember } from '../types/platform';
+
 export type MedicalEntityRole =
   | 'hospital'
   | 'clinic'
@@ -87,10 +89,10 @@ export const MEDICAL_ROLE_SHORT_LABELS: Record<MedicalEntityRole, string> = {
 };
 
 export const MEDICAL_ROLE_DESCRIPTIONS: Record<MedicalEntityRole, string> = {
-  hospital: 'إدارة الأقسام والمواعيد والوظائف وطلب المستلزمات بالجملة',
-  clinic: 'حجز المواعيد وإدارة الخدمات الطبية وطلب المستلزمات',
-  pharmacy: 'متجر إلكتروني للصيدلية والربط مع السوق وتوريد الجملة',
-  medical_wholesaler: 'بيع الأدوية والمستلزمات بالجملة للصيدليات والمستشفيات',
+  hospital: 'إدارة الأقسام والأطباء وحجوزات المواعيد والمعاينات وطلب المستلزمات بالجملة',
+  clinic: 'حجز المواعيد وإدارة الأطباء والمعاينات الطبية وطلب المستلزمات',
+  pharmacy: 'عرض المنتجات والأدوية والبيع المباشر عبر المتجر وطلب التوريد بالجملة (بدون حجز أو معاينة)',
+  medical_wholesaler: 'عرض كتالوج الأدوية والمستلزمات وبيعها بالجملة للصيدليات والمستشفيات (بدون حجز أو معاينة)',
 };
 
 export const MEDICAL_SUBSCRIPTION_STATUS_LABELS: Record<
@@ -119,6 +121,18 @@ export function isMedicalRole(role: string | undefined | null): role is MedicalE
     role === 'pharmacy' ||
     role === 'medical_wholesaler'
   );
+}
+
+export function isMedicalCareProviderRole(
+  role: string | undefined | null
+): role is 'hospital' | 'clinic' {
+  return role === 'hospital' || role === 'clinic';
+}
+
+export function isMedicalCommerceRole(
+  role: string | undefined | null
+): role is 'pharmacy' | 'medical_wholesaler' {
+  return role === 'pharmacy' || role === 'medical_wholesaler';
 }
 
 export function getMedicalDocRequirements(
@@ -343,17 +357,16 @@ export function computeMedicalDocCompletion(
 
 export function getFacilityTypeForMedicalRole(
   role: MedicalEntityRole
-): 'hospital' | 'clinic' | 'pharmacy' | null {
+): 'hospital' | 'clinic' | null {
   if (role === 'hospital') return 'hospital';
   if (role === 'clinic') return 'clinic';
-  if (role === 'pharmacy') return 'pharmacy';
   return null;
 }
 
 export function shouldCreateMarketplaceStoreForMedicalRole(
   role: MedicalEntityRole
 ): boolean {
-  return role === 'pharmacy' || role === 'medical_wholesaler';
+  return isMedicalCommerceRole(role);
 }
 
 export function generateWholesaleOrderCode(): string {
@@ -413,5 +426,166 @@ export function validateWholesaleOrderInput(raw: {
   return {
     ok: true,
     data: { supplierUserId, items: cleanItems, totalEstimateYer, notes },
+  };
+}
+
+export type MedicalSubAccountPresetKey =
+  | 'hospital_coordinator'
+  | 'medical_records'
+  | 'pharmacy_sales'
+  | 'wholesale_coordinator'
+  | 'hr_recruiter';
+
+export interface MedicalSubAccountPreset {
+  key: MedicalSubAccountPresetKey;
+  label: string;
+  description: string;
+  applicableRoles: MedicalEntityRole[];
+  defaultPermissions: PermissionKey[];
+  storeRole?: 'manager' | 'cashier' | 'inventory_manager' | 'accountant';
+}
+
+export const MEDICAL_SUB_ACCOUNT_PRESETS: MedicalSubAccountPreset[] = [
+  {
+    key: 'hospital_coordinator',
+    label: 'موظف استقبال ومواعيد',
+    description: 'تأكيد حجوزات المرضى وتنظيم جدول العيادات والأقسام',
+    applicableRoles: ['hospital', 'clinic'],
+    defaultPermissions: ['medical_portal', 'healthcare_directory', 'jobs_board'],
+  },
+  {
+    key: 'medical_records',
+    label: 'مشرف عيادات وملفات طبية',
+    description: 'متابعة ملفات المرضى والتنسيق مع أطباء المنشأة',
+    applicableRoles: ['hospital', 'clinic'],
+    defaultPermissions: ['medical_portal', 'healthcare_directory'],
+  },
+  {
+    key: 'pharmacy_sales',
+    label: 'صيدلي مبيعات ومخزون',
+    description: 'إدارة منتجات الصيدلية وفواتير البيع والمخزون ERP',
+    applicableRoles: ['pharmacy', 'medical_wholesaler'],
+    defaultPermissions: ['merchant_portal', 'business_erp', 'view_storefront'],
+    storeRole: 'cashier',
+  },
+  {
+    key: 'wholesale_coordinator',
+    label: 'مسؤول طلبات توريد وجملة',
+    description: 'إدارة عروض الجملة والكتالوج واستلام طلبات التوريد',
+    applicableRoles: ['medical_wholesaler', 'pharmacy'],
+    defaultPermissions: ['merchant_portal', 'business_erp', 'medical_portal', 'view_storefront'],
+    storeRole: 'manager',
+  },
+  {
+    key: 'hr_recruiter',
+    label: 'مسؤول توظيف وكوادر',
+    description: 'نشر إعلانات الوظائف الطبية ومراجعة المتقدمين للمنشأة',
+    applicableRoles: ['hospital', 'clinic', 'pharmacy', 'medical_wholesaler'],
+    defaultPermissions: ['jobs_post', 'jobs_board', 'medical_portal'],
+  },
+];
+
+const SAFE_MEDICAL_SUB_PERMISSIONS_BY_ROLE: Record<MedicalEntityRole, Set<PermissionKey>> = {
+  hospital: new Set<PermissionKey>([
+    'view_storefront',
+    'medical_portal',
+    'healthcare_directory',
+    'jobs_board',
+    'jobs_post',
+    'edit_own_profile',
+  ]),
+  clinic: new Set<PermissionKey>([
+    'view_storefront',
+    'medical_portal',
+    'healthcare_directory',
+    'jobs_board',
+    'jobs_post',
+    'edit_own_profile',
+  ]),
+  pharmacy: new Set<PermissionKey>([
+    'view_storefront',
+    'merchant_portal',
+    'business_erp',
+    'medical_portal',
+    'jobs_board',
+    'jobs_post',
+    'edit_own_profile',
+  ]),
+  medical_wholesaler: new Set<PermissionKey>([
+    'view_storefront',
+    'merchant_portal',
+    'business_erp',
+    'medical_portal',
+    'jobs_board',
+    'jobs_post',
+    'edit_own_profile',
+  ]),
+};
+
+export function resolveSafeMedicalSubPermissions(
+  entityRole: MedicalEntityRole,
+  requested?: unknown,
+  presetKey?: unknown
+): PermissionKey[] {
+  const allowedSet = SAFE_MEDICAL_SUB_PERMISSIONS_BY_ROLE[entityRole];
+  const preset = MEDICAL_SUB_ACCOUNT_PRESETS.find((item) => item.key === presetKey);
+  const rawList = Array.isArray(requested) && requested.length > 0
+    ? requested
+    : preset
+      ? preset.defaultPermissions
+      : entityRole === 'hospital' || entityRole === 'clinic'
+        ? (['medical_portal', 'healthcare_directory', 'jobs_board'] as PermissionKey[])
+        : (['merchant_portal', 'business_erp', 'view_storefront'] as PermissionKey[]);
+
+  const filtered = rawList.filter(
+    (permission): permission is PermissionKey =>
+      typeof permission === 'string' && allowedSet.has(permission as PermissionKey)
+  );
+  return filtered.length > 0
+    ? Array.from(new Set(filtered))
+    : entityRole === 'hospital' || entityRole === 'clinic'
+      ? ['medical_portal', 'healthcare_directory']
+      : ['merchant_portal', 'business_erp'];
+}
+
+export interface MedicalSubAccountSummary {
+  id: string;
+  kind: 'doctor' | 'staff';
+  name: string;
+  phone: string;
+  username?: string;
+  role: string;
+  titleLabel: string;
+  accountStatus: 'active' | 'pending_approval' | 'suspended';
+  permissions: PermissionKey[];
+  doctorFacilityId?: string;
+  doctorProfileId?: string;
+  parentMedicalUserId?: string;
+  storeRole?: string;
+  createdAt: string;
+}
+
+export function buildMedicalSubAccountSummary(
+  user: PlatformUser,
+  storeMember?: StoreMember
+): MedicalSubAccountSummary {
+  return {
+    id: user.id,
+    kind: user.role === 'doctor' ? 'doctor' : 'staff',
+    name: user.name,
+    phone: user.phone,
+    username: user.username,
+    role: user.role,
+    titleLabel:
+      user.medicalSubAccountTitle ||
+      user.staffTitle ||
+      (user.role === 'doctor' ? 'طبيب بالمنشأة' : 'موظف تابع للمنشأة'),
+    accountStatus: user.accountStatus,
+    permissions: Array.isArray(user.permissions) ? user.permissions : [],
+    doctorFacilityId: user.doctorFacilityId,
+    doctorProfileId: user.doctorProfileId,
+    parentMedicalUserId: user.parentMedicalUserId,
+    storeRole: storeMember?.storeRole,
+    createdAt: user.createdAt,
   };
 }

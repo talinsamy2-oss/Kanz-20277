@@ -62,6 +62,17 @@
   display: none;
 }
 
+/* Smooth scrolling optimization: skip layout/paint for offscreen cards */
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+}
+
+.cv-card-compact {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

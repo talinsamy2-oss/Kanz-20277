@@ -3234,6 +3234,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                         <article
                           key={product.id}
                           data-testid={`store-product-card-${product.id}`}
+                          data-kanz-live-entity="product"
+                          data-kanz-live-name={product.title}
+                          data-kanz-live-summary={`${prodCats.subName || prodCats.mainName} · ${activeSelectedStore.name} · ${fmtPrice(effectivePrice)} · ${product.inStock && !storeClosed ? 'متوفر' : storeClosed ? 'المتجر مغلق' : 'غير متوفر'}`}
                           className="bg-white border border-[#E2DFD7] hover:border-[#0E7C5B]/50 rounded-2xl overflow-hidden flex flex-col justify-between transition-all duration-200"
                         >
                           <div>

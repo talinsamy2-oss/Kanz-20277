@@ -1990,6 +1990,41 @@ export function registerAiRoutes({
     return /429|resource_exhausted|rate limit|quota|limit:\s*0/i.test(raw);
   };
 
+  interface ServerTtsCacheEntry {
+    clips: string[];
+    mimeType: string;
+    engine: string;
+    ttsModel?: string;
+    expiresAt: number;
+  }
+  const SERVER_TTS_CACHE_MAX = 120;
+  const SERVER_TTS_CACHE_TTL_MS = 30 * 60_000;
+  const serverTtsAudioCache = new Map<string, ServerTtsCacheEntry>();
+
+  function getCachedServerTts(key: string): ServerTtsCacheEntry | null {
+    const hit = serverTtsAudioCache.get(key);
+    if (!hit) return null;
+    if (Date.now() > hit.expiresAt) {
+      serverTtsAudioCache.delete(key);
+      return null;
+    }
+    // Refresh LRU order
+    serverTtsAudioCache.delete(key);
+    serverTtsAudioCache.set(key, hit);
+    return hit;
+  }
+
+  function setCachedServerTts(key: string, entry: Omit<ServerTtsCacheEntry, 'expiresAt'>): void {
+    if (serverTtsAudioCache.size >= SERVER_TTS_CACHE_MAX) {
+      const oldestKey = serverTtsAudioCache.keys().next().value;
+      if (oldestKey) serverTtsAudioCache.delete(oldestKey);
+    }
+    serverTtsAudioCache.set(key, {
+      ...entry,
+      expiresAt: Date.now() + SERVER_TTS_CACHE_TTL_MS,
+    });
+  }
+
   async function synthesizeGeminiSpeech(params: {
     text: string;
     ttsModel: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts';
@@ -2002,7 +2037,7 @@ export function registerAiRoutes({
     const candidateModels: ('gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts')[] =
       params.ttsModel === 'gemini-3.8-flash-tts'
         ? ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']
-        : ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+        : ['gemini-3.8-flash-lite-tts'];
 
     for (const modelId of candidateModels) {
       const blockedUntil = geminiTtsCooldownUntil.get(modelId) || 0;
@@ -2034,7 +2069,7 @@ export function registerAiRoutes({
             },
             store: false,
           } as Parameters<typeof client.interactions.create>[0],
-          { timeout: 9_000 }
+          { timeout: 2_800 }
         );
         const wavData = (
           interaction as unknown as { output_audio?: { data?: string } }
@@ -2047,7 +2082,9 @@ export function registerAiRoutes({
           geminiTtsCooldownUntil.set(modelId, Date.now() + 15 * 60_000);
           continue;
         }
-        throw err;
+        // Briefly cooldown transient 503/timeout/unsupported errors to avoid multi-second stalls on subsequent turns
+        geminiTtsCooldownUntil.set(modelId, Date.now() + 90_000);
+        continue;
       }
     }
     return null;
@@ -2058,31 +2095,31 @@ export function registerAiRoutes({
     if (chunks.length === 0) {
       return [];
     }
-    const clips: string[] = [];
-    for (const chunk of chunks) {
-      const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(
-        chunk
-      )}&tl=ar&client=tw-ob`;
-      const upstream = await fetch(ttsUrl, {
-        method: 'GET',
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-          Accept: 'audio/mpeg, audio/*;q=0.9',
-          Referer: 'https://translate.google.com/',
-        },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!upstream.ok) {
-        throw new Error(`HTTP ${upstream.status}`);
-      }
-      const arrayBuf = await upstream.arrayBuffer();
-      if (!arrayBuf || arrayBuf.byteLength < 512) {
-        throw new Error('Empty audio payload');
-      }
-      clips.push(Buffer.from(arrayBuf).toString('base64'));
-    }
-    return clips;
+    return Promise.all(
+      chunks.map(async (chunk) => {
+        const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(
+          chunk
+        )}&tl=ar&client=tw-ob`;
+        const upstream = await fetch(ttsUrl, {
+          method: 'GET',
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            Accept: 'audio/mpeg, audio/*;q=0.9',
+            Referer: 'https://translate.google.com/',
+          },
+          signal: AbortSignal.timeout(4000),
+        });
+        if (!upstream.ok) {
+          throw new Error(`HTTP ${upstream.status}`);
+        }
+        const arrayBuf = await upstream.arrayBuffer();
+        if (!arrayBuf || arrayBuf.byteLength < 512) {
+          throw new Error('Empty audio payload');
+        }
+        return Buffer.from(arrayBuf).toString('base64');
+      })
+    );
   }
 
   app.post('/api/ai/tts', async (req, res) => {
@@ -2171,6 +2208,24 @@ export function registerAiRoutes({
           : persona.ttsStylePrompt,
     });
 
+    const ttsCacheKey = `${ttsText}|${resolvedTtsModel}|${resolvedVoice}|${resolvedDialect}|${settings.useServerGeminiTts !== false ? 'g' : 'c'}`;
+    const cachedHit = getCachedServerTts(ttsCacheKey);
+    if (cachedHit) {
+      res.json({
+        audioBase64: cachedHit.clips[0],
+        clips: cachedHit.clips,
+        mimeType: cachedHit.mimeType,
+        engine: cachedHit.engine,
+        ttsModel: cachedHit.ttsModel,
+        voiceName: resolvedVoice,
+        dialect: resolvedDialect,
+        personaName: persona.name,
+        speechRate: resolvedRate,
+        cached: true,
+      });
+      return;
+    }
+
     if (settings.useServerGeminiTts !== false && process.env.GEMINI_API_KEY?.trim()) {
       try {
         const geminiWav = await synthesizeGeminiSpeech({
@@ -2180,6 +2235,12 @@ export function registerAiRoutes({
           styleDirective,
         });
         if (geminiWav) {
+          setCachedServerTts(ttsCacheKey, {
+            clips: [geminiWav],
+            mimeType: 'audio/wav',
+            engine: 'gemini_neural',
+            ttsModel: resolvedTtsModel,
+          });
           res.json({
             audioBase64: geminiWav,
             clips: [geminiWav],
@@ -2204,6 +2265,11 @@ export function registerAiRoutes({
         throw new Error('Empty audio synthesis payload');
       }
 
+      setCachedServerTts(ttsCacheKey, {
+        clips,
+        mimeType: 'audio/mpeg',
+        engine: 'sovereign_yemeni_tts',
+      });
       res.json({
         audioBase64: clips[0],
         clips,
@@ -2276,6 +2342,23 @@ export function registerAiRoutes({
     const ttsText =
       formatReplyForVoiceSpeech(rawText, resolvedDialect, 640) || rawText;
 
+    const cloudCacheKey = `cloud|${ttsText}`;
+    const cachedCloud = getCachedServerTts(cloudCacheKey);
+    if (cachedCloud) {
+      res.json({
+        audioBase64: cachedCloud.clips[0],
+        clips: cachedCloud.clips,
+        mimeType: cachedCloud.mimeType,
+        engine: 'arabic_cloud_tts',
+        voiceName: persona.voiceName,
+        dialect: resolvedDialect,
+        personaName: persona.name,
+        speechRate: resolvedRate,
+        cached: true,
+      });
+      return;
+    }
+
     try {
       const clips = await synthesizeArabicCloudSpeech(ttsText);
       if (clips.length === 0) {
@@ -2285,6 +2368,11 @@ export function registerAiRoutes({
         return;
       }
 
+      setCachedServerTts(cloudCacheKey, {
+        clips,
+        mimeType: 'audio/mpeg',
+        engine: 'arabic_cloud_tts',
+      });
       res.json({
         audioBase64: clips[0],
         clips,

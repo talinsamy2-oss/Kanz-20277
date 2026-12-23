@@ -1138,7 +1138,7 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                   return (
                     <article
                       key={ad.id}
-                      className="bg-white rounded-2xl overflow-hidden border border-[#E2DFD7] flex flex-col sm:flex-row group"
+                      className="cv-auto bg-white rounded-2xl overflow-hidden border border-[#E2DFD7] flex flex-col sm:flex-row group"
                     >
                       <div className="relative w-full sm:w-52 aspect-[16/10] sm:aspect-auto bg-[#EFECE4] overflow-hidden shrink-0">
                         {firstImage ? (
@@ -1147,6 +1147,7 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                             alt={ad.title}
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             loading="lazy"
+                            decoding="async"
                           />
                         ) : (
                           <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-[#0E7C5B] p-4">
@@ -1236,7 +1237,7 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                   return (
                     <article
                       key={ad.id}
-                      className="bg-white rounded-2xl overflow-hidden border border-[#E2DFD7] transition-all flex flex-col group"
+                      className="cv-auto bg-white rounded-2xl overflow-hidden border border-[#E2DFD7] transition-all flex flex-col group"
                     >
                       {/* Image & Badges */}
                       <div className="relative aspect-[16/10] bg-[#EFECE4] overflow-hidden">
@@ -1246,6 +1247,7 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                             alt={ad.title}
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             loading="lazy"
+                            decoding="async"
                           />
                         ) : (
                           <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[#0E7C5B]">

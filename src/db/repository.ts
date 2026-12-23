@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { eq, notInArray } from 'drizzle-orm';
+import { eq, notInArray, sql } from 'drizzle-orm';
+import { chunkArray } from '../../server/hardening';
 import type {
   BarcodeCatalogItem,
   BusinessAuditEntry,
@@ -1042,46 +1043,12 @@ export class SqlStateSyncTracker {
       await db.transaction(async (tx) => {
         if (changed('users')) {
           const ids = snapshot.users.map((u) => u.id);
-          for (const u of snapshot.users) {
+          for (const batch of chunkArray(snapshot.users, 100)) {
             await tx
               .insert(users)
-              .values({
-                id: u.id,
-                uid: u.uid ?? null,
-                username: u.username ?? null,
-                passwordHash: u.passwordHash ?? null,
-                tokenVersion: u.tokenVersion ?? 1,
-                mustResetPassword: Boolean(u.mustResetPassword),
-                name: u.name,
-                phone: u.phone,
-                email: u.email ?? null,
-                role: u.role,
-                staffTitle: u.staffTitle ?? null,
-                permissions: u.permissions ?? null,
-                governorate: u.governorate,
-                district: u.district,
-                savedAddress: u.savedAddress ?? null,
-                whatsappVerified: Boolean(u.whatsappVerified),
-                accountStatus: u.accountStatus,
-                walletBalance: Number(u.walletBalance) || 0,
-                preferredWallet: u.preferredWallet || 'jaib',
-                walletNumber: u.walletNumber || '',
-                isOnline: u.isOnline ?? null,
-                vehicleType: u.vehicleType ?? null,
-                nationalIdPhoto: u.nationalIdPhoto ?? null,
-                vehicleDocsPhoto: u.vehicleDocsPhoto ?? null,
-                craftSpecialty: u.craftSpecialty ?? null,
-                craftBio: u.craftBio ?? null,
-                craftExperienceYears: u.craftExperienceYears ?? null,
-                craftWarrantyDays: u.craftWarrantyDays ?? null,
-                craftWorkingHours: u.craftWorkingHours ?? null,
-                craftEmergencyAvailable: u.craftEmergencyAvailable ?? null,
-                rating: Number(u.rating) || 5,
-                createdAt: u.createdAt,
-              })
-              .onConflictDoUpdate({
-                target: users.id,
-                set: {
+              .values(
+                batch.map((u) => ({
+                  id: u.id,
                   uid: u.uid ?? null,
                   username: u.username ?? null,
                   passwordHash: u.passwordHash ?? null,
@@ -1112,6 +1079,42 @@ export class SqlStateSyncTracker {
                   craftWorkingHours: u.craftWorkingHours ?? null,
                   craftEmergencyAvailable: u.craftEmergencyAvailable ?? null,
                   rating: Number(u.rating) || 5,
+                  createdAt: u.createdAt,
+                }))
+              )
+              .onConflictDoUpdate({
+                target: users.id,
+                set: {
+                  uid: sql`excluded.uid`,
+                  username: sql`excluded.username`,
+                  passwordHash: sql`excluded.password_hash`,
+                  tokenVersion: sql`excluded.token_version`,
+                  mustResetPassword: sql`excluded.must_reset_password`,
+                  name: sql`excluded.name`,
+                  phone: sql`excluded.phone`,
+                  email: sql`excluded.email`,
+                  role: sql`excluded.role`,
+                  staffTitle: sql`excluded.staff_title`,
+                  permissions: sql`excluded.permissions`,
+                  governorate: sql`excluded.governorate`,
+                  district: sql`excluded.district`,
+                  savedAddress: sql`excluded.saved_address`,
+                  whatsappVerified: sql`excluded.whatsapp_verified`,
+                  accountStatus: sql`excluded.account_status`,
+                  walletBalance: sql`excluded.wallet_balance`,
+                  preferredWallet: sql`excluded.preferred_wallet`,
+                  walletNumber: sql`excluded.wallet_number`,
+                  isOnline: sql`excluded.is_online`,
+                  vehicleType: sql`excluded.vehicle_type`,
+                  nationalIdPhoto: sql`excluded.national_id_photo`,
+                  vehicleDocsPhoto: sql`excluded.vehicle_docs_photo`,
+                  craftSpecialty: sql`excluded.craft_specialty`,
+                  craftBio: sql`excluded.craft_bio`,
+                  craftExperienceYears: sql`excluded.craft_experience_years`,
+                  craftWarrantyDays: sql`excluded.craft_warranty_days`,
+                  craftWorkingHours: sql`excluded.craft_working_hours`,
+                  craftEmergencyAvailable: sql`excluded.craft_emergency_available`,
+                  rating: sql`excluded.rating`,
                 },
               });
           }

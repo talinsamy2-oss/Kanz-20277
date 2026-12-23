@@ -214,6 +214,7 @@ interface PlatformState {
 const DEFAULT_PUBLIC_CONFIG: CommissionConfig = {
   merchantCommissionPercent: 8,
   craftsmanCommissionPercent: 10,
+  healthcareCommissionPercent: 10,
   driverDeliveryCommissionPercent: 15,
   directTransportCommissionPercent: 12,
   harajEscrowCommissionPercent: 3,
@@ -2840,6 +2841,10 @@ export default function App() {
                 currentUser={currentUser}
                 governorates={state.governorates}
                 mapsApiKey={mapsApiKey}
+                healthcareCommissionPercent={
+                  state.config.healthcareCommissionPercent ?? state.config.craftsmanCommissionPercent
+                }
+                onStateMutated={refreshState}
                 onOpenAuth={() => setAuthModalOpen(true)}
               />
             )}

@@ -29,11 +29,19 @@ export interface LiveUiCandidate {
   kind: 'search' | 'button' | 'tab' | 'input' | 'select' | 'link';
   label: string;
   placeholder?: string;
+  contextLabel?: string;
 }
 
 export interface LiveUiControlDescriptor extends LiveUiCandidate {
   element: HTMLElement;
   rect: { left: number; top: number; width: number; height: number };
+}
+
+export interface LiveUiEntityDescriptor {
+  kind: string;
+  label: string;
+  summary: string;
+  actions: string[];
 }
 
 export interface LiveUiExecutionReport {
@@ -108,7 +116,10 @@ export function pickBestUiCandidate<T extends LiveUiCandidate>(
       const placeholderScore = candidate.placeholder
         ? scoreLiveUiLabelMatch(query, candidate.placeholder)
         : 0;
-      let score = Math.max(labelScore, placeholderScore);
+      const contextScore = candidate.contextLabel
+        ? scoreLiveUiLabelMatch(query, `${candidate.label} ${candidate.contextLabel}`)
+        : 0;
+      let score = Math.max(labelScore, placeholderScore, contextScore);
       if (score > 0 && preferredKinds?.includes(candidate.kind)) {
         score += 12;
       }
@@ -180,6 +191,14 @@ export function parseLiveUiCommand(
       operation: 'list_controls',
       autoDock: true,
     };
+  }
+
+  if (
+    /(?:ماذا|ايش|وش)\s+(?:يظهر|المعروض|الموجود)|(?:اعرض|اظهر)\s+(?:النتائج|المنتجات|المستشفيات|المنشآت|عناصر\s+الشاشة)|(?:لخص|صف)\s+(?:الشاشة|النتائج)|(?:ما\s+هي|ماهي)\s+(?:المنتجات|المستشفيات|المنشآت)\s+(?:الظاهرة|المعروضة)/i.test(
+      lower
+    )
+  ) {
+    return { operation: 'list_controls', autoDock: true };
   }
 
   // 3. Scroll screen
@@ -301,6 +320,12 @@ function isElementVisible(el: HTMLElement): boolean {
   return rect.width > 4 && rect.height > 4;
 }
 
+function isElementInViewport(el: HTMLElement): boolean {
+  if (typeof window === 'undefined') return false;
+  const rect = el.getBoundingClientRect();
+  return rect.bottom > 0 && rect.right > 0 && rect.top < window.innerHeight && rect.left < window.innerWidth;
+}
+
 function isInsideLiveAssistantUi(el: HTMLElement): boolean {
   return Boolean(
     el.closest('[data-kanz-live-ui="true"]') ||
@@ -360,6 +385,7 @@ export function collectLiveInteractiveControls(): LiveUiControlDescriptor[] {
       el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
         ? el.placeholder?.trim() || undefined
         : undefined;
+    const contextLabel = el.closest<HTMLElement>('[data-kanz-live-entity]')?.dataset.kanzLiveName?.trim();
     if (!label && !placeholder) continue;
 
     let kind: LiveUiCandidate['kind'] = 'button';
@@ -384,6 +410,7 @@ export function collectLiveInteractiveControls(): LiveUiControlDescriptor[] {
       kind,
       label: label || placeholder || 'عنصر تفاعلي',
       placeholder,
+      contextLabel,
       element: el,
       rect: {
         left: rect.left,
@@ -395,6 +422,53 @@ export function collectLiveInteractiveControls(): LiveUiControlDescriptor[] {
   }
 
   return controls;
+}
+
+export function collectLiveVisibleEntities(limit = 6): LiveUiEntityDescriptor[] {
+  if (typeof document === 'undefined') return [];
+
+  return Array.from(document.querySelectorAll<HTMLElement>('[data-kanz-live-entity]'))
+    .filter((el) => !isInsideLiveAssistantUi(el) && isElementVisible(el) && isElementInViewport(el))
+    .map((el) => {
+      const actions = Array.from(el.querySelectorAll<HTMLElement>('button, a[href]'))
+        .filter((action) => !isInsideLiveAssistantUi(action) && isElementVisible(action))
+        .map(extractReadableElementLabel)
+        .filter(Boolean)
+        .filter((label, index, labels) => labels.indexOf(label) === index)
+        .slice(0, 3);
+
+      return {
+        kind: el.dataset.kanzLiveEntity || 'item',
+        label: el.dataset.kanzLiveName?.trim() || '',
+        summary: el.dataset.kanzLiveSummary?.trim() || '',
+        actions,
+      };
+    })
+    .filter((entity) => entity.label || entity.summary)
+    .slice(0, Math.max(0, limit));
+}
+
+export function formatLiveScreenSummary(
+  entities: LiveUiEntityDescriptor[],
+  controlLabels: string[] = []
+): string {
+  const entityLines = entities.slice(0, 5).map((entity, index) => {
+    const details = [entity.summary, entity.actions.length ? `خيارات: ${entity.actions.join('، ')}` : '']
+      .filter(Boolean)
+      .join('؛ ');
+    return `${index + 1}. ${entity.label || 'عنصر ظاهر'}${details ? ` — ${details}` : ''}`;
+  });
+  const uniqueControls = controlLabels.filter((label, index, labels) => label && labels.indexOf(label) === index).slice(0, 6);
+  const parts: string[] = [];
+  if (entityLines.length) {
+    parts.push(`العناصر والنتائج الظاهرة الآن:\n${entityLines.join('\n')}`);
+  }
+  if (uniqueControls.length) {
+    parts.push(`أزرار وعناصر تحكم متاحة: ${uniqueControls.join(' • ')}`);
+  }
+  return parts.length
+    ? `${parts.join('\n')}\nاذكر اسم العنصر أو أحد الخيارات لأتفاعل معه أو أفتح تفاصيله.`
+    : 'لم أجد بطاقات أو أزراراً ظاهرة قابلة للتعرّف في الشاشة الحالية.';
 }
 
 function setReactControlledInputValue(
@@ -468,13 +542,11 @@ export async function executeLiveUiDirectiveInDom(
       .map((c) => c.label)
       .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
       .slice(0, 8);
+    const entities = collectLiveVisibleEntities();
     return {
       ok: true,
       availableLabels: buttonLabels,
-      actionSummaryAr:
-        buttonLabels.length > 0
-          ? `أهم الأزرار وعناصر التحكم الظاهرة الآن في هذه الشاشة: ${buttonLabels.join(' • ')}. قل «اضغط زر ...» أو «ابحث عن ...».`
-          : 'لا توجد أزرار ظاهرة حالياً في هذه الواجهة.',
+      actionSummaryAr: formatLiveScreenSummary(entities, buttonLabels),
     };
   }
 

@@ -160,7 +160,36 @@ test('runSovereignLocalAssistant matches comprehensive trained rules across doma
     assert.equal(voiceRes.matchedRule?.id, 'sov-pack-all-dialects-voice');
     assert.ok(voiceRes.reply.includes('Lahgtna-OmniVoice'));
 
-    // 4. Safe arithmetic MUST calculate rather than match static rule
+    // 4. AI privacy questions distinguish sovereign processing from cloud voice services
+    const privacyRes = runSovereignLocalAssistant({
+      db,
+      actor: admin,
+      interfaceDomain: 'storefront',
+      mode: 'companion_chat',
+      prompt: 'هل كنز لايف والذكاء السيادي يعالجان بياناتي محلياً أم يرسلانها إلى Gemini؟',
+      dialect: 'yemeni_balanced',
+      personaName: 'الخبير',
+    });
+    assert.equal(privacyRes.matchedRule?.id, 'sov-pack-all-ai-privacy-modes');
+    assert.ok(privacyRes.reply.includes('Gemini Live'));
+    assert.ok(privacyRes.reply.includes('Gemini Neural TTS'));
+
+    // 5. Live assistant guidance covers real task groups and its confirmation boundary
+    const liveTasksRes = runSovereignLocalAssistant({
+      db,
+      actor: admin,
+      interfaceDomain: 'storefront',
+      mode: 'companion_chat',
+      prompt: 'ما هي جميع المهام التي ينفذها مساعد كنز لايف صوتياً وتفاعلياً؟',
+      dialect: 'yemeni_balanced',
+      personaName: 'الخبير',
+    });
+    assert.equal(liveTasksRes.matchedRule?.id, 'sov-pack-all-live-assistant-v3');
+    assert.ok(liveTasksRes.reply.includes('المستشفيات والعيادات'));
+    assert.ok(liveTasksRes.reply.includes('موافقتك الصريحة'));
+    assert.ok(liveTasksRes.reply.includes('للمخولين فقط'));
+
+    // 6. Safe arithmetic MUST calculate rather than match static rule
     const mathRes = runSovereignLocalAssistant({
       db,
       actor: admin,
@@ -173,7 +202,7 @@ test('runSovereignLocalAssistant matches comprehensive trained rules across doma
     assert.equal(mathRes.matchedRule, undefined);
     assert.ok(mathRes.reply.includes('50,000'));
 
-    // 5. Structured ERP telemetry MUST run dynamic margin analysis
+    // 7. Structured ERP telemetry MUST run dynamic margin analysis
     const telemetryRes = runSovereignLocalAssistant({
       db,
       actor: admin,

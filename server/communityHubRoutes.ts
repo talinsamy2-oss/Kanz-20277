@@ -95,6 +95,19 @@ export interface CommunityHubRouteDeps {
     referenceCode: string;
     note: string;
   }) => Promise<{ ok: true; newBalance: number } | { ok: false; error: string }>;
+  chargeHealthcareAppointmentFee?: (params: {
+    userId: string;
+    amountYer: number;
+    referenceCode: string;
+    note: string;
+  }) => Promise<{ ok: true; newBalance: number } | { ok: false; error: string }>;
+  refundHealthcareAppointmentFee?: (params: {
+    userId: string;
+    amountYer: number;
+    paymentReference: string;
+    bookingCode: string;
+  }) => Promise<{ ok: true; newBalance: number } | { ok: false; error: string }>;
+  getHealthcareCommissionPercent?: () => number;
   appendAudit?: (
     actorName: string,
     actorRole: UserRole,
@@ -111,7 +124,7 @@ export interface CommunityHubRouteDeps {
     actorUserId?: string;
     title: string;
     body: string;
-    section?: 'healthcare' | 'doctor';
+    section?: 'healthcare' | 'doctor' | 'jobs';
   }) => void;
 }
 
@@ -165,6 +178,12 @@ interface AppointmentClinicalMeta {
   lastCallAt?: string;
   attachments?: AppointmentAttachment[];
   messages?: AppointmentMessage[];
+  paymentStatus?: HealthcareAppointment['paymentStatus'];
+  paymentMethod?: HealthcareAppointment['paymentMethod'];
+  paymentReference?: string;
+  platformFeePercent?: number;
+  platformFeeYer?: number;
+  facilityNetYer?: number;
 }
 
 interface PersistedCommunityStore {
@@ -318,6 +337,12 @@ function applyAppointmentOverlay(a: HealthcareAppointment): HealthcareAppointmen
     completedAt: meta.completedAt ?? a.completedAt,
     lastCallStatus: meta.lastCallStatus ?? a.lastCallStatus,
     lastCallAt: meta.lastCallAt ?? a.lastCallAt,
+    paymentStatus: meta.paymentStatus ?? a.paymentStatus,
+    paymentMethod: meta.paymentMethod ?? a.paymentMethod,
+    paymentReference: meta.paymentReference ?? a.paymentReference,
+    platformFeePercent: meta.platformFeePercent ?? a.platformFeePercent,
+    platformFeeYer: meta.platformFeeYer ?? a.platformFeeYer,
+    facilityNetYer: meta.facilityNetYer ?? a.facilityNetYer,
     attachments: Array.isArray(meta.attachments)
       ? meta.attachments
       : Array.isArray(a.attachments)
@@ -632,6 +657,9 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
     getJobsConfig,
     saveJobsConfig,
     chargeJobPostingFee,
+    chargeHealthcareAppointmentFee,
+    refundHealthcareAppointmentFee,
+    getHealthcareCommissionPercent,
     appendAudit,
     dispatchNotification,
   } = deps;
@@ -1728,6 +1756,8 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
       return;
     }
 
+    let chargedPayment: { referenceCode: string; amountYer: number; bookingCode: string } | null = null;
+    let createdAppointment: HealthcareAppointment | null = null;
     try {
       const facility = await loadFacilityById(validated.data.facilityId);
       if (!facility || !facility.active) {
@@ -1814,10 +1844,44 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         consultationType: validated.data.consultationType,
       });
 
+      const configuredCommission = Number(getHealthcareCommissionPercent?.() ?? 0);
+      const platformFeePercent = Number.isFinite(configuredCommission)
+        ? Math.min(50, Math.max(0, configuredCommission))
+        : 0;
+      const platformFeeYer = Math.round((feeYer * platformFeePercent) / 100);
+      const facilityNetYer = Math.max(0, feeYer - platformFeeYer);
+      const appointmentId = makeId('appt');
+      const bookingCode = generateBookingCode(Date.now(), crypto.randomBytes(2).toString('hex'));
+      const paymentReference = feeYer > 0 ? `MED-${bookingCode}` : undefined;
+      let walletBalance: number | undefined;
+
+      if (feeYer > 0) {
+        if (!chargeHealthcareAppointmentFee || !paymentReference) {
+          res.status(503).json({
+            error: 'الدفع عبر محفظة المنصة غير متاح حالياً، ولم يتم إنشاء الحجز.',
+          });
+          return;
+        }
+        const payment = await chargeHealthcareAppointmentFee({
+          userId: actor.id,
+          amountYer: feeYer,
+          referenceCode: paymentReference,
+          note: `دفع كشفية ${facility.name} للحجز ${bookingCode}. عمولة المنصة ${platformFeeYer} ر.ي، ومستحق المنشأة ${facilityNetYer} ر.ي.`,
+        });
+        if (!payment.ok) {
+          res.status(402).json({
+            error: payment.error || 'رصيد محفظة كنز غير كافٍ لإتمام الحجز.',
+          });
+          return;
+        }
+        chargedPayment = { referenceCode: paymentReference, amountYer: feeYer, bookingCode };
+        walletBalance = payment.newBalance;
+      }
+
       const now = new Date().toISOString();
       const appointment: HealthcareAppointment = {
-        id: makeId('appt'),
-        bookingCode: generateBookingCode(Date.now(), crypto.randomBytes(2).toString('hex')),
+        id: appointmentId,
+        bookingCode,
         facilityId: facility.id,
         facilityName: facility.name,
         userId: actor.id,
@@ -1842,6 +1906,12 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         messages: [],
         notes: validated.data.notes || undefined,
         feeYer,
+        paymentStatus: feeYer > 0 ? 'paid_wallet' : 'free',
+        paymentMethod: feeYer > 0 ? 'platform_wallet' : 'free',
+        paymentReference,
+        platformFeePercent,
+        platformFeeYer,
+        facilityNetYer,
         status: 'pending',
         createdAt: now,
         updatedAt: now,
@@ -1856,6 +1926,12 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         queueNumber: appointment.queueNumber,
         attachments: appointment.attachments || [],
         messages: [],
+        paymentStatus: appointment.paymentStatus,
+        paymentMethod: appointment.paymentMethod,
+        paymentReference: appointment.paymentReference,
+        platformFeePercent: appointment.platformFeePercent,
+        platformFeeYer: appointment.platformFeeYer,
+        facilityNetYer: appointment.facilityNetYer,
       };
 
       if (isSqlConfigured()) {
@@ -1881,6 +1957,7 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
       } else {
         memoryAppointments.unshift(appointment);
       }
+      createdAppointment = appointment;
 
       const typeLabelAr =
         appointment.consultationType === 'remote' ? 'استشارة عن بُعد' : 'حجز موعد';
@@ -1909,8 +1986,37 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
 
       persistStoreToDisk();
       appendAudit?.(actor.name, actor.role, 'healthcare.appointment.book', appointment.bookingCode);
-      res.status(201).json({ ok: true, appointment: applyAppointmentOverlay(appointment) });
+      res.status(201).json({
+        ok: true,
+        appointment: applyAppointmentOverlay(appointment),
+        walletBalance,
+      });
     } catch {
+      if (createdAppointment) {
+        res.status(201).json({
+          ok: true,
+          appointment: applyAppointmentOverlay(createdAppointment),
+        });
+        return;
+      }
+      if (chargedPayment && refundHealthcareAppointmentFee) {
+        try {
+          await refundHealthcareAppointmentFee({
+            userId: actor.id,
+            amountYer: chargedPayment.amountYer,
+            paymentReference: chargedPayment.referenceCode,
+            bookingCode: chargedPayment.bookingCode,
+          });
+        } catch {
+          appendAudit?.(
+            actor.name,
+            actor.role,
+            'healthcare.appointment.payment_refund_failed',
+            chargedPayment.referenceCode,
+            'critical'
+          );
+        }
+      }
       res.status(500).json({ error: 'تعذر تأكيد حجز الموعد حالياً.' });
     }
   });
@@ -1946,6 +2052,38 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
           res.status(403).json({ error: 'غير مصرح لك بتعديل حالة هذا الموعد.' });
           return;
         }
+      }
+
+      if (nextStatus === 'cancelled' && existing.status === 'completed') {
+        res.status(409).json({ error: 'لا يمكن إلغاء موعد مكتمل من هذا المسار.' });
+        return;
+      }
+
+      let refundedWalletBalance: number | undefined;
+      if (
+        nextStatus === 'cancelled' &&
+        existing.paymentStatus === 'paid_wallet' &&
+        existing.feeYer > 0
+      ) {
+        if (!refundHealthcareAppointmentFee || !existing.paymentReference) {
+          res.status(503).json({ error: 'تعذر تنفيذ استرداد المبلغ حالياً؛ لم يتم إلغاء الموعد.' });
+          return;
+        }
+        const refund = await refundHealthcareAppointmentFee({
+          userId: existing.userId,
+          amountYer: existing.feeYer,
+          paymentReference: existing.paymentReference,
+          bookingCode: existing.bookingCode,
+        });
+        if (!refund.ok) {
+          res.status(503).json({ error: refund.error || 'تعذر استرداد المبلغ؛ لم يتم إلغاء الموعد.' });
+          return;
+        }
+        refundedWalletBalance = refund.newBalance;
+        appointmentMetaOverlay[id] = {
+          ...(appointmentMetaOverlay[id] || {}),
+          paymentStatus: 'refunded',
+        };
       }
 
       const updatedAt = new Date().toISOString();
@@ -1997,8 +2135,12 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         appointment: applyAppointmentOverlay({
           ...existing,
           status: nextStatus as AppointmentStatus,
+          ...(nextStatus === 'cancelled' && existing.paymentStatus === 'paid_wallet'
+            ? { paymentStatus: 'refunded' as const }
+            : {}),
           updatedAt,
         }),
+        walletBalance: refundedWalletBalance,
       });
     } catch {
       res.status(500).json({ error: 'تعذر تحديث حالة الموعد.' });

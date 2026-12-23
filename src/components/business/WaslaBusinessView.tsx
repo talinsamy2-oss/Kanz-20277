@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -41,22 +41,66 @@ import {
 } from '../../utils/businessEngine';
 import { formatYER } from '../../utils/commissionEngine';
 import { buildFinancialReportPdfSpec, type PdfDocumentSpec } from '../../utils/pdfExport';
-import { DocumentExportModal } from './DocumentExportModal';
-import { ProductAiMediaStudioModal } from '../media/ProductAiMediaStudioModal';
 import type {
   AccessibleBusinessStore,
   BusinessTabId,
   StoreWorkspaceData,
 } from './businessTypes';
-import { PosSalePanel } from './PosSalePanel';
-import { InventoryPanel } from './InventoryPanel';
-import { InvoicesPanel } from './InvoicesPanel';
-import { ContactsPanel, StocktakePanel } from './StocktakeAndContactsPanel';
-import { FinanceReportsPanel } from './FinanceReportsPanel';
-import { OffersPanel } from './OffersPanel';
-import { WholesalePanel } from './WholesalePanel';
-import { StoreManagerControlPanel } from './StoreManagerControlPanel';
-import { VouchersPanel } from './VouchersPanel';
+
+const LazyDocumentExportModal = lazy(() =>
+  import('./DocumentExportModal').then((m) => ({
+    default: m.DocumentExportModal,
+  }))
+);
+const LazyProductAiMediaStudioModal = lazy(() =>
+  import('../media/ProductAiMediaStudioModal').then((m) => ({
+    default: m.ProductAiMediaStudioModal,
+  }))
+);
+const LazyPosSalePanel = lazy(() =>
+  import('./PosSalePanel').then((m) => ({ default: m.PosSalePanel }))
+);
+const LazyInventoryPanel = lazy(() =>
+  import('./InventoryPanel').then((m) => ({ default: m.InventoryPanel }))
+);
+const LazyInvoicesPanel = lazy(() =>
+  import('./InvoicesPanel').then((m) => ({ default: m.InvoicesPanel }))
+);
+const LazyContactsPanel = lazy(() =>
+  import('./StocktakeAndContactsPanel').then((m) => ({
+    default: m.ContactsPanel,
+  }))
+);
+const LazyStocktakePanel = lazy(() =>
+  import('./StocktakeAndContactsPanel').then((m) => ({
+    default: m.StocktakePanel,
+  }))
+);
+const LazyFinanceReportsPanel = lazy(() =>
+  import('./FinanceReportsPanel').then((m) => ({
+    default: m.FinanceReportsPanel,
+  }))
+);
+const LazyOffersPanel = lazy(() =>
+  import('./OffersPanel').then((m) => ({ default: m.OffersPanel }))
+);
+const LazyWholesalePanel = lazy(() =>
+  import('./WholesalePanel').then((m) => ({ default: m.WholesalePanel }))
+);
+const LazyStoreManagerControlPanel = lazy(() =>
+  import('./StoreManagerControlPanel').then((m) => ({
+    default: m.StoreManagerControlPanel,
+  }))
+);
+const LazyVouchersPanel = lazy(() =>
+  import('./VouchersPanel').then((m) => ({ default: m.VouchersPanel }))
+);
+
+const BusinessPanelFallback: React.FC = () => (
+  <div className="bg-white border border-[#E2DFD7] rounded-xl p-8 text-center text-sm text-[#5C666E]">
+    جاري تحميل القسم...
+  </div>
+);
 
 interface QueuedBusinessOp {
   id: string;
@@ -1048,174 +1092,203 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
       )}
 
       {workspace && activeTab === 'pos' && (
-        <PosSalePanel
-          workspace={workspace}
-          currentUser={currentUser}
-          categories={categories}
-          governorates={governorates}
-          isOnline={isOnline}
-          onRefresh={refreshAll}
-          onApiRequest={apiRequest}
-          onQueueOffline={handleQueueOffline}
-          onSuccessToast={showToastSuccess}
-          onErrorToast={showToastError}
-        />
+        <Suspense fallback={<BusinessPanelFallback />}>
+          <LazyPosSalePanel
+            workspace={workspace}
+            currentUser={currentUser}
+            categories={categories}
+            governorates={governorates}
+            isOnline={isOnline}
+            onRefresh={refreshAll}
+            onApiRequest={apiRequest}
+            onQueueOffline={handleQueueOffline}
+            onSuccessToast={showToastSuccess}
+            onErrorToast={showToastError}
+          />
+        </Suspense>
       )}
 
       {workspace && activeTab === 'inventory' && (
-        <InventoryPanel
-          workspace={workspace}
-          currentUser={currentUser}
-          categories={categories}
-          governorates={governorates}
-          isOnline={isOnline}
-          onRefresh={refreshAll}
-          onApiRequest={apiRequest}
-          onQueueOffline={handleQueueOffline}
-          onCreateCategory={onCreateCategory}
-          onSuccessToast={showToastSuccess}
-          onErrorToast={showToastError}
-        />
+        <Suspense fallback={<BusinessPanelFallback />}>
+          <LazyInventoryPanel
+            workspace={workspace}
+            currentUser={currentUser}
+            categories={categories}
+            governorates={governorates}
+            isOnline={isOnline}
+            onRefresh={refreshAll}
+            onApiRequest={apiRequest}
+            onQueueOffline={handleQueueOffline}
+            onCreateCategory={onCreateCategory}
+            onSuccessToast={showToastSuccess}
+            onErrorToast={showToastError}
+          />
+        </Suspense>
       )}
 
       {workspace && activeTab === 'invoices' && (
-        <InvoicesPanel
-          workspace={workspace}
-          currentUser={currentUser}
-          categories={categories}
-          governorates={governorates}
-          isOnline={isOnline}
-          initialComposeType={invoiceComposePreset}
-          onRefresh={refreshAll}
-          onApiRequest={apiRequest}
-          onQueueOffline={handleQueueOffline}
-          onSuccessToast={showToastSuccess}
-          onErrorToast={showToastError}
-        />
+        <Suspense fallback={<BusinessPanelFallback />}>
+          <LazyInvoicesPanel
+            workspace={workspace}
+            currentUser={currentUser}
+            categories={categories}
+            governorates={governorates}
+            isOnline={isOnline}
+            initialComposeType={invoiceComposePreset}
+            onRefresh={refreshAll}
+            onApiRequest={apiRequest}
+            onQueueOffline={handleQueueOffline}
+            onSuccessToast={showToastSuccess}
+            onErrorToast={showToastError}
+          />
+        </Suspense>
       )}
 
       {workspace && activeTab === 'stocktake' && (
-        <StocktakePanel
-          workspace={workspace}
-          currentUser={currentUser}
-          categories={categories}
-          governorates={governorates}
-          isOnline={isOnline}
-          onRefresh={refreshAll}
-          onApiRequest={apiRequest}
-          onQueueOffline={handleQueueOffline}
-          onSuccessToast={showToastSuccess}
-          onErrorToast={showToastError}
-        />
+        <Suspense fallback={<BusinessPanelFallback />}>
+          <LazyStocktakePanel
+            workspace={workspace}
+            currentUser={currentUser}
+            categories={categories}
+            governorates={governorates}
+            isOnline={isOnline}
+            onRefresh={refreshAll}
+            onApiRequest={apiRequest}
+            onQueueOffline={handleQueueOffline}
+            onSuccessToast={showToastSuccess}
+            onErrorToast={showToastError}
+          />
+        </Suspense>
       )}
 
       {workspace && activeTab === 'contacts' && (
-        <ContactsPanel
-          workspace={workspace}
-          currentUser={currentUser}
-          categories={categories}
-          governorates={governorates}
-          isOnline={isOnline}
-          onRefresh={refreshAll}
-          onApiRequest={apiRequest}
-          onExportCsv={handleExportContactsCsv}
-          onQueueOffline={handleQueueOffline}
-          onSuccessToast={showToastSuccess}
-          onErrorToast={showToastError}
-        />
+        <Suspense fallback={<BusinessPanelFallback />}>
+          <LazyContactsPanel
+            workspace={workspace}
+            currentUser={currentUser}
+            categories={categories}
+            governorates={governorates}
+            isOnline={isOnline}
+            onRefresh={refreshAll}
+            onApiRequest={apiRequest}
+            onExportCsv={handleExportContactsCsv}
+            onQueueOffline={handleQueueOffline}
+            onSuccessToast={showToastSuccess}
+            onErrorToast={showToastError}
+          />
+        </Suspense>
       )}
 
       {workspace && activeTab === 'finance' && (
-        <FinanceReportsPanel
-          workspace={workspace}
-          currentUser={currentUser}
-          categories={categories}
-          governorates={governorates}
-          isOnline={isOnline}
-          onRefresh={refreshAll}
-          onApiRequest={apiRequest}
-          onQueueOffline={handleQueueOffline}
-          onSuccessToast={showToastSuccess}
-          onErrorToast={showToastError}
-        />
+        <Suspense fallback={<BusinessPanelFallback />}>
+          <LazyFinanceReportsPanel
+            workspace={workspace}
+            currentUser={currentUser}
+            categories={categories}
+            governorates={governorates}
+            isOnline={isOnline}
+            onRefresh={refreshAll}
+            onApiRequest={apiRequest}
+            onQueueOffline={handleQueueOffline}
+            onSuccessToast={showToastSuccess}
+            onErrorToast={showToastError}
+          />
+        </Suspense>
       )}
 
       {workspace && activeTab === 'vouchers' && (
-        <VouchersPanel
-          workspace={workspace}
-          currentUser={currentUser}
-          categories={categories}
-          governorates={governorates}
-          isOnline={isOnline}
-          onRefresh={refreshAll}
-          onApiRequest={apiRequest}
-          onQueueOffline={handleQueueOffline}
-          onSuccessToast={showToastSuccess}
-          onErrorToast={showToastError}
-        />
+        <Suspense fallback={<BusinessPanelFallback />}>
+          <LazyVouchersPanel
+            workspace={workspace}
+            currentUser={currentUser}
+            categories={categories}
+            governorates={governorates}
+            isOnline={isOnline}
+            onRefresh={refreshAll}
+            onApiRequest={apiRequest}
+            onQueueOffline={handleQueueOffline}
+            onSuccessToast={showToastSuccess}
+            onErrorToast={showToastError}
+          />
+        </Suspense>
       )}
 
       {workspace && activeTab === 'offers' && (
-        <OffersPanel
-          workspace={workspace}
-          currentUser={currentUser}
-          categories={categories}
-          governorates={governorates}
-          isOnline={isOnline}
-          onRefresh={refreshAll}
-          onApiRequest={apiRequest}
-          onQueueOffline={handleQueueOffline}
-          onSuccessToast={showToastSuccess}
-          onErrorToast={showToastError}
-        />
+        <Suspense fallback={<BusinessPanelFallback />}>
+          <LazyOffersPanel
+            workspace={workspace}
+            currentUser={currentUser}
+            categories={categories}
+            governorates={governorates}
+            isOnline={isOnline}
+            onRefresh={refreshAll}
+            onApiRequest={apiRequest}
+            onQueueOffline={handleQueueOffline}
+            onSuccessToast={showToastSuccess}
+            onErrorToast={showToastError}
+          />
+        </Suspense>
       )}
 
       {workspace && activeTab === 'wholesale' && (
-        <WholesalePanel
-          workspace={workspace}
-          currentUser={currentUser}
-          categories={categories}
-          governorates={governorates}
-          allStores={stores}
-          platformConfig={config}
-          isOnline={isOnline}
-          onRefresh={refreshAll}
-          onApiRequest={apiRequest}
-          onInspectPlatformOrder={onInspectOrder}
-          onQueueOffline={handleQueueOffline}
-          onSuccessToast={showToastSuccess}
-          onErrorToast={showToastError}
-        />
+        <Suspense fallback={<BusinessPanelFallback />}>
+          <LazyWholesalePanel
+            workspace={workspace}
+            currentUser={currentUser}
+            categories={categories}
+            governorates={governorates}
+            allStores={stores}
+            platformConfig={config}
+            isOnline={isOnline}
+            onRefresh={refreshAll}
+            onApiRequest={apiRequest}
+            onInspectPlatformOrder={onInspectOrder}
+            onQueueOffline={handleQueueOffline}
+            onSuccessToast={showToastSuccess}
+            onErrorToast={showToastError}
+          />
+        </Suspense>
       )}
 
       {workspace && activeTab === 'manager' && (
-        <StoreManagerControlPanel
-          workspace={workspace}
-          currentUser={currentUser}
-          categories={categories}
-          governorates={governorates}
-          isOnline={isOnline}
-          onRefresh={refreshAll}
-          onApiRequest={apiRequest}
-          onCreateCategory={onCreateCategory}
-          onQueueOffline={handleQueueOffline}
-          onSuccessToast={showToastSuccess}
-          onErrorToast={showToastError}
-        />
+        <Suspense fallback={<BusinessPanelFallback />}>
+          <LazyStoreManagerControlPanel
+            workspace={workspace}
+            currentUser={currentUser}
+            categories={categories}
+            governorates={governorates}
+            isOnline={isOnline}
+            onRefresh={refreshAll}
+            onApiRequest={apiRequest}
+            onCreateCategory={onCreateCategory}
+            onQueueOffline={handleQueueOffline}
+            onSuccessToast={showToastSuccess}
+            onErrorToast={showToastError}
+          />
+        </Suspense>
       )}
 
-      <DocumentExportModal spec={exportSpec} onClose={() => setExportSpec(null)} />
-      {workspace && (
-        <ProductAiMediaStudioModal
-          isOpen={creativeStudioOpen}
-          initialMode="video"
-          subjectType="blog_post"
-          editableContent
-          availableProducts={workspace.products}
-          itemTitle={workspace.store.name}
-          itemCategory={workspace.store.category}
-          onClose={() => setCreativeStudioOpen(false)}
-        />
+      {exportSpec && (
+        <Suspense fallback={null}>
+          <LazyDocumentExportModal
+            spec={exportSpec}
+            onClose={() => setExportSpec(null)}
+          />
+        </Suspense>
+      )}
+      {workspace && creativeStudioOpen && (
+        <Suspense fallback={null}>
+          <LazyProductAiMediaStudioModal
+            isOpen={creativeStudioOpen}
+            initialMode="video"
+            subjectType="blog_post"
+            editableContent
+            availableProducts={workspace.products}
+            itemTitle={workspace.store.name}
+            itemCategory={workspace.store.category}
+            onClose={() => setCreativeStudioOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

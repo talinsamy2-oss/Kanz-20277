@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  formatLiveScreenSummary,
   normalizeLiveUiText,
   parseLiveUiCommand,
   pickBestUiCandidate,
   scoreLiveUiLabelMatch,
   type LiveUiCandidate,
+  type LiveUiEntityDescriptor,
   type LiveUiNavResolver,
 } from './liveUiAgent';
 import { canUserAccessSection } from './roleArchitecture';
@@ -48,7 +50,42 @@ test('liveUiAgent normalizes Arabic and scores interactive UI candidates reliabl
     pickBestUiCandidate('ملاحظات التطوير', candidates, ['button', 'tab']).best?.id,
     'c5'
   );
+  assert.equal(
+    pickBestUiCandidate(
+      'احجز موعد في مستشفى الرحمة',
+      [{ id: 'book', kind: 'button', label: 'حجز موعد', contextLabel: 'مستشفى الرحمة' }],
+      ['button']
+    ).best?.id,
+    'book'
+  );
   assert.ok(scoreLiveUiLabelMatch('عسل', 'بيع وشراء') === 0);
+});
+
+test('live screen inspection recognizes visible result cards and their available actions', () => {
+  const inspection = parseLiveUiCommand('اعرض النتائج', navResolver);
+  assert.equal(inspection?.operation, 'list_controls');
+
+  const entities: LiveUiEntityDescriptor[] = [
+    {
+      kind: 'product',
+      label: 'عسل سدر دوعني',
+      summary: 'الأغذية · متجر النحال · 12,000 ر.ي · متوفر',
+      actions: ['عرض سريع', 'أضف للسلة'],
+    },
+    {
+      kind: 'healthcare_facility',
+      label: 'مستشفى الرحمة',
+      summary: 'مستشفى · صنعاء · طوارئ 24 ساعة',
+      actions: ['حجز موعد', 'الاتجاهات'],
+    },
+  ];
+  const summary = formatLiveScreenSummary(entities, ['بحث المنتجات']);
+
+  assert.ok(summary.includes('عسل سدر دوعني'));
+  assert.ok(summary.includes('12,000 ر.ي'));
+  assert.ok(summary.includes('مستشفى الرحمة'));
+  assert.ok(summary.includes('حجز موعد'));
+  assert.ok(summary.includes('بحث المنتجات'));
 });
 
 test('parseLiveUiCommand parses search, click, fill, scroll, list_controls, and compound navigate+act', () => {
@@ -100,6 +137,10 @@ test('parseLiveCommandToActionIntent routes live UI directives cleanly without b
   assert.equal(uiSearch.kind, 'ui_interact');
   assert.equal(uiSearch.uiDirective?.section, 'jobs');
   assert.equal(uiSearch.uiDirective?.searchQuery, 'صيدلي');
+
+  const screenInspection = parseLiveCommandToActionIntent('اعرض النتائج');
+  assert.equal(screenInspection.kind, 'ui_interact');
+  assert.equal(screenInspection.uiDirective?.operation, 'list_controls');
 
   // Existing domain intents stay intact
   assert.equal(parseLiveCommandToActionIntent('أظهر لي المستشفيات والعيادات').kind, 'search_healthcare');

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -245,10 +245,44 @@ async function fetchGitHubRawFile(
   );
 }
 
-function getAuthGitRemoteUrl(gitUrl: string): string {
+function buildGitAuthEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...baseEnv, GIT_TERMINAL_PROMPT: '0' };
   const token = String(process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
-  if (!token) return gitUrl;
-  return gitUrl.replace('https://', `https://x-access-token:${encodeURIComponent(token)}@`);
+  if (token) {
+    const basicAuth = Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64');
+    env.GIT_CONFIG_COUNT = '1';
+    env.GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraheader';
+    env.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: basic ${basicAuth}`;
+  }
+  return env;
+}
+
+function runGitAsync(
+  args: string[],
+  options: { cwd?: string; timeout?: number; env?: NodeJS.ProcessEnv } = {}
+): Promise<{ status: number; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile(
+      'git',
+      args,
+      {
+        cwd: options.cwd,
+        timeout: options.timeout ?? 30000,
+        env: options.env ?? buildGitAuthEnv(),
+        encoding: 'utf8',
+        shell: false,
+        maxBuffer: 10 * 1024 * 1024,
+      },
+      (err, stdout, stderr) => {
+        if (err) {
+          const exitCode = typeof (err as any).code === 'number' ? (err as any).code : 1;
+          resolve({ status: exitCode, stdout: String(stdout || ''), stderr: String(stderr || err.message || '') });
+        } else {
+          resolve({ status: 0, stdout: String(stdout || ''), stderr: String(stderr || '') });
+        }
+      }
+    );
+  });
 }
 
 function syncBareGitMirror(params: {
@@ -261,13 +295,12 @@ function syncBareGitMirror(params: {
   const cacheRoot = path.join(os.tmpdir(), 'kanz-vscodroid-git-cache');
   const mirrorDir = path.join(cacheRoot, `${safeName}.git`);
   fs.mkdirSync(cacheRoot, { recursive: true });
-  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
-  const authUrl = getAuthGitRemoteUrl(params.gitUrl);
+  const env = buildGitAuthEnv();
 
   if (!fs.existsSync(path.join(mirrorDir, 'HEAD'))) {
     const cloneRes = spawnSync(
       'git',
-      ['clone', '--bare', '--depth=20', '--branch', params.branch, '--single-branch', authUrl, mirrorDir],
+      ['clone', '--bare', '--depth=20', '--branch', params.branch, '--single-branch', params.gitUrl, mirrorDir],
       { encoding: 'utf8', shell: false, timeout: 25000, env }
     );
     if (cloneRes.status !== 0) {
@@ -279,7 +312,7 @@ function syncBareGitMirror(params: {
 
   const fetchRes = spawnSync(
     'git',
-    ['-C', mirrorDir, 'fetch', '--depth=20', authUrl, `refs/heads/${params.branch}:refs/heads/${params.branch}`],
+    ['-C', mirrorDir, 'fetch', '--depth=20', params.gitUrl, `refs/heads/${params.branch}:refs/heads/${params.branch}`],
     { encoding: 'utf8', shell: false, timeout: 25000, env }
   );
   if (fetchRes.status !== 0) {
@@ -467,10 +500,10 @@ function requireAdminSyncActor(
 ): PlatformUser | null {
   const actor = requireActiveActor(req, res);
   if (!actor) return null;
-  if (!hasPermission(actor, 'admin_dashboard') && actor.role !== 'admin') {
+  if (actor.role !== 'admin') {
     res
       .status(403)
-      .json({ error: 'صلاحية الإدارة مطلوبة لإدارة الربط وسحب تحديثات VsCodroid.' });
+      .json({ error: 'إدارة الربط ومزامنة المستودع متاحة للمدير الرئيسي فقط.' });
     return null;
   }
   return actor;
@@ -1205,22 +1238,20 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
 
     const resolvedRoot = path.resolve(workspaceRoot);
     const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanz-git-push-'));
-    const authUrl = getAuthGitRemoteUrl(parsedRepo.gitUrl);
-    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+    const env = buildGitAuthEnv();
 
     try {
-      const cloneRes = spawnSync(
-        'git',
+      const cloneRes = await runGitAsync(
         [
           'clone',
           '--depth=1',
           '--branch',
           syncCfg.branch,
           '--single-branch',
-          authUrl,
+          parsedRepo.gitUrl,
           stageDir,
         ],
-        { encoding: 'utf8', shell: false, timeout: 30000, env }
+        { timeout: 30000, env }
       );
 
       if (cloneRes.status !== 0) {
@@ -1238,19 +1269,15 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
           );
         }
         // Initialize fresh branch when remote repo/branch does not exist yet
-        const initRes = spawnSync('git', ['init', '-b', syncCfg.branch], {
+        const initRes = await runGitAsync(['init', '-b', syncCfg.branch], {
           cwd: stageDir,
-          encoding: 'utf8',
-          shell: false,
           env,
         });
         if (initRes.status !== 0) {
           throw new Error('تعذر تهيئة بيئة Git المؤقتة للرفع.');
         }
-        spawnSync('git', ['remote', 'add', 'origin', authUrl], {
+        await runGitAsync(['remote', 'add', 'origin', parsedRepo.gitUrl], {
           cwd: stageDir,
-          encoding: 'utf8',
-          shell: false,
           env,
         });
       }
@@ -1380,10 +1407,9 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
         );
       }
 
-      const pushRes = spawnSync(
-        'git',
+      const pushRes = await runGitAsync(
         ['-C', stageDir, 'push', '-u', 'origin', `HEAD:refs/heads/${syncCfg.branch}`],
-        { encoding: 'utf8', shell: false, timeout: 45000, env }
+        { timeout: 45000, env }
       );
       let finalPushRes = pushRes;
       const pushError = `${pushRes.stderr || ''}\n${pushRes.stdout || ''}`;
@@ -1391,10 +1417,9 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
         pushRes.status !== 0 &&
         /fetch first|non-fast-forward|rejected/i.test(pushError)
       ) {
-        const fetchRes = spawnSync(
-          'git',
+        const fetchRes = await runGitAsync(
           ['-C', stageDir, 'fetch', '--depth=50', 'origin', `refs/heads/${syncCfg.branch}`],
-          { encoding: 'utf8', shell: false, timeout: 45000, env }
+          { timeout: 45000, env }
         );
         if (fetchRes.status !== 0) {
           throw new Error(
@@ -1402,10 +1427,9 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
           );
         }
 
-        const mergeRes = spawnSync(
-          'git',
+        const mergeRes = await runGitAsync(
           ['-C', stageDir, 'merge', '--no-edit', 'FETCH_HEAD'],
-          { encoding: 'utf8', shell: false, timeout: 45000, env }
+          { timeout: 45000, env }
         );
         if (mergeRes.status !== 0) {
           throw new Error(
@@ -1413,10 +1437,9 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
           );
         }
 
-        finalPushRes = spawnSync(
-          'git',
+        finalPushRes = await runGitAsync(
           ['-C', stageDir, 'push', '-u', 'origin', `HEAD:refs/heads/${syncCfg.branch}`],
-          { encoding: 'utf8', shell: false, timeout: 45000, env }
+          { timeout: 45000, env }
         );
       }
       if (finalPushRes.status !== 0) {
@@ -1429,11 +1452,7 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
         );
       }
 
-      const newShaRes = spawnSync('git', ['-C', stageDir, 'rev-parse', 'HEAD'], {
-        encoding: 'utf8',
-        shell: false,
-        env,
-      });
+      const newShaRes = await runGitAsync(['-C', stageDir, 'rev-parse', 'HEAD'], { env });
       const pushedSha = newShaRes.status === 0 ? (newShaRes.stdout || '').trim() : '';
 
       const appliedFiles = changedLines.slice(0, 80).map((rawLine) => {

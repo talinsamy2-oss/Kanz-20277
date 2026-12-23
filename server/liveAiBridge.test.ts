@@ -6,11 +6,32 @@ import os from 'os';
 import path from 'path';
 import { WebSocket } from 'ws';
 import { createPlatformApp } from './app';
+import { LIVE_TOOL_DECLARATIONS } from './liveAiBridge';
 
 function createTempDbPath() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanz-live-ai-test-'));
   return { dir, dbFilePath: path.join(dir, 'platform-db.json') };
 }
+
+test('Gemini can prepare purchases and bookings but cannot execute final confirmations', () => {
+  const toolNames = new Set(LIVE_TOOL_DECLARATIONS.map((tool) => tool.name));
+
+  for (const draftTool of [
+    'prepare_purchase_draft',
+    'prepare_craft_draft',
+    'prepare_transport_draft',
+  ]) {
+    assert.equal(toolNames.has(draftTool), true, `${draftTool} should remain available`);
+  }
+
+  for (const confirmationTool of [
+    'confirm_purchase',
+    'confirm_craft_booking',
+    'confirm_transport_booking',
+  ]) {
+    assert.equal(toolNames.has(confirmationTool), false, `${confirmationTool} must require UI confirmation`);
+  }
+});
 
 async function startTestServer() {
   const { dir, dbFilePath } = createTempDbPath();
@@ -48,10 +69,11 @@ async function startTestServer() {
   const cleanup = async () => {
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    fs.rmSync(dir, { recursive: true, force: true });
+    await new Promise((r) => setTimeout(r, 60));
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   };
 
-  return { baseUrl, wsBaseUrl, token, customer, db, cleanup };
+  return { baseUrl, wsBaseUrl, token, customer, db, sessionManager, cleanup };
 }
 
 test('Live AI Bridge enforces authentication on HTTP and WebSocket /ws/ai-live', async () => {
@@ -77,9 +99,24 @@ test('Live AI Bridge enforces authentication on HTTP and WebSocket /ws/ai-live',
     });
     assert.equal(wsStatus, 401);
 
-    // Authenticated WS connects and sends honest session_info
-    const firstMsg = await new Promise<Record<string, unknown>>((resolve, reject) => {
+    // Query string ?token= alone (without session cookie) must also reject with 401
+    const queryOnlyStatus = await new Promise<number>((resolve, reject) => {
       const ws = new WebSocket(`${ctx.wsBaseUrl}/ws/ai-live?token=${encodeURIComponent(ctx.token)}`);
+      ws.on('unexpected-response', (_req, incoming) => {
+        resolve(incoming.statusCode || 0);
+      });
+      ws.on('open', () => reject(new Error('Expected query-token WS to fail without cookie')));
+      ws.on('error', () => {
+        // unexpected-response fires before close/error when status != 101
+      });
+    });
+    assert.equal(queryOnlyStatus, 401);
+
+    // Authenticated WS via HTTP-only session cookie connects and sends honest session_info
+    const firstMsg = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const ws = new WebSocket(`${ctx.wsBaseUrl}/ws/ai-live`, {
+        headers: { Cookie: `wasla_session=${ctx.token}` },
+      });
       ws.on('message', (raw) => {
         const parsed = JSON.parse(raw.toString()) as Record<string, unknown>;
         if (parsed.type === 'session_info') {
@@ -91,6 +128,89 @@ test('Live AI Bridge enforces authentication on HTTP and WebSocket /ws/ai-live',
     });
     assert.equal(firstMsg.type, 'session_info');
     assert.equal(firstMsg.model, 'gemini-4-live');
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('finance permission receives all account and transaction data without exposing unrelated orders', async () => {
+  const ctx = await startTestServer();
+  try {
+    const financeStaff = {
+      ...ctx.customer,
+      id: 'usr-finance-ledger-test',
+      name: 'موظف دفتر المالية',
+      phone: '777000123',
+      role: 'customer' as const,
+      permissions: ['manage_finance_wallets' as const],
+      tokenVersion: 1,
+      walletBalance: 0,
+    };
+    ctx.db.users.push(financeStaff);
+    ctx.db.transactions.unshift({
+      id: 'tx-finance-ledger-only-test',
+      actorUserId: financeStaff.id,
+      fromUser: financeStaff.name,
+      toUser: 'منصة كنز اليمن',
+      walletProvider: 'jaib',
+      referenceCode: 'FINANCE-LEDGER-ONLY',
+      amount: 25,
+      txType: 'order_commission',
+      status: 'verified',
+      createdAt: new Date().toISOString(),
+    });
+    const financeToken = ctx.sessionManager.createSession(financeStaff.id, 1).token;
+    const res = await fetch(`${ctx.baseUrl}/api/state?sections=admin`, {
+      headers: { Authorization: `Bearer ${financeToken}` },
+    });
+    assert.equal(res.status, 200);
+    const state = (await res.json()) as {
+      users: Array<{ id: string }>;
+      transactions: Array<{ id: string }>;
+      orders: Array<{ customerId: string }>;
+    };
+
+    assert.equal(state.users.length, ctx.db.users.length);
+    assert.equal(state.transactions.length, ctx.db.transactions.length);
+    assert.equal(state.orders.length, 0);
+
+    const accountsRes = await fetch(`${ctx.baseUrl}/api/admin/finance/accounts`, {
+      headers: { Authorization: `Bearer ${financeToken}` },
+    });
+    assert.equal(accountsRes.status, 200);
+    const accountsBody = (await accountsRes.json()) as {
+      accounts: Array<{ userId: string }>;
+      totalAccounts: number;
+      totalTransactions: number;
+    };
+    assert.equal(accountsBody.totalAccounts, ctx.db.users.length);
+    assert.equal(accountsBody.accounts.length, ctx.db.users.length);
+    assert.equal(accountsBody.totalTransactions, ctx.db.transactions.length);
+
+    const statementRes = await fetch(
+      `${ctx.baseUrl}/api/admin/finance/accounts/${encodeURIComponent(financeStaff.id)}/transactions`,
+      { headers: { Authorization: `Bearer ${financeToken}` } }
+    );
+    assert.equal(statementRes.status, 200);
+    const statementBody = (await statementRes.json()) as {
+      transactions: Array<{ id: string }>;
+    };
+    assert.ok(statementBody.transactions.some((tx) => tx.id === 'tx-finance-ledger-only-test'));
+
+    const deniedAccountsRes = await fetch(`${ctx.baseUrl}/api/admin/finance/accounts`, {
+      headers: { Authorization: `Bearer ${ctx.token}` },
+    });
+    assert.equal(deniedAccountsRes.status, 403);
+
+    const customerRes = await fetch(`${ctx.baseUrl}/api/state?sections=admin`, {
+      headers: { Authorization: `Bearer ${ctx.token}` },
+    });
+    const customerState = (await customerRes.json()) as {
+      users: Array<{ id: string }>;
+      transactions: Array<{ id: string }>;
+    };
+    assert.equal(customerState.users.length, 1);
+    assert.ok(customerState.transactions.length < ctx.db.transactions.length);
   } finally {
     await ctx.cleanup();
   }
@@ -488,7 +608,9 @@ test('Live AI Bridge validates auth & payload on /api/ai/live/transcribe and han
     // 3. Authenticated WS accepts narrate frame cleanly without throwing or duplicating database orders
     const orderCountBefore = ctx.db.orders.length;
     await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(`${ctx.wsBaseUrl}/ws/ai-live?token=${encodeURIComponent(ctx.token)}`);
+      const ws = new WebSocket(`${ctx.wsBaseUrl}/ws/ai-live`, {
+        headers: { Cookie: `wasla_session=${ctx.token}` },
+      });
       const timer = setTimeout(() => {
         ws.close();
         resolve();
@@ -516,6 +638,67 @@ test('Live AI Bridge validates auth & payload on /api/ai/live/transcribe and han
       });
     });
     assert.equal(ctx.db.orders.length, orderCountBefore);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('Live AI Bridge executes parallel cached community queries rapidly and supports fast product matching', async () => {
+  const ctx = await startTestServer();
+  try {
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${ctx.token}`,
+    };
+
+    const startedAt = Date.now();
+    const responses = await Promise.all([
+      fetch(`${ctx.baseUrl}/api/ai/live/action`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          action: 'interpret_and_prepare',
+          command: 'أظهر لي المستشفيات والعيادات المتاحة',
+        }),
+      }),
+      fetch(`${ctx.baseUrl}/api/ai/live/action`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          action: 'interpret_and_prepare',
+          command: 'ما هي أحدث الوظائف الشاغرة المتوفرة؟',
+        }),
+      }),
+      fetch(`${ctx.baseUrl}/api/ai/live/action`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          action: 'interpret_and_prepare',
+          command: 'كم أسعار الصرف اليوم للريال السعودي والدولار؟',
+        }),
+      }),
+      fetch(`${ctx.baseUrl}/api/ai/live/action`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          action: 'interpret_and_prepare',
+          command: 'أريد شراء عسل سدر دوعني',
+        }),
+      }),
+    ]);
+
+    const elapsedMs = Date.now() - startedAt;
+    for (const r of responses) {
+      assert.equal(r.status, 200);
+    }
+    const [hcJson, jobsJson, qaJson, orderJson] = await Promise.all(
+      responses.map((r) => r.json() as Promise<Record<string, unknown>>)
+    );
+    assert.equal(hcJson.ok, true);
+    assert.equal(jobsJson.ok, true);
+    assert.equal(qaJson.ok, true);
+    assert.equal(orderJson.ok, true);
+    assert.ok(elapsedMs < 2000, `Expected 4 parallel live actions under 2000ms, got ${elapsedMs}ms`);
   } finally {
     await ctx.cleanup();
   }

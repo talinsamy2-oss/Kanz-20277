@@ -64,6 +64,8 @@ export interface HealthcareViewProps {
   currentUser: PlatformUser | null;
   governorates?: Array<{ id: string; name: string }>;
   mapsApiKey?: string;
+  healthcareCommissionPercent?: number;
+  onStateMutated?: () => void | Promise<void>;
   onOpenAuth: () => void;
 }
 
@@ -89,6 +91,8 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
   currentUser,
   governorates = [],
   mapsApiKey = '',
+  healthcareCommissionPercent = 10,
+  onStateMutated,
   onOpenAuth,
 }) => {
   const [activeTab, setActiveTab] = useState<'directory' | 'my_bookings' | 'incoming'>('directory');
@@ -418,6 +422,7 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
       }
       setConfirmedBooking(data.appointment);
       flashNotice(`تم تسجيل موعدك برقم ${data.appointment.bookingCode}`);
+      void Promise.resolve(onStateMutated?.()).catch(() => undefined);
     } catch {
       setBookingError('تعذر الاتصال بالخادم أثناء الحجز.');
     } finally {
@@ -438,12 +443,18 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
         flashNotice(data.error || 'تعذر تحديث حالة الموعد.');
         return;
       }
+      const paymentStatus = data.appointment?.paymentStatus;
       setMyAppointments((prev) =>
-        prev.map((a) => (a.id === apptId ? { ...a, status } : a))
+        prev.map((a) =>
+          a.id === apptId ? { ...a, status, paymentStatus: paymentStatus ?? a.paymentStatus } : a
+        )
       );
       setIncomingAppointments((prev) =>
-        prev.map((a) => (a.id === apptId ? { ...a, status } : a))
+        prev.map((a) =>
+          a.id === apptId ? { ...a, status, paymentStatus: paymentStatus ?? a.paymentStatus } : a
+        )
       );
+      void Promise.resolve(onStateMutated?.()).catch(() => undefined);
       flashNotice('تم تحديث حالة الموعد بنجاح.');
     } catch {
       flashNotice('تعذر الاتصال بالخادم.');
@@ -533,6 +544,16 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
         consultationType: bookConsultationType,
       })
     : 0;
+  const activeHealthcareCommissionPercent = Number.isFinite(healthcareCommissionPercent)
+    ? Math.min(50, Math.max(0, healthcareCommissionPercent))
+    : 10;
+  const estimatedPlatformFeeYer = Math.round(
+    (estimatedBookingFeeYer * activeHealthcareCommissionPercent) / 100
+  );
+  const estimatedFacilityNetYer = Math.max(0, estimatedBookingFeeYer - estimatedPlatformFeeYer);
+  const hasBookingWalletBalance = Boolean(
+    currentUser && currentUser.walletBalance >= estimatedBookingFeeYer
+  );
 
   return (
     <section
@@ -789,6 +810,17 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                 return (
                   <article
                     key={fac.id}
+                    data-kanz-live-entity="healthcare_facility"
+                    data-kanz-live-name={fac.name}
+                    data-kanz-live-summary={[
+                      HEALTHCARE_TYPE_LABELS[fac.facilityType],
+                      `${fac.governorate} · ${fac.district}`,
+                      fac.specialties.slice(0, 3).join('، '),
+                      fac.consultationFeeYer > 0
+                        ? `الكشفية تبدأ من ${formatYER(fac.consultationFeeYer)}`
+                        : 'استشارة مجانية',
+                      fac.emergency24h ? 'طوارئ 24 ساعة' : '',
+                    ].filter(Boolean).join(' · ')}
                     className="rounded-2xl bg-white border border-[#E2DFD7] overflow-hidden flex flex-col hover:border-[#0E7C5B]/60 transition-colors"
                   >
                     <div className="relative aspect-[16/9] bg-[#F2EFE9] overflow-hidden">
@@ -1073,6 +1105,22 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                           {appt.feeYer > 0 ? formatYER(appt.feeYer) : 'مجاني'}
                         </strong>
                       </div>
+                      {appt.paymentStatus && (
+                        <div className="col-span-2 rounded-lg bg-white border border-[#E2DFD7] px-2.5 py-2 space-y-1">
+                          <div className="font-bold text-[#065F46]">
+                            {appt.paymentStatus === 'paid_wallet'
+                              ? 'مدفوع ومحجوز عبر محفظة كنز'
+                              : appt.paymentStatus === 'refunded'
+                                ? 'تم استرداد المبلغ إلى محفظة كنز'
+                                : 'موعد مجاني'}
+                          </div>
+                          {appt.paymentStatus === 'paid_wallet' && (
+                            <div className="text-[#4B5563]">
+                              عمولة المنصة: {formatYER(appt.platformFeeYer || 0)} · مستحق المنشأة: {formatYER(appt.facilityNetYer ?? appt.feeYer)}
+                            </div>
+                          )}
+                        </div>
+                      )}
                       <div className="col-span-2 text-[#4B5563] flex flex-wrap items-center gap-2">
                         <span>الفترة: {APPOINTMENT_SLOT_LABELS[appt.timeSlot]}</span>
                         {appt.scheduledTime && (
@@ -1509,6 +1557,35 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                   </div>
                 )}
 
+                <div className="rounded-xl bg-[#FAF9F6] border border-[#E2DFD7] p-3.5 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[#4B5563]">المبلغ المطلوب من محفظة كنز</span>
+                    <strong className="text-sm text-[#121619] tabular-nums">
+                      {estimatedBookingFeeYer > 0 ? formatYER(estimatedBookingFeeYer) : 'مجاني'}
+                    </strong>
+                  </div>
+                  {estimatedBookingFeeYer > 0 && (
+                    <>
+                      <div className="flex items-center justify-between gap-3 text-[#4B5563]">
+                        <span>عمولة المنصة ({activeHealthcareCommissionPercent}%)، من حصة المنشأة</span>
+                        <span className="tabular-nums">{formatYER(estimatedPlatformFeeYer)}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 text-[#4B5563]">
+                        <span>صافي مستحق المنشأة</span>
+                        <span className="tabular-nums">{formatYER(estimatedFacilityNetYer)}</span>
+                      </div>
+                      <div className="border-t border-[#E2DFD7] pt-2 text-[#065F46]">
+                        الدفع إلزامي عبر محفظة كنز عند تأكيد الحجز، ولا يُطلب دفع مباشر في المنشأة.
+                      </div>
+                      {currentUser && !hasBookingWalletBalance && (
+                        <div className="text-rose-700 font-semibold" role="alert">
+                          رصيدك الحالي {formatYER(currentUser.walletBalance)}؛ اشحن محفظة كنز لتغطية المبلغ المطلوب.
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+
                 {/* Consultation Type Selector */}
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold text-[#374151]">
@@ -1801,9 +1878,7 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
 
                 <div className="rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] px-3.5 py-2.5 flex items-center justify-between text-xs">
                   <span className="font-semibold text-[#065F46]">
-                    {bookConsultationType === 'remote'
-                      ? 'رسوم الاستشارة الطبية عن بُعد:'
-                      : 'الرسوم التقديرية للدفع عند الحضور:'}
+                    {estimatedBookingFeeYer > 0 ? 'الدفع عبر محفظة كنز:' : 'رسوم الموعد:'}
                   </span>
                   <strong className="text-sm text-[#0E7C5B] tabular-nums" data-testid="booking-estimated-fee">
                     {estimatedBookingFeeYer > 0
@@ -1814,10 +1889,14 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
 
                 <button
                   type="submit"
-                  disabled={bookingBusy}
-                  className="w-full min-h-[46px] rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-sm font-bold disabled:opacity-60 cursor-pointer"
+                  disabled={bookingBusy || (estimatedBookingFeeYer > 0 && !hasBookingWalletBalance)}
+                  className="w-full min-h-[46px] rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-sm font-bold disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  {bookingBusy ? 'جاري تسجيل الحجز...' : 'تأكيد حجز الموعد'}
+                  {bookingBusy
+                    ? 'جاري الدفع وتأكيد الحجز...'
+                    : estimatedBookingFeeYer > 0
+                      ? `ادفع ${formatYER(estimatedBookingFeeYer)} واحجز من محفظة كنز`
+                      : 'تأكيد حجز الموعد المجاني'}
                 </button>
               </form>
             )}

@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Bell, Compass, HeartHandshake, SlidersHorizontal, Sparkles, Zap } from 'lucide-react';
+import { Bell, Compass, HeartHandshake, HelpCircle, SlidersHorizontal, Sparkles, Zap } from 'lucide-react';
 import type {
   CurrencyConfig,
   PlatformSectionId,
@@ -35,6 +35,7 @@ interface TopNavbarProps {
   onOpenStoreNotifications?: () => void;
   unreadNotificationsCount?: number;
   onOpenEnhancements?: () => void;
+  onOpenRoleGuide?: (tab?: 'current' | 'role' | 'all') => void;
   liteMode?: boolean;
   onToggleLiteMode?: () => void;
   easyMode?: boolean;
@@ -47,7 +48,7 @@ interface TopNavbarProps {
   onChangeCurrency?: (currency: SupportedCurrencyCode) => void;
 }
 
-export const TopNavbar: React.FC<TopNavbarProps> = ({
+export const TopNavbar: React.FC<TopNavbarProps> = React.memo(({
   activeSection,
   onSelectSection,
   onPrefetchSection,
@@ -58,6 +59,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   onOpenStoreNotifications,
   unreadNotificationsCount = 0,
   onOpenEnhancements,
+  onOpenRoleGuide,
   liteMode = false,
   onToggleLiteMode,
   easyMode = false,
@@ -220,6 +222,19 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
               )}
             </button>
           )}
+          {onOpenRoleGuide && (
+            <button
+              type="button"
+              data-testid="topnav-open-role-guide-btn"
+              onClick={() => onOpenRoleGuide('current')}
+              title="دليل الاستخدام وخريطة الأقسام (اضغط ?)"
+              aria-label="دليل الاستخدام"
+              className="inline-flex items-center gap-1 p-2.5 min-h-[44px] min-w-[44px] justify-center rounded-xl bg-white border border-[#D1CEC5] text-[#121619] hover:bg-[#EEECE6] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0E7C5B]"
+            >
+              <HelpCircle className="w-4 h-4 text-[#0E7C5B]" />
+              <span className="hidden xl:inline text-xs font-semibold">دليل</span>
+            </button>
+          )}
           {onToggleEasyMode && (
             <button
               type="button"
@@ -269,4 +284,4 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
       </div>
     </header>
   );
-};
+});

@@ -148,7 +148,7 @@ export interface LiveAiBridgeDeps {
   }>;
 }
 
-const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
+export const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'search_marketplace',
     description:
@@ -180,27 +180,6 @@ const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
     },
   },
   {
-    name: 'confirm_purchase',
-    description:
-      'تأكيد وإتمام طلب الشراء فعلياً وحجز المبلغ وإصدار رمز التسليم (deliveryPin) بعد موافقة العميل الصريحة.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        storeId: { type: Type.STRING },
-        productId: { type: Type.STRING },
-        quantity: { type: Type.NUMBER },
-        dropoffGovernorate: { type: Type.STRING },
-        dropoffDistrict: { type: Type.STRING },
-        dropoffAddress: { type: Type.STRING },
-        paymentMethod: { type: Type.STRING, description: 'cod | jaib | onecash | floosak | jawali | kuraimi' },
-        paymentReference: { type: Type.STRING, description: 'رقم الحوالة الحقيقي إذا كان الدفع عبر محفظة خارجية' },
-        payFromWallet: { type: Type.BOOLEAN, description: 'true للدفع المباشر من محفظة المنصة' },
-        currencyCode: { type: Type.STRING },
-      },
-      required: ['productId'],
-    },
-  },
-  {
     name: 'prepare_craft_draft',
     description: 'تجهيز مسودة حجز فني صيانة أو معاينة مهنية قبل إرسال الطلب.',
     parameters: {
@@ -216,23 +195,6 @@ const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         urgency: { type: Type.STRING, description: 'normal | urgent | emergency' },
         currencyCode: { type: Type.STRING },
       },
-    },
-  },
-  {
-    name: 'confirm_craft_booking',
-    description: 'إتمام وتأكيد حجز خدمة الصيانة / المعاينة المهنية بعد موافقة العميل.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        storeId: { type: Type.STRING },
-        problemTitle: { type: Type.STRING },
-        problemDescription: { type: Type.STRING },
-        governorate: { type: Type.STRING },
-        district: { type: Type.STRING },
-        address: { type: Type.STRING },
-        urgency: { type: Type.STRING },
-      },
-      required: ['storeId', 'problemTitle'],
     },
   },
   {
@@ -252,33 +214,6 @@ const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         dropoffAddress: { type: Type.STRING },
         currencyCode: { type: Type.STRING },
       },
-    },
-  },
-  {
-    name: 'confirm_transport_booking',
-    description: 'إتمام حجز النقل المباشر وإصدار كود التتبع TR-XXXX بعد تأكيد العميل.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        cargoTitle: { type: Type.STRING },
-        cargoDescription: { type: Type.STRING },
-        vehicleType: { type: Type.STRING },
-        transportType: { type: Type.STRING },
-        pickupGovernorate: { type: Type.STRING },
-        pickupDistrict: { type: Type.STRING },
-        pickupAddress: { type: Type.STRING },
-        dropoffGovernorate: { type: Type.STRING },
-        dropoffDistrict: { type: Type.STRING },
-        dropoffAddress: { type: Type.STRING },
-        recipientName: { type: Type.STRING },
-        recipientPhone: { type: Type.STRING },
-        customerBudgetYer: { type: Type.NUMBER },
-        paymentMethod: { type: Type.STRING },
-        paymentReference: { type: Type.STRING },
-        payFromWallet: { type: Type.BOOLEAN },
-        currencyCode: { type: Type.STRING },
-      },
-      required: ['cargoTitle'],
     },
   },
   {
@@ -3246,7 +3181,7 @@ function buildLiveSystemInstruction(
     `2. الاستعراض البصري للمنتجات والمتاجر والفنيين والحراج والعقارات: استدعِ browse_marketplace أو search_marketplace.`,
     `3. المستشفيات والعيادات والوظائف الشاغرة: استدعِ search_healthcare_facilities أو search_jobs.`,
     `4. الأسئلة المعرفية وسياسات المنصة وتحويل العملات والحسابات الرياضية: استدعِ ask_sovereign_knowledge.`,
-    `5. الشراء والحجز والنقل المباشر وشحن المحفظة: جهّز المسودة (prepare_purchase_draft / prepare_craft_draft / prepare_transport_draft) واطلب التأكيد ثم نفّذ confirm_*.`,
+    `5. الشراء والحجز والنقل المباشر: جهّز المسودة (prepare_purchase_draft / prepare_craft_draft / prepare_transport_draft) واشرح تفاصيلها. لا تنفّذ الإتمام بنفسك؛ ينتظر الخادم موافقة المستخدم عبر زر التأكيد الظاهر في الواجهة.`,
     `6. جدولة المواعيد والموافقات والتسعير وإرسال تذكير الدفع: استدعِ schedule_appointment أو accept_craft_quote أو send_craft_quote أو advance_merchant_order أو accept_driver_job أو send_payment_reminder.`,
     `7. المتابعة والانتقال والعمل المباشر داخل الشاشات الحية: استدعِ check_live_status أو navigate_platform_section أو interact_with_live_ui للبحث داخل أي شاشة حية، ضغط الأزرار والتبويبات الظاهرة أمام المستخدم، تعبئة الحقول، التمرير، أو استعراض الأزرار المتاحة (بينما تبقى نافذة كنز لايف عائمة دون إغلاق).`,
     adminGuidance,

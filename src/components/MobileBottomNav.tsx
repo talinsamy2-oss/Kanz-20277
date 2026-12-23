@@ -45,7 +45,7 @@ interface MobileBottomNavProps {
   shellMode?: AppShellModeId;
 }
 
-export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
+export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
   activeSection,
   onSelectSection,
   onPrefetchSection,
@@ -223,4 +223,4 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       })}
     </nav>
   );
-};
+});

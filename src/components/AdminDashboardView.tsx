@@ -109,6 +109,7 @@ import { mergeSiteContent, sanitizeSafeMediaUrl } from '../utils/siteContentEngi
 import {
   computePlatformLedgerSummary,
   resolveOrderEscrowStage,
+  type WalletAccountRegisterEntry,
 } from '../utils/accountingEngine';
 import {
   ALL_PERMISSIONS,
@@ -1015,6 +1016,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [txStatusFilter, setTxStatusFilter] = useState<
     'all' | 'pending' | 'verified' | 'rejected'
   >('all');
+  const [accountSearch, setAccountSearch] = useState('');
+  const [accountRoleFilter, setAccountRoleFilter] = useState<'all' | UserRole>('all');
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [walletAccountRegister, setWalletAccountRegister] = useState<WalletAccountRegisterEntry[]>([]);
+  const [accountRegisterLoading, setAccountRegisterLoading] = useState(false);
+  const [accountRegisterError, setAccountRegisterError] = useState('');
+  const [selectedAccountTransactions, setSelectedAccountTransactions] = useState<WalletTransaction[]>([]);
+  const [selectedStatementLoading, setSelectedStatementLoading] = useState(false);
   const [disputeNoteByOrder, setDisputeNoteByOrder] = useState<
     Record<string, string>
   >({});
@@ -1189,6 +1198,80 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     if (txStatusFilter === 'all') return transactions;
     return transactions.filter((t) => t.status === txStatusFilter);
   }, [transactions, txStatusFilter]);
+
+  useEffect(() => {
+    if (!canFinance || tab !== 'finance') return;
+    let active = true;
+    setAccountRegisterLoading(true);
+    setAccountRegisterError('');
+    fetch('/api/admin/finance/accounts', { credentials: 'include' })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'تعذر تحميل سجل الحسابات المالية.');
+        if (active) setWalletAccountRegister(Array.isArray(data.accounts) ? data.accounts : []);
+      })
+      .catch((error) => {
+        if (active) {
+          setAccountRegisterError(
+            error instanceof Error ? error.message : 'تعذر تحميل سجل الحسابات المالية.'
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setAccountRegisterLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [canFinance, tab, currentUser?.id, transactions.length, transactions[0]?.id]);
+
+  useEffect(() => {
+    if (!canFinance || !selectedAccountId) {
+      setSelectedAccountTransactions([]);
+      return;
+    }
+    let active = true;
+    setSelectedStatementLoading(true);
+    fetch(`/api/admin/finance/accounts/${encodeURIComponent(selectedAccountId)}/transactions`, {
+      credentials: 'include',
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'تعذر تحميل كشف الحساب.');
+        if (active) {
+          setSelectedAccountTransactions(Array.isArray(data.transactions) ? data.transactions : []);
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setSelectedAccountTransactions([]);
+          setAccountRegisterError(
+            error instanceof Error ? error.message : 'تعذر تحميل كشف الحساب.'
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setSelectedStatementLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [canFinance, selectedAccountId, currentUser?.id]);
+
+  const filteredWalletAccounts = useMemo(() => {
+    const query = accountSearch.trim().toLowerCase();
+    return walletAccountRegister.filter((account) => {
+      const matchesRole = accountRoleFilter === 'all' || account.role === accountRoleFilter;
+      const matchesSearch =
+        !query ||
+        account.name.toLowerCase().includes(query) ||
+        account.phone.toLowerCase().includes(query) ||
+        account.userId.toLowerCase().includes(query);
+      return matchesRole && matchesSearch;
+    });
+  }, [walletAccountRegister, accountSearch, accountRoleFilter]);
+  const selectedWalletAccount =
+    walletAccountRegister.find((account) => account.userId === selectedAccountId) || null;
 
   const pendingEscrowVerifications = useMemo(
     () =>
@@ -2526,6 +2609,30 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   setDraftConfig({
                     ...draftConfig,
                     driverDeliveryCommissionPercent: Number(e.target.value),
+                  })
+                }
+                className="w-full px-3.5 py-2.5 text-sm bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="cfg-healthcare-comm"
+                className="block text-xs font-semibold text-[#121619] mb-1.5"
+              >
+                عمولة المنصة من الاستشارات الطبية (%، من مستحق المنشأة)
+              </label>
+              <input
+                id="cfg-healthcare-comm"
+                type="number"
+                min={0}
+                max={50}
+                step={0.5}
+                value={draftConfig.healthcareCommissionPercent ?? draftConfig.craftsmanCommissionPercent}
+                onChange={(e) =>
+                  setDraftConfig({
+                    ...draftConfig,
+                    healthcareCommissionPercent: Number(e.target.value),
                   })
                 }
                 className="w-full px-3.5 py-2.5 text-sm bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
@@ -6098,6 +6205,172 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 {formatYER(ledger.totalRefunded)}
               </div>
             </div>
+          </div>
+
+          <div className="bg-white border border-[#E2DFD7] rounded-xl overflow-hidden">
+            <div className="p-5 border-b border-[#E2DFD7] flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-[#121619]">سجل الحسابات والمحافظ</h2>
+                <p className="text-xs text-[#4B5563] mt-1">
+                  الأرصدة الحالية من حسابات المنصة؛ والحركات المؤكدة والمعلقة من دفتر المعاملات.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="search"
+                  aria-label="البحث في الحسابات المالية"
+                  placeholder="ابحث بالاسم أو الهاتف أو رقم الحساب"
+                  value={accountSearch}
+                  onChange={(event) => setAccountSearch(event.target.value)}
+                  className="min-h-[40px] w-full sm:w-64 px-3 rounded-lg border border-[#D1CEC5] bg-white text-sm"
+                />
+                <select
+                  aria-label="تصفية الحسابات حسب الدور"
+                  value={accountRoleFilter}
+                  onChange={(event) =>
+                    setAccountRoleFilter(event.target.value as 'all' | UserRole)
+                  }
+                  className="min-h-[40px] min-w-40 px-3 rounded-lg border border-[#D1CEC5] bg-white text-sm"
+                >
+                  <option value="all">جميع الأدوار ({walletAccountRegister.length})</option>
+                  {(Object.keys(ROLE_LABELS) as UserRole[]).map((role) => (
+                    <option key={role} value={role}>
+                      {ROLE_LABELS[role]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            {accountRegisterError && (
+              <div className="mx-5 mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700" role="alert">
+                {accountRegisterError}
+              </div>
+            )}
+            {accountRegisterLoading && (
+              <div className="px-5 py-3 text-xs text-[#6B7280]">جاري تحميل سجل الحسابات الكامل...</div>
+            )}
+            <div className="overflow-x-auto">
+              <table className="w-full text-right text-xs sm:text-sm">
+                <thead className="bg-[#F7F6F2] border-b border-[#E2DFD7] text-[#4B5563]">
+                  <tr>
+                    <th className="py-3 px-4 font-semibold">صاحب الحساب</th>
+                    <th className="py-3 px-4 font-semibold">الدور والحالة</th>
+                    <th className="py-3 px-4 font-semibold">الرصيد الحالي</th>
+                    <th className="py-3 px-4 font-semibold">مدين مؤكد</th>
+                    <th className="py-3 px-4 font-semibold">دائن مؤكد</th>
+                    <th className="py-3 px-4 font-semibold">حركة معلقة</th>
+                    <th className="py-3 px-4 font-semibold">الكشف</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2DFD7]">
+                  {filteredWalletAccounts.map((account) => (
+                    <tr key={account.userId}>
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-[#121619]">{account.name}</div>
+                        <div className="text-[11px] text-[#6B7280] font-mono-num">
+                          {account.phone || account.userId}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4">
+                        <div>{ROLE_LABELS[account.role]}</div>
+                        <div className="text-[11px] text-[#6B7280]">
+                          {account.accountStatus === 'active'
+                            ? 'نشط'
+                            : account.accountStatus === 'pending_approval'
+                              ? 'بانتظار الاعتماد'
+                              : 'موقوف'}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 font-mono-num font-bold text-[#121619]">
+                        {formatYER(account.walletBalance)}
+                      </td>
+                      <td className="py-3 px-4 font-mono-num text-rose-700">
+                        {formatYER(account.verifiedDebits)}
+                      </td>
+                      <td className="py-3 px-4 font-mono-num text-[#0E7C5B]">
+                        {formatYER(account.verifiedCredits)}
+                      </td>
+                      <td className="py-3 px-4 font-mono-num text-[#B4741E]">
+                        {formatYER(account.pendingAmount)} ({account.pendingCount})
+                      </td>
+                      <td className="py-3 px-4">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedAccountId(account.userId)}
+                          className="px-2.5 py-1.5 rounded-lg border border-[#D1CEC5] text-[11px] font-semibold hover:border-[#0E7C5B] cursor-pointer"
+                        >
+                          عرض الكشف
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {filteredWalletAccounts.length === 0 && !accountRegisterLoading && (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-[#6B7280]">
+                        لا توجد حسابات مطابقة للتصفية الحالية.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            {selectedWalletAccount && (
+              <div className="border-t border-[#E2DFD7] p-4 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#121619]">
+                      كشف {ROLE_LABELS[selectedWalletAccount.role]}: {selectedWalletAccount.name}
+                    </h3>
+                    <p className="text-[11px] text-[#6B7280]">
+                      {selectedStatementLoading
+                        ? 'جاري تحميل كشف الحساب الكامل...'
+                        : `${selectedAccountTransactions.length} حركة مرتبطة بهذا الحساب`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAccountId(null)}
+                    className="px-3 py-1.5 rounded-lg border border-[#D1CEC5] text-xs font-semibold cursor-pointer"
+                  >
+                    إغلاق الكشف
+                  </button>
+                </div>
+                {!selectedStatementLoading && selectedAccountTransactions.length > 0 ? (
+                  <div className="overflow-x-auto border border-[#E2DFD7] rounded-lg">
+                    <table className="w-full text-right text-xs">
+                      <thead className="bg-[#F7F6F2] text-[#4B5563]">
+                        <tr>
+                          <th className="py-2.5 px-3 font-semibold">المرجع</th>
+                          <th className="py-2.5 px-3 font-semibold">الحركة</th>
+                          <th className="py-2.5 px-3 font-semibold">من / إلى</th>
+                          <th className="py-2.5 px-3 font-semibold">المبلغ</th>
+                          <th className="py-2.5 px-3 font-semibold">الحالة</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2DFD7]">
+                        {selectedAccountTransactions.map((transaction) => (
+                          <tr key={transaction.id}>
+                            <td className="py-2.5 px-3 font-mono-num">{transaction.referenceCode}</td>
+                            <td className="py-2.5 px-3">{TX_TYPE_LABELS[transaction.txType]}</td>
+                            <td className="py-2.5 px-3">
+                              {transaction.fromUser} ← {transaction.toUser}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono-num font-semibold">
+                              {formatYER(transaction.amount)}
+                            </td>
+                            <td className="py-2.5 px-3">{transaction.status}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : !selectedStatementLoading ? (
+                  <p className="rounded-lg bg-[#F7F6F2] p-4 text-center text-xs text-[#6B7280]">
+                    لا توجد حركات مالية مرتبطة بهذا الحساب.
+                  </p>
+                ) : null}
+              </div>
+            )}
           </div>
 
           {/* Comprehensive Multi-Currency Sales Reports */}

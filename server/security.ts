@@ -4,6 +4,7 @@ import path from 'path';
 import type express from 'express';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import { isSafeMediaValue } from './hardening';
 
 const SCRYPT_KEYLEN = 64;
 
@@ -69,6 +70,39 @@ export function verifyPassword(password: string, storedHash?: string): boolean {
   try {
     const expected = Buffer.from(hashHex, 'hex');
     const actual = crypto.scryptSync(password, salt, expected.length);
+    if (expected.length !== actual.length) return false;
+    return crypto.timingSafeEqual(expected, actual);
+  } catch {
+    return false;
+  }
+}
+
+function scryptAsync(password: string, salt: string, keylen: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, keylen, (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey);
+    });
+  });
+}
+
+export async function hashPasswordAsync(password: string): Promise<string> {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = (await scryptAsync(password, salt, SCRYPT_KEYLEN)).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+export async function verifyPasswordAsync(password: string, storedHash?: string): Promise<boolean> {
+  if (!password || !storedHash || !storedHash.startsWith('scrypt$')) {
+    return false;
+  }
+  const parts = storedHash.split('$');
+  if (parts.length !== 3) return false;
+  const [, salt, hashHex] = parts;
+  if (!salt || !hashHex) return false;
+  try {
+    const expected = Buffer.from(hashHex, 'hex');
+    const actual = await scryptAsync(password, salt, expected.length);
     if (expected.length !== actual.length) return false;
     return crypto.timingSafeEqual(expected, actual);
   } catch {
@@ -202,9 +236,41 @@ const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 export class SessionManager {
   private sessions = new Map<string, SessionRecord>();
   private secret: string;
+  private maxSessions: number;
+  private cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(secret?: string) {
+  constructor(secret?: string, options?: { maxSessions?: number; cleanupIntervalMs?: number }) {
     this.secret = getServerSigningSecret(secret);
+    this.maxSessions = options?.maxSessions ?? 5000;
+    const intervalMs = options?.cleanupIntervalMs ?? 5 * 60 * 1000;
+    if (intervalMs > 0) {
+      this.cleanupTimer = setInterval(() => {
+        this.pruneExpired();
+      }, intervalMs);
+      this.cleanupTimer.unref?.();
+    }
+  }
+
+  get size(): number {
+    return this.sessions.size;
+  }
+
+  pruneExpired(now = Date.now()): number {
+    let removed = 0;
+    for (const [sid, rec] of this.sessions.entries()) {
+      if (now > rec.expiresAt) {
+        this.sessions.delete(sid);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  dispose(): void {
+    if (this.cleanupTimer) {
+      clearInterval(this.cleanupTimer);
+      this.cleanupTimer = null;
+    }
   }
 
   private sign(sessionId: string): string {
@@ -218,8 +284,16 @@ export class SessionManager {
     token: string;
     record: SessionRecord;
   } {
-    const sessionId = crypto.randomBytes(24).toString('hex');
     const now = Date.now();
+    if (this.sessions.size >= this.maxSessions) {
+      this.pruneExpired(now);
+      while (this.sessions.size >= this.maxSessions) {
+        const oldestKey = this.sessions.keys().next().value;
+        if (!oldestKey) break;
+        this.sessions.delete(oldestKey);
+      }
+    }
+    const sessionId = crypto.randomBytes(24).toString('hex');
     const record: SessionRecord = {
       sessionId,
       userId,
@@ -321,7 +395,7 @@ export function setSessionCookie(
     `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
   ];
   if (isHttps) {
-    parts.push('Secure');
+    parts.push('Secure', 'Partitioned');
   }
   res.setHeader('Set-Cookie', parts.join('; '));
 }
@@ -341,7 +415,7 @@ export function clearSessionCookie(
     'Max-Age=0',
   ];
   if (isHttps) {
-    parts.push('Secure');
+    parts.push('Secure', 'Partitioned');
   }
   res.setHeader('Set-Cookie', parts.join('; '));
 }
@@ -382,16 +456,66 @@ export async function verifyFirebaseIdTokenServer(
 
 export class SlidingWindowRateLimiter {
   private hits = new Map<string, number[]>();
+  private maxKeys: number;
+  private defaultMaxAgeMs: number;
+  private cleanupTimer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(options?: { maxKeys?: number; cleanupIntervalMs?: number; defaultMaxAgeMs?: number }) {
+    this.maxKeys = options?.maxKeys ?? 10000;
+    this.defaultMaxAgeMs = options?.defaultMaxAgeMs ?? 15 * 60 * 1000;
+    const intervalMs = options?.cleanupIntervalMs ?? 2 * 60 * 1000;
+    if (intervalMs > 0) {
+      this.cleanupTimer = setInterval(() => {
+        this.pruneExpired();
+      }, intervalMs);
+      this.cleanupTimer.unref?.();
+    }
+  }
+
+  get size(): number {
+    return this.hits.size;
+  }
+
+  pruneExpired(maxAgeMs = this.defaultMaxAgeMs, now = Date.now()): number {
+    const cutoff = now - maxAgeMs;
+    let removed = 0;
+    for (const [key, timestamps] of this.hits.entries()) {
+      const kept = timestamps.filter((ts) => ts > cutoff);
+      if (kept.length === 0) {
+        this.hits.delete(key);
+        removed += 1;
+      } else if (kept.length !== timestamps.length) {
+        this.hits.set(key, kept);
+      }
+    }
+    return removed;
+  }
+
+  dispose(): void {
+    if (this.cleanupTimer) {
+      clearInterval(this.cleanupTimer);
+      this.cleanupTimer = null;
+    }
+  }
 
   consume(key: string, maxRequests: number, windowMs: number): boolean {
     const now = Date.now();
     const cutoff = now - windowMs;
+    if (!this.hits.has(key) && this.hits.size >= this.maxKeys) {
+      this.pruneExpired(Math.max(windowMs, this.defaultMaxAgeMs), now);
+      while (this.hits.size >= this.maxKeys) {
+        const oldestKey = this.hits.keys().next().value;
+        if (!oldestKey) break;
+        this.hits.delete(oldestKey);
+      }
+    }
     const recent = (this.hits.get(key) || []).filter((ts) => ts > cutoff);
     if (recent.length >= maxRequests) {
       this.hits.set(key, recent);
       return false;
     }
     recent.push(now);
+    this.hits.delete(key);
     this.hits.set(key, recent);
     return true;
   }
@@ -435,12 +559,19 @@ const BASE64_PRESERVED_KEYS = new Set([
 export function sanitizeInputDeep<T>(value: T, depth = 0, currentKey?: string): T {
   if (depth > 8 || value === null || value === undefined) return value;
   if (typeof value === 'string') {
+    const trimmed = value.replace(/[\0\x01-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').trim();
+    const isDataMedia = trimmed.toLowerCase().startsWith('data:');
+    if (isDataMedia) {
+      return (isSafeMediaValue(trimmed) ? trimmed : '') as unknown as T;
+    }
     if (
-      value.startsWith('data:image/') ||
-      value.startsWith('data:video/') ||
-      (currentKey && BASE64_PRESERVED_KEYS.has(currentKey) && value.length > 4000)
+      currentKey &&
+      BASE64_PRESERVED_KEYS.has(currentKey) &&
+      trimmed.length > 4000 &&
+      isSafeMediaValue(trimmed) &&
+      !/<\s*script|<\s*svg|javascript\s*:/i.test(trimmed)
     ) {
-      return value.replace(/[\0\x01-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').trim() as unknown as T;
+      return trimmed as unknown as T;
     }
     return sanitizePlainText(value, 5000) as unknown as T;
   }

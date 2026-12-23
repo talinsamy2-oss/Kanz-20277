@@ -141,6 +141,7 @@ import {
   sanitizeRegistrationText,
 } from '../src/utils/registrationValidation';
 import {
+  buildWalletAccountRegister,
   buildOrderRouteCoordinates,
   computeDriverTier,
   computeLiveDriverProgressAndRemainingKm,
@@ -150,6 +151,7 @@ import {
   evaluateCustomerCodEligibility,
   generateSecurityPin,
   getTransactionsForUser,
+  getTransactionsForAccount,
   openOrderDispute,
   refundCancelledOrder,
   resolveOrderDispute,
@@ -202,6 +204,7 @@ import {
   verifyOtpCodeHash,
   verifyPassword,
 } from './security';
+import { validateSqlRestoreScript } from './hardening';
 import {
   buildAdminOtpCodeReplyUrl,
   buildTelegramBotStartUrl,
@@ -2451,6 +2454,8 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         actor.role === 'admin' ||
         actor.role === 'staff' ||
         hasPermission(actor, 'admin_dashboard');
+      const canViewFinancialAccounts =
+        isAdminOrStaff || hasPermission(actor, 'manage_finance_wallets');
 
       const visibleOrdersAll = isAdminOrStaff
         ? db.orders
@@ -2461,7 +2466,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
 
       const visibleOrderIds = new Set(visibleOrdersAll.map((o) => o.id));
       const scopedTransactions = (
-        isAdminOrStaff
+        canViewFinancialAccounts
           ? db.transactions
           : getTransactionsForUser(actor, db.transactions, db.stores)
       ).slice(offset, offset + limit);
@@ -2470,7 +2475,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         ? db.chatMessages.slice(-limit)
         : db.chatMessages.filter((m) => visibleOrderIds.has(m.orderId));
 
-      const scopedUsers = isAdminOrStaff
+      const scopedUsers = canViewFinancialAccounts
         ? db.users.map(sanitizeUser)
         : [sanitizeUser(actor)];
 
@@ -2719,6 +2724,42 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       omitStatic,
     });
     negotiateAndSendCachedPayload(req, res, entry, responseCache);
+  });
+
+  app.get('/api/admin/finance/accounts', (req, res) => {
+    const actor = enforcePermission(req, res, 'manage_finance_wallets');
+    if (!actor) return;
+    const accounts = buildWalletAccountRegister({
+      users: db.users,
+      transactions: db.transactions,
+      stores: db.stores,
+    });
+    res.json({
+      accounts,
+      totalAccounts: accounts.length,
+      totalTransactions: db.transactions.length,
+      asOf: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/admin/finance/accounts/:userId/transactions', (req, res) => {
+    const actor = enforcePermission(req, res, 'manage_finance_wallets');
+    if (!actor) return;
+    const account = db.users.find((user) => user.id === req.params.userId);
+    if (!account) {
+      res.status(404).json({ error: 'الحساب المالي غير موجود.' });
+      return;
+    }
+    const accountTransactions = getTransactionsForAccount(
+      account,
+      db.transactions,
+      db.stores
+    );
+    res.json({
+      accountId: account.id,
+      transactions: accountTransactions,
+      total: accountTransactions.length,
+    });
   });
 
   // Web Push & Synchronized Cross-Section Notifications
@@ -4510,9 +4551,9 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       return;
     }
 
-    const forbiddenPattern = /(^|[;\n\r])\s*(DROP\b|ALTER\b|TRUNCATE\b|CREATE\b|GRANT\b|REVOKE\b|COPY\b|VACUUM\b|CALL\b|DO\b|SET\s+(SESSION\b|ROLE\b)|RESET\b)/i;
-    if (forbiddenPattern.test(sqlText)) {
-      res.status(400).json({ error: 'تم رفض الملف لأغراض أمنية: يحتوي على أوامر تغيير بنية أو صلاحيات.' });
+    const validation = validateSqlRestoreScript(sqlText);
+    if (!validation.ok) {
+      res.status(400).json({ error: validation.error });
       return;
     }
 
@@ -4541,7 +4582,9 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       try {
         await client.query('BEGIN');
         await client.query("SET LOCAL statement_timeout = '60s'");
-        await client.query(sqlText);
+        for (const statement of validation.statements) {
+          await client.query(statement);
+        }
         await client.query('COMMIT');
 
         const restoredState = await loadPlatformStateFromSql();
@@ -6977,8 +7020,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
 
       const requiresHighValueOtp =
         isCodOrder &&
-        codEligibility.requiresHighValueConfirmation &&
-        !Boolean((req.body as { highValueConfirmed?: boolean })?.highValueConfirmed);
+        codEligibility.requiresHighValueConfirmation;
       const deliveryPin = generateSecurityPin();
       const pickupPin = generateSecurityPin();
 
@@ -9072,6 +9114,16 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
             finiteOr(
               incoming.craftsmanCommissionPercent,
               db.config.craftsmanCommissionPercent
+            )
+          )
+        ),
+        healthcareCommissionPercent: Math.min(
+          50,
+          Math.max(
+            0,
+            finiteOr(
+              incoming.healthcareCommissionPercent,
+              db.config.healthcareCommissionPercent ?? db.config.craftsmanCommissionPercent
             )
           )
         ),
@@ -12947,8 +12999,92 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         return { ok: true as const, newBalance: payer.walletBalance };
       });
     },
+    getHealthcareCommissionPercent: () => {
+      const configured = db.config.healthcareCommissionPercent;
+      return Number.isFinite(configured)
+        ? Number(configured)
+        : db.config.craftsmanCommissionPercent;
+    },
+    chargeHealthcareAppointmentFee: async ({ userId, amountYer, referenceCode, note }) => {
+      return withDbLock(() => {
+        const payer = db.users.find((u) => u.id === userId);
+        if (!payer) return { ok: false as const, error: 'تعذر العثور على حساب المريض.' };
+        const safeAmount = Math.max(0, Math.round(amountYer));
+        const priorPayment = db.transactions.find((tx) => tx.referenceCode === referenceCode);
+        if (priorPayment) {
+          if (
+            priorPayment.actorUserId === payer.id &&
+            priorPayment.amount === safeAmount &&
+            priorPayment.txType === 'customer_payment'
+          ) {
+            return { ok: true as const, newBalance: Math.round(payer.walletBalance || 0) };
+          }
+          return { ok: false as const, error: 'مرجع دفع الحجز مستخدم مسبقاً.' };
+        }
+        if ((payer.walletBalance || 0) < safeAmount) {
+          return {
+            ok: false as const,
+            error: `رصيد محفظة كنز غير كافٍ (${Math.round(payer.walletBalance || 0).toLocaleString('en-US')} ر.ي). الرسوم المطلوبة: ${safeAmount.toLocaleString('en-US')} ر.ي.`,
+          };
+        }
+        payer.walletBalance = Math.round((payer.walletBalance || 0) - safeAmount);
+        db.transactions.unshift({
+          id: `tx-med-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          actorUserId: payer.id,
+          fromUser: payer.name,
+          toUser: 'منصة كنز اليمن (ضمان الحجز الطبي)',
+          walletProvider: payer.preferredWallet || 'jaib',
+          referenceCode,
+          amount: safeAmount,
+          txType: 'customer_payment',
+          status: 'verified',
+          note,
+          createdAt: new Date().toISOString(),
+        });
+        saveDb();
+        return { ok: true as const, newBalance: payer.walletBalance };
+      });
+    },
+    refundHealthcareAppointmentFee: async ({ userId, amountYer, paymentReference, bookingCode }) => {
+      return withDbLock(() => {
+        const payer = db.users.find((u) => u.id === userId);
+        if (!payer) return { ok: false as const, error: 'تعذر العثور على حساب المريض للاسترداد.' };
+        const refundReference = `REF-${paymentReference}`;
+        const priorRefund = db.transactions.find((tx) => tx.referenceCode === refundReference);
+        if (priorRefund) {
+          return { ok: true as const, newBalance: Math.round(payer.walletBalance || 0) };
+        }
+        const originalPayment = db.transactions.find(
+          (tx) =>
+            tx.referenceCode === paymentReference &&
+            tx.actorUserId === payer.id &&
+            tx.txType === 'customer_payment'
+        );
+        const safeAmount = Math.max(0, Math.round(amountYer));
+        if (!originalPayment || originalPayment.amount !== safeAmount) {
+          return { ok: false as const, error: 'لم يتم العثور على عملية الدفع الأصلية للحجز.' };
+        }
+        payer.walletBalance = Math.round((payer.walletBalance || 0) + safeAmount);
+        db.transactions.unshift({
+          id: `tx-med-refund-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          actorUserId: payer.id,
+          fromUser: 'منصة كنز اليمن (استرداد حجز طبي)',
+          toUser: payer.name,
+          walletProvider: payer.preferredWallet || 'jaib',
+          referenceCode: refundReference,
+          amount: safeAmount,
+          txType: 'order_refund',
+          status: 'verified',
+          note: `استرداد كامل رسوم الموعد الملغي ${bookingCode}.`,
+          createdAt: new Date().toISOString(),
+        });
+        saveDb();
+        return { ok: true as const, newBalance: payer.walletBalance };
+      });
+    },
     appendAudit,
     dispatchNotification: (n) => {
+      if (!n.userId) return;
       dispatchPlatformNotification({
         section: 'storefront',
         eventType: n.type as any,

@@ -175,6 +175,12 @@ const importers = {
         toDefaultExport(m, 'PlatformEnhancementsModal')
       )
     ),
+  role_guide: () =>
+    retryImport(() =>
+      import('../components/guide/RoleGuideDrawer').then((m) =>
+        toDefaultExport(m, 'RoleGuideDrawer')
+      )
+    ),
 };
 
 export const LazyEasyModeView = lazy<ComponentType<any>>(importers.easy_mode);
@@ -201,6 +207,7 @@ export const LazyStoreNotificationPrefsModal = lazy<ComponentType<any>>(
   importers.store_notifications_modal
 );
 export const LazyPlatformEnhancementsModal = lazy<ComponentType<any>>(importers.enhancements_modal);
+export const LazyRoleGuideDrawer = lazy<ComponentType<any>>(importers.role_guide);
 
 const prefetchedChunks = new Set<string>();
 

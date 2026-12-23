@@ -199,8 +199,18 @@ export default defineConfig(({ command }) => {
                 priority: 25,
               },
               {
-                name: 'vendor-maps-scanner',
-                test: /[\\/]node_modules[\\/](@vis\.gl|@zxing|motion)[\\/]/,
+                name: 'vendor-maps',
+                test: /[\\/]node_modules[\\/]@vis\.gl[\\/]/,
+                priority: 22,
+              },
+              {
+                name: 'vendor-zxing',
+                test: /[\\/]node_modules[\\/]@zxing[\\/]/,
+                priority: 21,
+              },
+              {
+                name: 'vendor-motion',
+                test: /[\\/]node_modules[\\/]motion[\\/]/,
                 priority: 20,
               },
             ],

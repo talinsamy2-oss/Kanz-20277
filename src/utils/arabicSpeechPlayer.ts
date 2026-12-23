@@ -397,13 +397,22 @@ async function playAudioClipsWithDsp(params: {
     : params.highDampingGainDb ?? -3.2;
   const presenceGain = params.presenceGainDb ?? (isMale ? 1.7 : 2.1);
 
-  for (let i = 0; i < params.clips.length; i += 1) {
+  const decodedBuffers = await Promise.all(
+    params.clips.map(async (clip) => {
+      if (params.signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      const rawBuf = base64ToArrayBuffer(clip);
+      return ctx.decodeAudioData(rawBuf.slice(0));
+    })
+  );
+
+  for (let i = 0; i < decodedBuffers.length; i += 1) {
     if (params.signal?.aborted) {
       throw new DOMException('Aborted', 'AbortError');
     }
 
-    const rawBuf = base64ToArrayBuffer(params.clips[i]);
-    const audioBuffer = await ctx.decodeAudioData(rawBuf.slice(0));
+    const audioBuffer = decodedBuffers[i];
 
     await new Promise<void>((resolve, reject) => {
       let settled = false;
@@ -605,7 +614,7 @@ async function resolveBrowserArabicVoices(): Promise<SpeechSynthesisVoice[]> {
       resolve(filterArabic(window.speechSynthesis.getVoices()));
     };
     window.speechSynthesis.addEventListener?.('voiceschanged', finish);
-    window.setTimeout(finish, 420);
+    window.setTimeout(finish, 120);
   });
 }
 

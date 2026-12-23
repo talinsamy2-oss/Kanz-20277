@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { promisify } from 'util';
 import zlib from 'zlib';
 import type { Request, Response } from 'express';
 import type {
@@ -7,6 +8,21 @@ import type {
   RealEstateAd,
   StoreVendor,
 } from '../src/types/platform';
+
+const gzipAsync = promisify(zlib.gzip);
+const brotliCompressAsync = promisify(zlib.brotliCompress);
+
+export async function compressBufferAsync(
+  rawBuf: Buffer,
+  encoding: 'br' | 'gzip'
+): Promise<Buffer> {
+  if (encoding === 'br') {
+    return brotliCompressAsync(rawBuf, {
+      params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+    });
+  }
+  return gzipAsync(rawBuf, { level: 6 });
+}
 
 export type ApiStateSectionScope =
   | 'core'
@@ -291,6 +307,8 @@ export class RevisionPayloadCache {
   private entries = new Map<string, CachedPayloadEntry>();
   private lastRevision = -1;
   private maxEntries: number;
+  private maxTotalBytes: number;
+  private totalBytes = 0;
 
   public stats = {
     hits: 0,
@@ -298,15 +316,44 @@ export class RevisionPayloadCache {
     notModifiedHits: 0,
     bytesSavedCompression: 0,
     bytesSavedNotModified: 0,
+    evictions: 0,
   };
 
-  constructor(maxEntries = 180) {
+  constructor(maxEntries = 180, maxTotalBytes = 64 * 1024 * 1024) {
     this.maxEntries = maxEntries;
+    this.maxTotalBytes = maxTotalBytes;
+  }
+
+  private entryFootprint(entry: CachedPayloadEntry): number {
+    return entry.rawBytes + entry.gzipBytes + (entry.brBuffer?.length || 0);
+  }
+
+  public addBrBytes(bytes: number): void {
+    this.totalBytes += bytes;
+    this.evictToBudget(0);
+  }
+
+  private evictToBudget(incomingBytes: number): void {
+    while (
+      this.entries.size > 0 &&
+      (this.entries.size >= this.maxEntries ||
+        this.totalBytes + incomingBytes > this.maxTotalBytes)
+    ) {
+      const oldestKey = this.entries.keys().next().value;
+      if (!oldestKey) break;
+      const removed = this.entries.get(oldestKey);
+      if (removed) {
+        this.totalBytes = Math.max(0, this.totalBytes - this.entryFootprint(removed));
+      }
+      this.entries.delete(oldestKey);
+      this.stats.evictions += 1;
+    }
   }
 
   public syncRevision(revision: number): void {
     if (revision !== this.lastRevision) {
       this.entries.clear();
+      this.totalBytes = 0;
       this.lastRevision = revision;
     }
   }
@@ -320,6 +367,9 @@ export class RevisionPayloadCache {
     const existing = this.entries.get(cacheKey);
     if (existing && existing.revision === revision) {
       this.stats.hits += 1;
+      // Refresh insertion order (LRU)
+      this.entries.delete(cacheKey);
+      this.entries.set(cacheKey, existing);
       return existing;
     }
 
@@ -332,11 +382,6 @@ export class RevisionPayloadCache {
         : rawBuffer;
     const etag = `W/"rev-${revision}-${cacheKey.slice(0, 24)}-${rawBuffer.length}"`;
 
-    if (this.entries.size >= this.maxEntries) {
-      const oldestKey = this.entries.keys().next().value;
-      if (oldestKey) this.entries.delete(oldestKey);
-    }
-
     const entry: CachedPayloadEntry = {
       revision,
       etag,
@@ -345,13 +390,21 @@ export class RevisionPayloadCache {
       rawBytes: rawBuffer.length,
       gzipBytes: gzipBuffer.length,
     };
-    this.entries.set(cacheKey, entry);
+
+    const footprint = this.entryFootprint(entry);
+    if (footprint <= this.maxTotalBytes) {
+      this.evictToBudget(footprint);
+      this.entries.set(cacheKey, entry);
+      this.totalBytes += footprint;
+    }
     return entry;
   }
 
   public getSummary() {
     return {
       cachedEntries: this.entries.size,
+      totalBytes: this.totalBytes,
+      maxTotalBytes: this.maxTotalBytes,
       lastRevision: this.lastRevision,
       ...this.stats,
     };
@@ -384,13 +437,14 @@ export function negotiateAndSendCachedPayload(
   const acceptEncoding = String(req.headers['accept-encoding'] || '');
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
-  if (entry.rawBytes >= 512 && acceptEncoding.includes('br')) {
+  if (entry.rawBytes >= 512 && entry.rawBytes <= 262144 && acceptEncoding.includes('br')) {
     if (!entry.brBuffer) {
       entry.brBuffer = zlib.brotliCompressSync(entry.rawBuffer, {
         params: {
           [zlib.constants.BROTLI_PARAM_QUALITY]: 4,
         },
       });
+      cache.addBrBytes(entry.brBuffer.length);
     }
     cache.stats.bytesSavedCompression += Math.max(
       0,

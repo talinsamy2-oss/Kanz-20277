@@ -448,6 +448,8 @@ export const stockMovements = pgTable(
   },
   (table) => [
     uniqueIndex('stock_movements_operation_id_idx').on(table.operationId),
+    index('stock_movements_store_created_idx').on(table.storeId, table.createdAt),
+    index('stock_movements_product_id_idx').on(table.productId),
   ]
 );
 
@@ -469,7 +471,9 @@ export const businessContacts = pgTable('business_contacts', {
   active: boolean('active').notNull().default(true),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-});
+}, (table) => [
+  index('business_contacts_store_type_idx').on(table.storeId, table.contactType),
+]);
 
 export const businessInvoices = pgTable('business_invoices', {
   id: text('id').primaryKey(),
@@ -523,7 +527,9 @@ export const stocktakeSessions = pgTable('stocktake_sessions', {
   approvedAt: text('approved_at'),
   operationId: text('operation_id'),
   createdAt: text('created_at').notNull(),
-});
+}, (table) => [
+  index('stocktake_sessions_store_status_idx').on(table.storeId, table.status),
+]);
 
 export const storeAccounts = pgTable('store_accounts', {
   id: text('id').primaryKey(),
@@ -556,7 +562,10 @@ export const storeAccountEntries = pgTable('store_account_entries', {
   createdByUserId: text('created_by_user_id').notNull(),
   createdByName: text('created_by_name').notNull(),
   createdAt: text('created_at').notNull(),
-});
+}, (table) => [
+  index('store_account_entries_store_created_idx').on(table.storeId, table.createdAt),
+  index('store_account_entries_account_id_idx').on(table.accountId),
+]);
 
 export const businessExpenses = pgTable('business_expenses', {
   id: text('id').primaryKey(),
@@ -575,7 +584,9 @@ export const businessExpenses = pgTable('business_expenses', {
   createdByUserId: text('created_by_user_id').notNull(),
   createdByName: text('created_by_name').notNull(),
   createdAt: text('created_at').notNull(),
-});
+}, (table) => [
+  index('business_expenses_store_date_idx').on(table.storeId, table.expenseDate),
+]);
 
 export const businessOffers = pgTable('business_offers', {
   id: text('id').primaryKey(),
@@ -621,7 +632,9 @@ export const wholesaleListings = pgTable('wholesale_listings', {
   active: boolean('active').notNull().default(true),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-});
+}, (table) => [
+  index('wholesale_listings_seller_active_idx').on(table.sellerStoreId, table.active),
+]);
 
 export const wholesaleOrders = pgTable('wholesale_orders', {
   id: text('id').primaryKey(),
@@ -646,7 +659,10 @@ export const wholesaleOrders = pgTable('wholesale_orders', {
   operationId: text('operation_id'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-});
+}, (table) => [
+  index('wholesale_orders_seller_status_idx').on(table.sellerStoreId, table.status),
+  index('wholesale_orders_buyer_status_idx').on(table.buyerStoreId, table.status),
+]);
 
 export const wholesaleMessages = pgTable('wholesale_messages', {
   id: text('id').primaryKey(),
@@ -658,7 +674,9 @@ export const wholesaleMessages = pgTable('wholesale_messages', {
   senderName: text('sender_name').notNull(),
   text: text('text').notNull(),
   createdAt: text('created_at').notNull(),
-});
+}, (table) => [
+  index('wholesale_messages_order_created_idx').on(table.wholesaleOrderId, table.createdAt),
+]);
 
 export const businessAuditLogs = pgTable('business_audit_logs', {
   id: text('id').primaryKey(),
@@ -693,7 +711,10 @@ export const platformDocuments = pgTable('platform_documents', {
   sentByRole: text('sent_by_role').$type<UserRole>().notNull(),
   status: text('status').$type<'sent' | 'acknowledged'>().notNull().default('sent'),
   createdAt: text('created_at').notNull(),
-});
+}, (table) => [
+  index('platform_documents_store_id_idx').on(table.storeId),
+  index('platform_documents_order_id_idx').on(table.orderId),
+]);
 
 // ==========================================
 // خدمة النقل المباشر وسوق حراج العملاء

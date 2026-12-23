@@ -76,3 +76,33 @@ export function shouldHydrateEditForm(params: {
   return params.lastHydratedKey !== params.entityKey;
 }
 
+export function parseRetryAfterMs(
+  retryAfterHeader: string | null | undefined,
+  fallbackMs = 20_000
+): number {
+  if (!retryAfterHeader || typeof retryAfterHeader !== 'string') {
+    return fallbackMs;
+  }
+  const trimmed = retryAfterHeader.trim();
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.min(Math.max(Math.round(seconds * 1000), 2_000), 120_000);
+  }
+  const targetMs = Date.parse(trimmed);
+  if (Number.isFinite(targetMs)) {
+    const delta = targetMs - Date.now();
+    if (delta > 0) {
+      return Math.min(Math.max(delta, 2_000), 120_000);
+    }
+  }
+  return fallbackMs;
+}
+
+export function computeReconnectBackoffMs(
+  attempt: number,
+  baseMs = 6_000,
+  maxMs = 60_000
+): number {
+  const safeAttempt = Math.max(0, Math.min(10, Math.floor(attempt)));
+  return Math.min(maxMs, baseMs * Math.pow(2, safeAttempt));
+}

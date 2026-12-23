@@ -181,6 +181,12 @@ export interface HealthcareAppointment {
   messages?: AppointmentMessage[];
   notes?: string;
   feeYer: number;
+  paymentStatus?: 'paid_wallet' | 'free' | 'refunded';
+  paymentMethod?: 'platform_wallet' | 'free';
+  paymentReference?: string;
+  platformFeePercent?: number;
+  platformFeeYer?: number;
+  facilityNetYer?: number;
   status: AppointmentStatus;
   createdAt: string;
   updatedAt: string;

@@ -434,7 +434,11 @@ export function registerTransportHarajRoutes(
       const agreedPrice = Math.max(400, Math.round(request.customerBudget));
       const customerUser = db.users.find((u) => u.id === request.customerId);
 
-      if (request.paidFromWallet && customerUser) {
+      if (request.paidFromWallet) {
+        if (!customerUser) {
+          res.status(404).json({ error: 'حساب العميل غير موجود لتنفيذ الخصم من المحفظة.' });
+          return;
+        }
         if (customerUser.walletBalance < agreedPrice) {
           res.status(400).json({
             error:
@@ -728,7 +732,11 @@ export function registerTransportHarajRoutes(
       const agreedPrice = Math.max(400, Math.round(bid.bidAmount));
       const customerUser = db.users.find((u) => u.id === request.customerId);
 
-      if (request.paidFromWallet && customerUser) {
+      if (request.paidFromWallet) {
+        if (!customerUser) {
+          res.status(404).json({ error: 'حساب العميل غير موجود لتنفيذ الخصم من المحفظة.' });
+          return;
+        }
         if (customerUser.walletBalance < agreedPrice) {
           res.status(400).json({
             error:
