@@ -1,35 +1,23 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Store,
   Plus,
   CheckCircle2,
   Wallet,
-  Pencil,
-  Trash2,
   Settings,
-  ScanBarcode,
-  Camera,
-  Search,
   X,
   ShieldCheck,
   Briefcase,
   FileText,
-  Video,
-  Sparkles,
   MessageCircle,
   PackageCheck,
   Bike,
   Clock,
   Boxes,
   BarChart3,
-  Copy,
 } from 'lucide-react';
-import { CollapsibleFormSection } from './ui/CollapsibleFormSection';
-import { ProductVariantsEditor } from './media/ProductVariantsEditor';
 import {
   buildDuplicateProductDraft,
-  formatVariantCountLabel,
-  getProductDisplayPriceRange,
   normalizeProductVariants,
 } from '../utils/productVariants';
 import type {
@@ -70,7 +58,6 @@ import {
 import {
   getMainCategories,
   getSubCategories,
-  resolveItemCategoryLabels,
 } from '../utils/categoryEngine';
 import {
   getTransactionsForUser,
@@ -82,9 +69,15 @@ import {
   buildWalletStatementPdfSpec,
   type PdfDocumentSpec,
 } from '../utils/pdfExport';
+import {
+  computeUnifiedMerchantAccountingSummary,
+  moveProductInList,
+  sortStorefrontProducts,
+} from '../utils/merchantStorefrontHelpers';
+import { KanzGoldEmblem } from './storefront/KanzLuxuryChrome';
 import { BarcodeCameraModal } from './BarcodeCameraModal';
 import { DocumentExportModal } from './business/DocumentExportModal';
-import { ComprehensiveSalesReportPanel } from './business/ComprehensiveSalesReportPanel';
+import type { BusinessTabId } from './business/businessTypes';
 import { AssortmentMediaControls } from './media/AssortmentMediaControls';
 import { WhatsAppGroupSyncModal } from './media/WhatsAppGroupSyncModal';
 import {
@@ -94,6 +87,16 @@ import {
   type StationStageKey,
 } from './merchant/RestaurantOrderStationModal';
 import { MerchantInventoryStorageTab } from './merchant/MerchantInventoryStorageTab';
+import { MerchantLuxuryCatalogView } from './merchant/MerchantLuxuryCatalogView';
+import { MerchantProductEditorModal } from './merchant/MerchantProductEditorModal';
+import { UnifiedAccountingBridge } from './merchant/UnifiedAccountingBridge';
+import { ComprehensiveSalesReportPanel } from './business/ComprehensiveSalesReportPanel';
+
+const LazyEmbeddedBusinessView = lazy(() =>
+  import('./business/WaslaBusinessView').then((m) => ({
+    default: m.WaslaBusinessView,
+  }))
+);
 
 interface MerchantPortalViewProps {
   categories?: PlatformCategory[];
@@ -107,6 +110,7 @@ interface MerchantPortalViewProps {
   governorates: YemenGovernorate[];
   config: CommissionConfig;
   currentUser: PlatformUser | null;
+  authHeaders?: (extra?: HeadersInit) => Headers;
   storageRequests?: StorageRequest[];
   activeCurrency?: SupportedCurrencyCode;
   onChangeCurrency?: (currency: SupportedCurrencyCode) => void;
@@ -163,11 +167,17 @@ interface MerchantPortalViewProps {
     image?: string;
     videoUrl?: string;
     variants?: ProductVariant[];
+    isFeatured?: boolean;
     isService: boolean;
   }) => Promise<void>;
   onUpdateProduct: (
     productId: string,
     payload: Partial<ProductItem>
+  ) => Promise<void>;
+  onReorderProducts?: (
+    storeId: string,
+    orderedProductIds: string[],
+    featuredProductId?: string
   ) => Promise<void>;
   onDeleteProduct: (productId: string) => Promise<void>;
   onCreateStore?: (payload: Partial<StoreVendor>) => Promise<StoreVendor | undefined>;
@@ -196,6 +206,7 @@ interface MerchantPortalViewProps {
   ) => Promise<void>;
   onRefreshState?: () => Promise<void>;
   onOpenBusinessPortal?: () => void;
+  onInspectOrder?: (orderId: string) => void;
 }
 
 export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
@@ -210,6 +221,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
   governorates,
   config,
   currentUser,
+  authHeaders,
   storageRequests = [],
   activeCurrency = 'YER',
   onChangeCurrency,
@@ -218,12 +230,15 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
   onAdjustProductStock,
   onAddProduct,
   onUpdateProduct,
+  onReorderProducts,
   onDeleteProduct,
   onUpdateStore,
+  onCreateCategory,
   onUpdateOrderStatus,
   onWithdrawPayout,
   onRefreshState,
   onOpenBusinessPortal,
+  onInspectOrder,
 }) => {
   const isMerchantOrCraft =
     currentUser?.role === 'merchant' || currentUser?.role === 'craftsman';
@@ -257,8 +272,10 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
 
   // Modals, Tabs & Drawers State
   const [merchantTab, setMerchantTab] = useState<
-    'catalog' | 'inventory_storage' | 'reports'
+    'catalog' | 'inventory_storage' | 'reports' | 'accounting'
   >('catalog');
+  const [businessInitialTab, setBusinessInitialTab] =
+    useState<BusinessTabId>('overview');
   const [orderStationOpen, setOrderStationOpen] = useState(false);
   const [orderStationInitialStage, setOrderStationInitialStage] =
     useState<StationStageKey>('all');
@@ -269,7 +286,9 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
   const [whatsappSyncTab, setWhatsappSyncTab] = useState<'import' | 'export'>('import');
   const [scannerOpen, setScannerOpen] = useState(false);
 
-  // Add Product State
+  // Unified Product Modal State (Create / Edit / Duplicate)
+  const [productModalOpen, setProductModalOpen] = useState(false);
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [barcode, setBarcode] = useState('');
   const [productImage, setProductImage] = useState('');
   const [productVideoUrl, setProductVideoUrl] = useState('');
@@ -284,10 +303,10 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
   const [unitLabel, setUnitLabel] = useState('وجبة / صنف');
   const [productVariants, setProductVariants] = useState<ProductVariant[]>([]);
   const [initialStockQty, setInitialStockQty] = useState('25');
-  const addFormRef = useRef<HTMLFormElement | null>(null);
   const [initialMinStock, setInitialMinStock] = useState('5');
   const [prodMainCatId, setProdMainCatId] = useState('');
   const [prodSubCatId, setProdSubCatId] = useState('');
+  const [prodIsFeatured, setProdIsFeatured] = useState(false);
   const [saving, setSaving] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiPromoHint, setAiPromoHint] = useState('');
@@ -307,17 +326,10 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
     useState<StoreDisplayThemeId>('emerald_heritage');
   const [storeDisplayLayout, setStoreDisplayLayout] =
     useState<StoreDisplayLayoutId>('grid_cards');
+  const [storeImage, setStoreImage] = useState('');
   const [storeCoverImage, setStoreCoverImage] = useState('');
 
-  // Product Inline Edit & Filter State
-  const [editingProductId, setEditingProductId] = useState<string | null>(null);
-  const [editProdTitle, setEditProdTitle] = useState('');
-  const [editProdPrice, setEditProdPrice] = useState('');
-  const [editProdUnitLabel, setEditProdUnitLabel] = useState('وجبة / صنف');
-  const [editProdDesc, setEditProdDesc] = useState('');
-  const [editProdImage, setEditProdImage] = useState('');
-  const [editProdVideoUrl, setEditProdVideoUrl] = useState('');
-  const [editProdVariants, setEditProdVariants] = useState<ProductVariant[]>([]);
+  // Search Filter State
   const [prodSearch, setProdSearch] = useState('');
 
   // Payout State
@@ -352,7 +364,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
 
   useEffect(() => {
     if (!activeStore) return;
-    const nextKey = `${activeStore.id}:${activeStore.name}:${activeStore.description}:${activeStore.governorate}:${activeStore.district}:${activeStore.deliveryMinutes}:${activeStore.isOpen}:${activeStore.storeType || ''}:${activeStore.displayTheme || ''}:${activeStore.displayLayout || ''}:${activeStore.tagline || ''}`;
+    const nextKey = `${activeStore.id}:${activeStore.name}:${activeStore.description}:${activeStore.governorate}:${activeStore.district}:${activeStore.deliveryMinutes}:${activeStore.isOpen}:${activeStore.storeType || ''}:${activeStore.displayTheme || ''}:${activeStore.displayLayout || ''}:${activeStore.tagline || ''}:${activeStore.image || ''}:${activeStore.coverImage || ''}`;
     if (hydratedStoreKeyRef.current !== nextKey) {
       hydratedStoreKeyRef.current = nextKey;
       setStoreName(activeStore.name);
@@ -367,6 +379,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
       );
       setStoreDisplayTheme(activeStore.displayTheme || 'emerald_heritage');
       setStoreDisplayLayout(activeStore.displayLayout || 'grid_cards');
+      setStoreImage(activeStore.image || '');
       setStoreCoverImage(activeStore.coverImage || '');
       setProdMainCatId(activeStore.categoryId || '');
       setProdSubCatId(activeStore.subCategoryId || '');
@@ -384,7 +397,10 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
   }, [settingsDrawerOpen]);
 
   const storeProducts = useMemo(
-    () => products.filter((p) => p.storeId === activeStore?.id),
+    () =>
+      sortStorefrontProducts(
+        products.filter((p) => p.storeId === activeStore?.id)
+      ),
     [products, activeStore]
   );
 
@@ -392,17 +408,6 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
     () => orders.filter((o) => o.storeId === activeStore?.id),
     [orders, activeStore]
   );
-
-  const filteredStoreProducts = useMemo(() => {
-    const q = prodSearch.trim().toLowerCase();
-    if (!q) return storeProducts;
-    return storeProducts.filter(
-      (p) =>
-        p.title.toLowerCase().includes(q) ||
-        (p.description || '').toLowerCase().includes(q) ||
-        (p.barcode || '').toLowerCase().includes(q)
-    );
-  }, [storeProducts, prodSearch]);
 
   const totalNetEarnings = useMemo(
     () =>
@@ -415,6 +420,17 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
   const ownerTransactions = useMemo(
     () => (storeOwner ? getTransactionsForUser(storeOwner, transactions, stores) : []),
     [storeOwner, transactions, stores]
+  );
+
+  const fallbackAccountingSummary = useMemo(
+    () =>
+      computeUnifiedMerchantAccountingSummary({
+        store: activeStore,
+        products: storeProducts,
+        orders: storeOrders,
+        ownerWalletBalance: storeOwner?.walletBalance || 0,
+      }),
+    [activeStore, storeProducts, storeOrders, storeOwner?.walletBalance]
   );
 
   // Live order counts across stages for KPI strip
@@ -451,6 +467,75 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
       issues,
     };
   }, [storeOrders]);
+
+  const resetProductForm = () => {
+    setEditingProductId(null);
+    setBarcode('');
+    setProductImage('');
+    setProductVideoUrl('');
+    setProductVariants([]);
+    setBarcodeNotice(null);
+    setTitle('');
+    setDescription('');
+    setPrice('');
+    setUnitLabel(activeStore?.vendorType === 'craftsman' ? 'خدمة' : 'وجبة / صنف');
+    setInitialStockQty('25');
+    setInitialMinStock(
+      String(activeStore?.businessSettings?.lowStockThresholdDefault ?? 5)
+    );
+    setProdMainCatId(activeStore?.categoryId || '');
+    setProdSubCatId(activeStore?.subCategoryId || '');
+    setProdIsFeatured(false);
+    setAiPromoHint('');
+  };
+
+  const openCreateModal = () => {
+    resetProductForm();
+    setErrorNotice('');
+    setProductModalOpen(true);
+  };
+
+  const openEditModal = (p: ProductItem) => {
+    setEditingProductId(p.id);
+    setBarcode(p.barcode || '');
+    setTitle(p.title);
+    setDescription(p.description || '');
+    setPrice(String(p.price));
+    setUnitLabel(p.unitLabel || 'وجبة / صنف');
+    setInitialMinStock(String(p.minStock ?? 5));
+    setProdMainCatId(p.categoryId || activeStore?.categoryId || '');
+    setProdSubCatId(p.subCategoryId || activeStore?.subCategoryId || '');
+    setProductImage(p.image || '');
+    setProductVideoUrl(p.videoUrl || '');
+    setProductVariants(p.variants ? [...p.variants] : []);
+    setProdIsFeatured(Boolean(p.isFeatured));
+    setBarcodeNotice(null);
+    setAiPromoHint('');
+    setErrorNotice('');
+    setProductModalOpen(true);
+  };
+
+  const openDuplicateModal = (p: ProductItem) => {
+    const draft = buildDuplicateProductDraft(p);
+    setEditingProductId(null);
+    setTitle(draft.title);
+    setDescription(draft.description);
+    setPrice(draft.price);
+    setUnitLabel(draft.unitLabel);
+    setProdMainCatId(draft.categoryId);
+    setProdSubCatId(draft.subCategoryId);
+    setProductImage(draft.image);
+    setProductVideoUrl(draft.videoUrl);
+    setProductVariants([]);
+    setBarcode('');
+    setInitialStockQty('25');
+    setInitialMinStock(String(p.minStock ?? 5));
+    setProdIsFeatured(false);
+    setNotice(
+      'تم نسخ بيانات الصنف والصورة — غيّر الحجم أو المقاس والسعر ثم اضغط نشر.'
+    );
+    setProductModalOpen(true);
+  };
 
   const lookupBarcode = async (rawCode: string) => {
     const clean = normalizeBarcode(rawCode);
@@ -496,7 +581,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
     }
   };
 
-  const handleCreateProduct = async (e: React.FormEvent) => {
+  const handleSaveProductModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeStore || !title.trim() || Number(price) <= 0) {
       setErrorNotice('يرجى إدخال اسم الصنف وسعر بيع صحيح.');
@@ -510,34 +595,50 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
       const resolvedMainId = prodMainCatId || activeStore.categoryId || undefined;
       const resolvedSubId = prodSubCatId || activeStore.subCategoryId || undefined;
       const isSvc = activeStore.vendorType === 'craftsman';
-      await onAddProduct({
-        storeId: activeStore.id,
-        barcode: cleanBarcode || undefined,
-        title: title.trim(),
-        description: description.trim(),
-        price: Number(price),
-        unitLabel: unitLabel.trim() || 'وجبة / صنف',
-        stockQty: isSvc ? 0 : Math.max(0, Math.round(Number(initialStockQty) || 0)),
-        minStock: isSvc ? 0 : Math.max(0, Math.round(Number(initialMinStock) || 5)),
-        categoryId: resolvedMainId,
-        subCategoryId: resolvedSubId,
-        image: productImage.trim() || undefined,
-        videoUrl: productVideoUrl.trim() || undefined,
-        variants: (() => {
-          const clean = normalizeProductVariants(productVariants, Number(price));
-          return clean.length > 0 ? clean : undefined;
-        })(),
-        isService: isSvc,
-      });
-      setBarcode('');
-      setProductImage('');
-      setProductVideoUrl('');
-      setProductVariants([]);
-      setBarcodeNotice(null);
-      setTitle('');
-      setDescription('');
-      setPrice('');
-      setNotice('تمت إضافة الصنف وحفظه في قائمة متجرك فوراً.');
+
+      if (editingProductId) {
+        await onUpdateProduct(editingProductId, {
+          title: title.trim(),
+          price: Number(price),
+          unitLabel: unitLabel.trim() || 'وجبة / صنف',
+          description: description.trim(),
+          barcode: cleanBarcode || undefined,
+          minStock: isSvc
+            ? undefined
+            : Math.max(0, Math.round(Number(initialMinStock) || 0)),
+          categoryId: resolvedMainId,
+          subCategoryId: resolvedSubId,
+          image: productImage.trim(),
+          videoUrl: productVideoUrl.trim(),
+          variants: normalizeProductVariants(productVariants, Number(price)),
+          isFeatured: prodIsFeatured,
+        });
+        setNotice('تم تحديث بيانات الصنف ومظهره في المتجر بنجاح.');
+      } else {
+        await onAddProduct({
+          storeId: activeStore.id,
+          barcode: cleanBarcode || undefined,
+          title: title.trim(),
+          description: description.trim(),
+          price: Number(price),
+          unitLabel: unitLabel.trim() || 'وجبة / صنف',
+          stockQty: isSvc ? 0 : Math.max(0, Math.round(Number(initialStockQty) || 0)),
+          minStock: isSvc ? 0 : Math.max(0, Math.round(Number(initialMinStock) || 5)),
+          categoryId: resolvedMainId,
+          subCategoryId: resolvedSubId,
+          image: productImage.trim() || undefined,
+          videoUrl: productVideoUrl.trim() || undefined,
+          variants: (() => {
+            const clean = normalizeProductVariants(productVariants, Number(price));
+            return clean.length > 0 ? clean : undefined;
+          })(),
+          isFeatured: prodIsFeatured,
+          isService: isSvc,
+        });
+        setNotice('تمت إضافة الصنف ونشره في واجهة متجرك فوراً.');
+      }
+      resetProductForm();
+      setProductModalOpen(false);
     } catch (err) {
       setErrorNotice(
         err instanceof Error ? err.message : 'تعذر حفظ الصنف. تأكد من الحقول والصورة.'
@@ -565,10 +666,11 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
         storeType,
         displayTheme: storeDisplayTheme,
         displayLayout: storeDisplayLayout,
+        image: storeImage.trim() || undefined,
         coverImage: storeCoverImage.trim() || undefined,
       });
       setSettingsDrawerOpen(false);
-      setNotice('تم تحديث بيانات المتجر بنجاح.');
+      setNotice('تم تحديث بيانات المتجر والغلاف بنجاح.');
     } catch (err) {
       setErrorNotice(
         err instanceof Error ? err.message : 'تعذر حفظ تعديلات المتجر.'
@@ -578,32 +680,69 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
     }
   };
 
-  const handleSaveProductEdit = async (productId: string) => {
-    if (!editProdTitle.trim() || Number(editProdPrice) <= 0) {
-      setErrorNotice('يرجى إدخال اسم وسعر صالحين للصنف.');
-      return;
-    }
-    setSaving(true);
-    setNotice('');
-    setErrorNotice('');
+  const handleMoveProductOrder = async (
+    productId: string,
+    direction: 'up' | 'down' | 'top'
+  ) => {
+    if (!activeStore) return;
+    const { orderedProductIds } = moveProductInList(
+      storeProducts,
+      productId,
+      direction
+    );
     try {
-      await onUpdateProduct(productId, {
-        title: editProdTitle.trim(),
-        price: Number(editProdPrice),
-        unitLabel: editProdUnitLabel.trim() || 'وجبة / صنف',
-        description: editProdDesc.trim(),
-        image: editProdImage.trim(),
-        videoUrl: editProdVideoUrl.trim(),
-        variants: normalizeProductVariants(editProdVariants, Number(editProdPrice)),
-      });
-      setEditingProductId(null);
-      setNotice('تم تعديل بيانات الصنف بنجاح.');
+      if (onReorderProducts) {
+        await onReorderProducts(activeStore.id, orderedProductIds);
+      } else {
+        await Promise.all(
+          orderedProductIds.map((id, index) =>
+            onUpdateProduct(id, { sortOrder: index + 1 })
+          )
+        );
+      }
+      setNotice('تم تحديث ترتيب عرض المنتجات في واجهة المتجر والعملاء.');
     } catch (err) {
       setErrorNotice(
-        err instanceof Error ? err.message : 'تعذر تعديل بيانات الصنف.'
+        err instanceof Error ? err.message : 'تعذر تحديث ترتيب المنتجات.'
       );
-    } finally {
-      setSaving(false);
+    }
+  };
+
+  const handleToggleFeaturedProduct = async (product: ProductItem) => {
+    try {
+      await onUpdateProduct(product.id, { isFeatured: !product.isFeatured });
+      setNotice(
+        !product.isFeatured
+          ? `تم تثبيت «${product.title}» في أعلى واجهة متجرك.`
+          : `تم إلغاء تثبيت «${product.title}» من المقدمة.`
+      );
+    } catch (err) {
+      setErrorNotice(
+        err instanceof Error ? err.message : 'تعذر تغيير حالة تمييز الصنف.'
+      );
+    }
+  };
+
+  const handleQuickStockDelta = async (product: ProductItem, delta: 1 | -1) => {
+    if (!activeStore || !onAdjustProductStock) return;
+    try {
+      await onAdjustProductStock(activeStore.id, {
+        productId: product.id,
+        mode: delta > 0 ? 'add' : 'deduct',
+        qty: 1,
+        movementType: 'adjustment',
+        reason:
+          delta > 0
+            ? 'زيادة مخزون سريعة من واجهة المتجر'
+            : 'خصم مخزون سريع من واجهة المتجر',
+      });
+      setNotice(
+        `تم تحديث مخزون «${product.title}» (${delta > 0 ? '+1' : '-1'}) بنجاح.`
+      );
+    } catch (err) {
+      setErrorNotice(
+        err instanceof Error ? err.message : 'تعذر تحديث كمية المخزون.'
+      );
     }
   };
 
@@ -707,107 +846,146 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
     activeStore.vendorType
   );
   const orderPlan = resolveStoreOrderPlan(activeStore);
+  const canEmbedBusiness =
+    Boolean(authHeaders && currentUser) && activeStore.vendorType !== 'craftsman';
 
   return (
-    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-8 space-y-6" dir="rtl">
-      {/* Header: Clean Store Name, Currency & Actions */}
-      <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6 flex flex-col gap-5 shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-          <div className="space-y-1.5 min-w-0">
-            <div className="text-xs font-semibold text-[#0E7C5B] flex flex-wrap items-center gap-2">
-              <span className="whitespace-nowrap">بوابة المتجر والمخزون · {activeTypeMeta.labelAr}</span>
-              <span className="font-mono-num px-2.5 py-0.5 rounded-md bg-emerald-50 text-[#065F46] text-[11px] font-bold whitespace-nowrap shrink-0">
-                عمولة المنصة {rate}%
-              </span>
+    <div className="max-w-[1360px] mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5" dir="rtl">
+      {/* Warm Espresso #1C1917 Luxury Header matching Customer Storefront Chrome */}
+      <header className="bg-[#1C1917] text-white border border-[#342F2A] rounded-2xl p-5 sm:p-6 flex flex-col gap-5 shadow-xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 rounded-2xl bg-[#27231E] border border-[#3D362E] flex items-center justify-center shrink-0">
+              <KanzGoldEmblem className="w-8 h-8" />
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#121619] flex items-center gap-2">
-              <span>{activeStore.name}</span>
-              {activeStore.verified && (
-                <span title="متجر موثق رسمياً" className="shrink-0">
-                  <ShieldCheck className="w-6 h-6 text-[#0E7C5B]" />
+            <div className="space-y-1 min-w-0">
+              <div className="text-xs font-semibold text-[#D4AF5A] flex flex-wrap items-center gap-2">
+                <span className="whitespace-nowrap">
+                  واجهة متجر التاجر · {activeTypeMeta.labelAr}
                 </span>
-              )}
-            </h1>
-            <p className="text-xs sm:text-sm text-[#4B5563]">
-              {activeStore.governorate} · {activeStore.district} ·{' '}
-              <span className={activeStore.isOpen ? 'text-[#0E7C5B] font-bold' : 'text-red-600 font-bold'}>
-                {activeStore.isOpen ? 'مفتوح لاستقبال الطلبات' : 'مغلق مؤقتاً'}
-              </span>{' '}
-              · زمن التجهيز:{' '}
-              <span className="font-mono-num font-semibold">
-                {activeStore.deliveryMinutes ?? 30} دقيقة
-              </span>
-              {activeStore.tagline ? ` · «${activeStore.tagline}»` : ''}
-            </p>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-num text-[#E9DFCD] whitespace-nowrap">
+                  عمولة المنصة {rate}%
+                </span>
+              </div>
+              <h1 className="text-xl sm:text-2xl font-extrabold text-white flex items-center gap-2">
+                <span className="truncate">{activeStore.name}</span>
+                {activeStore.verified && (
+                  <span title="متجر موثق رسمياً" className="shrink-0">
+                    <ShieldCheck className="w-5 h-5 text-[#D4AF5A]" />
+                  </span>
+                )}
+              </h1>
+              <p className="text-xs text-[#CEC4B4]">
+                {activeStore.governorate} · {activeStore.district} ·{' '}
+                <span
+                  className={
+                    activeStore.isOpen
+                      ? 'text-emerald-300 font-bold'
+                      : 'text-amber-300 font-bold'
+                  }
+                >
+                  {activeStore.isOpen ? 'مفتوح للعملاء' : 'مغلق مؤقتاً'}
+                </span>{' '}
+                · التجهيز:{' '}
+                <span className="font-mono-num font-semibold">
+                  {activeStore.deliveryMinutes ?? 30} دقيقة
+                </span>
+              </p>
+            </div>
+          </div>
+
+          {/* Multi-store switcher & primary actions */}
+          <div className="flex flex-wrap items-center gap-2">
+            {accessibleStores.length > 1 && (
+              <select
+                aria-label="اختر المتجر"
+                value={activeStore.id}
+                onChange={(e) => setSelectedStoreId(e.target.value)}
+                className="h-[44px] px-3 text-xs font-bold bg-[#292521] text-white border border-[#443C33] rounded-xl cursor-pointer"
+              >
+                {accessibleStores.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.governorate})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {onChangeCurrency && enabledCurrencies.length > 1 && (
+              <select
+                aria-label="عملة العرض للتاجر"
+                data-testid="merchant-currency-switcher"
+                value={currentCurrency}
+                onChange={(e) =>
+                  onChangeCurrency(e.target.value as SupportedCurrencyCode)
+                }
+                className="h-[44px] px-3 text-xs font-bold bg-[#292521] text-white border border-[#443C33] rounded-xl cursor-pointer"
+              >
+                {enabledCurrencies.map((c) => (
+                  <option key={c} value={c}>
+                    {CURRENCY_META[c]?.labelAr || c} ({c})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              type="button"
+              onClick={openCreateModal}
+              data-testid="merchant-header-add-product-btn"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] text-xs sm:text-sm font-extrabold bg-[#C8A24D] hover:bg-[#B89038] text-[#171614] rounded-xl cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>إضافة صنف</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openStationToStage('all')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold bg-[#0E7C5B] hover:bg-[#0B6449] text-white rounded-xl cursor-pointer whitespace-nowrap transition-colors"
+            >
+              {getDepartmentIcon(orderPlan.iconKey, 'w-4 h-4 text-white')}
+              <span>{orderPlan.headerButtonLabelAr}</span>
+              {orderStageCounters.pendingApproval > 0 ? (
+                <span className="px-2 py-0.5 rounded-full bg-amber-400 text-amber-950 font-mono-num text-xs font-black">
+                  {orderStageCounters.pendingApproval} جديد
+                </span>
+              ) : storeOrders.length > 0 ? (
+                <span className="px-2 py-0.5 rounded-full bg-black/25 text-white font-mono-num text-xs">
+                  {storeOrders.length}
+                </span>
+              ) : null}
+            </button>
           </div>
         </div>
 
-        {/* Header Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#E2DFD7]">
-          {onChangeCurrency && enabledCurrencies.length > 1 && (
-            <select
-              aria-label="عملة العرض للتاجر"
-              data-testid="merchant-currency-switcher"
-              value={currentCurrency}
-              onChange={(e) =>
-                onChangeCurrency(e.target.value as SupportedCurrencyCode)
-              }
-              className="h-[44px] px-3 text-xs font-bold bg-[#F7F6F2] border border-[#D1CEC5] rounded-xl cursor-pointer"
-            >
-              {enabledCurrencies.map((c) => (
-                <option key={c} value={c}>
-                  {CURRENCY_META[c]?.labelAr || c} ({c})
-                </option>
-              ))}
-            </select>
-          )}
-
-          {/* Main Action: Department-Tailored Order Dispatch Station */}
-          <button
-            type="button"
-            onClick={() => openStationToStage('all')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs sm:text-sm font-extrabold bg-[#0E7C5B] text-white rounded-xl hover:bg-[#0B6449] cursor-pointer shadow-sm transition-all"
-          >
-            {getDepartmentIcon(orderPlan.iconKey, 'w-5 h-5 text-white')}
-            <span>{orderPlan.headerButtonLabelAr}</span>
-            {orderStageCounters.pendingApproval > 0 ? (
-              <span className="px-2 py-0.5 rounded-full bg-amber-400 text-amber-950 font-mono-num text-xs font-black animate-pulse">
-                {orderStageCounters.pendingApproval} جديد
-              </span>
-            ) : storeOrders.length > 0 ? (
-              <span className="px-2 py-0.5 rounded-full bg-black/20 text-white font-mono-num text-xs">
-                {storeOrders.length}
-              </span>
-            ) : null}
-          </button>
-
-          {/* Hidden Side Drawer Toggle: Settings & Wallet */}
+        {/* Clean Secondary Utility Strip */}
+        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#342F2A]">
           <button
             type="button"
             onClick={() => {
               setDrawerTab('settings');
               setSettingsDrawerOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] text-xs font-bold bg-[#121619] text-white rounded-xl hover:bg-[#272D33] cursor-pointer whitespace-nowrap transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold bg-[#292521] hover:bg-[#36302B] border border-[#443C33] text-[#F5EFE6] rounded-xl cursor-pointer whitespace-nowrap transition-colors"
           >
-            <Settings className="w-4 h-4 text-emerald-400" />
+            <Settings className="w-4 h-4 text-[#D4AF5A]" />
             <span>إعدادات المتجر والمحفظة</span>
           </button>
 
-          {/* WhatsApp Sync */}
           <button
             type="button"
             onClick={() => {
               setWhatsappSyncTab('import');
               setWhatsappSyncOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] text-xs font-bold border border-[#0E7C5B] bg-[#ECFDF5] text-[#065F46] rounded-xl hover:bg-[#D1FAE5] cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold bg-[#292521] hover:bg-[#36302B] border border-[#443C33] text-[#F5EFE6] rounded-xl cursor-pointer whitespace-nowrap"
           >
-            <MessageCircle className="w-4 h-4 text-[#0E7C5B]" />
+            <MessageCircle className="w-4 h-4 text-emerald-400" />
             <span>مجموعة واتساب</span>
           </button>
 
-          {/* Sales Report PDF */}
           <button
             type="button"
             onClick={() =>
@@ -819,27 +997,41 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
                 )
               )
             }
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] text-xs font-bold border border-[#D1CEC5] bg-white text-[#121619] rounded-xl hover:border-[#0E7C5B] cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold bg-[#292521] hover:bg-[#36302B] border border-[#443C33] text-[#F5EFE6] rounded-xl cursor-pointer whitespace-nowrap"
           >
-            <FileText className="w-4 h-4 text-[#0E7C5B]" />
+            <FileText className="w-4 h-4 text-[#D4AF5A]" />
             <span>تقرير المبيعات PDF</span>
           </button>
 
-          {/* Business Platform Link (If Applicable) */}
-          {onOpenBusinessPortal && activeStore.vendorType !== 'craftsman' && (
+          {canEmbedBusiness ? (
             <button
               type="button"
-              onClick={onOpenBusinessPortal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] text-xs font-bold border border-[#D1CEC5] bg-white text-[#4B5563] rounded-xl hover:text-[#121619] cursor-pointer"
+              onClick={() => {
+                setBusinessInitialTab('pos');
+                setMerchantTab('accounting');
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold bg-[#292521] hover:bg-[#36302B] border border-[#443C33] text-[#F5EFE6] rounded-xl cursor-pointer whitespace-nowrap"
             >
-              <Briefcase className="w-4 h-4" />
-              <span>إدارة الأعمال</span>
+              <Briefcase className="w-4 h-4 text-emerald-400" />
+              <span>نقطة البيع والنظام المحاسبي</span>
             </button>
+          ) : (
+            onOpenBusinessPortal &&
+            activeStore.vendorType !== 'craftsman' && (
+              <button
+                type="button"
+                onClick={onOpenBusinessPortal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold bg-[#292521] hover:bg-[#36302B] border border-[#443C33] text-[#F5EFE6] rounded-xl cursor-pointer whitespace-nowrap"
+              >
+                <Briefcase className="w-4 h-4 text-emerald-400" />
+                <span>إدارة الأعمال</span>
+              </button>
+            )
           )}
         </div>
-      </div>
+      </header>
 
-      {/* Live Order Lifecycle KPI Strip (Department-Specific Labels - Opens Station to Exact Stage) */}
+      {/* Live Order Lifecycle KPI Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <button
           type="button"
@@ -847,14 +1039,14 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
           className={`p-3.5 rounded-2xl border text-right transition-all cursor-pointer ${
             orderStageCounters.pendingApproval > 0
               ? 'bg-amber-50 border-amber-300 ring-1 ring-amber-300'
-              : 'bg-white border-[#E2DFD7] hover:border-amber-300'
+              : 'bg-white border-[#EAE2D3] hover:border-[#C8A24D]'
           }`}
         >
           <div className="text-[11px] font-bold text-amber-800 flex items-center justify-between gap-1">
             <span className="leading-snug">{orderPlan.stageMeta.pending_approval.labelAr}</span>
             <Clock className="w-3.5 h-3.5 shrink-0" />
           </div>
-          <div className="text-xl font-extrabold text-[#121619] font-mono-num mt-1 flex items-baseline justify-between gap-1">
+          <div className="text-xl font-extrabold text-[#1C1917] font-mono-num mt-1 flex items-baseline justify-between gap-1">
             <span>{orderStageCounters.pendingApproval}</span>
             <span className="text-[11px] text-amber-700 font-bold whitespace-nowrap">
               {orderPlan.stageMeta.pending_approval.shortKpiLabelAr}
@@ -865,7 +1057,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
         <button
           type="button"
           onClick={() => openStationToStage('in_preparation')}
-          className="p-3.5 rounded-2xl border bg-white border-[#E2DFD7] hover:border-orange-300 text-right transition-all cursor-pointer"
+          className="p-3.5 rounded-2xl border bg-white border-[#EAE2D3] hover:border-[#C8A24D] text-right transition-all cursor-pointer"
         >
           <div className="text-[11px] font-bold text-orange-800 flex items-center justify-between gap-1">
             <span className="leading-snug">{orderPlan.stageMeta.in_preparation.labelAr}</span>
@@ -884,7 +1076,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
         <button
           type="button"
           onClick={() => openStationToStage('ready_for_pickup')}
-          className="p-3.5 rounded-2xl border bg-white border-[#E2DFD7] hover:border-blue-300 text-right transition-all cursor-pointer"
+          className="p-3.5 rounded-2xl border bg-white border-[#EAE2D3] hover:border-[#C8A24D] text-right transition-all cursor-pointer"
         >
           <div className="text-[11px] font-bold text-blue-800 flex items-center justify-between gap-1">
             <span className="leading-snug">{orderPlan.stageMeta.ready_for_pickup.labelAr}</span>
@@ -901,7 +1093,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
         <button
           type="button"
           onClick={() => openStationToStage('with_driver')}
-          className="p-3.5 rounded-2xl border bg-white border-[#E2DFD7] hover:border-indigo-300 text-right transition-all cursor-pointer"
+          className="p-3.5 rounded-2xl border bg-white border-[#EAE2D3] hover:border-[#C8A24D] text-right transition-all cursor-pointer"
         >
           <div className="text-[11px] font-bold text-indigo-800 flex items-center justify-between gap-1">
             <span className="leading-snug">{orderPlan.stageMeta.with_driver.labelAr}</span>
@@ -918,7 +1110,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
         <button
           type="button"
           onClick={() => openStationToStage('delivered')}
-          className="p-3.5 rounded-2xl border bg-white border-[#E2DFD7] hover:border-emerald-300 text-right transition-all cursor-pointer"
+          className="p-3.5 rounded-2xl border bg-white border-[#EAE2D3] hover:border-[#C8A24D] text-right transition-all cursor-pointer"
         >
           <div className="text-[11px] font-bold text-emerald-800 flex items-center justify-between gap-1">
             <span className="leading-snug">{orderPlan.stageMeta.delivered.labelAr}</span>
@@ -938,7 +1130,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
             setDrawerTab('wallet');
             setSettingsDrawerOpen(true);
           }}
-          className="p-3.5 rounded-2xl border bg-white border-[#E2DFD7] hover:border-[#0E7C5B] text-right transition-all cursor-pointer"
+          className="p-3.5 rounded-2xl border bg-white border-[#EAE2D3] hover:border-[#0E7C5B] text-right transition-all cursor-pointer"
         >
           <div className="text-[11px] font-bold text-[#0E7C5B] flex items-center justify-between">
             <span>الأرباح والمحفظة</span>
@@ -950,66 +1142,132 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
         </button>
       </div>
 
-      {/* Merchant Workspace Tabs: Catalog | Inventory & Storage | Sales Reports */}
-      <div className="bg-white border border-[#E2DFD7] rounded-2xl p-1.5 flex flex-wrap items-center gap-1.5">
+      {/* Unified Merchant Navigation Tabs */}
+      <nav
+        aria-label="أقسام بوابة التاجر"
+        className="bg-white border border-[#EAE2D3] rounded-2xl p-1.5 flex items-center gap-1.5 overflow-x-auto sm:flex-wrap no-scrollbar"
+      >
         <button
           type="button"
+          data-testid="merchant-catalog-tab"
           onClick={() => setMerchantTab('catalog')}
-          className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+          className={`inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
             merchantTab === 'catalog'
-              ? 'bg-[#0E7C5B] text-white'
-              : 'text-[#4B5563] hover:bg-[#F7F6F2]'
+              ? 'bg-[#1C1917] text-[#F7F3EA]'
+              : 'text-[#575046] hover:bg-[#FAF6EE]'
           }`}
         >
-          <Store className="w-4 h-4" />
-          <span>الأصناف والطلبات</span>
+          <Store className="w-4 h-4 text-[#D4AF5A]" />
+          <span>واجهة متجري ({storeProducts.length})</span>
         </button>
+
         <button
           type="button"
           data-testid="merchant-inventory-tab"
           onClick={() => setMerchantTab('inventory_storage')}
-          className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+          className={`inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
             merchantTab === 'inventory_storage'
-              ? 'bg-[#0E7C5B] text-white'
-              : 'text-[#4B5563] hover:bg-[#F7F6F2]'
+              ? 'bg-[#1C1917] text-[#F7F3EA]'
+              : 'text-[#575046] hover:bg-[#FAF6EE]'
           }`}
         >
-          <Boxes className="w-4 h-4" />
+          <Boxes className="w-4 h-4 text-[#0E7C5B]" />
           <span>المخزون وطلبات التخزين</span>
         </button>
+
         <button
           type="button"
           data-testid="merchant-reports-tab"
           onClick={() => setMerchantTab('reports')}
-          className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+          className={`inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
             merchantTab === 'reports'
-              ? 'bg-[#0E7C5B] text-white'
-              : 'text-[#4B5563] hover:bg-[#F7F6F2]'
+              ? 'bg-[#1C1917] text-[#F7F3EA]'
+              : 'text-[#575046] hover:bg-[#FAF6EE]'
           }`}
         >
-          <BarChart3 className="w-4 h-4" />
-          <span>تقارير المبيعات الشاملة</span>
+          <BarChart3 className="w-4 h-4 text-[#0E7C5B]" />
+          <span>تقارير المبيعات</span>
         </button>
-      </div>
+
+        <button
+          type="button"
+          data-testid="merchant-accounting-tab"
+          onClick={() => {
+            setBusinessInitialTab('overview');
+            setMerchantTab('accounting');
+          }}
+          className={`inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+            merchantTab === 'accounting'
+              ? 'bg-[#0E7C5B] text-white'
+              : 'text-[#0E7C5B] bg-[#F2FBF8] hover:bg-[#E1F6EE]'
+          }`}
+        >
+          <Briefcase className="w-4 h-4" />
+          <span>كنز أعمال والنظام المحاسبي</span>
+        </button>
+      </nav>
 
       {errorNotice && (
         <div
           role="alert"
-          className="p-3.5 bg-red-50 border border-red-200 text-red-800 text-sm font-medium rounded-xl"
+          className="p-3.5 bg-red-50 border border-red-200 text-red-800 text-sm font-medium rounded-xl flex items-center justify-between gap-2"
         >
-          {errorNotice}
+          <span>{errorNotice}</span>
+          <button
+            type="button"
+            onClick={() => setErrorNotice('')}
+            aria-label="إغلاق التنبيه"
+            className="p-1 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
       {notice && (
         <div
           role="status"
-          className="p-3.5 bg-[#0E7C5B]/10 border border-[#0E7C5B]/30 text-[#0E7C5B] text-sm font-medium rounded-xl"
+          className="p-3.5 bg-[#0E7C5B]/10 border border-[#0E7C5B]/30 text-[#0E7C5B] text-sm font-medium rounded-xl flex items-center justify-between gap-2"
         >
-          {notice}
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice('')}
+            aria-label="إغلاق الإشعار"
+            className="p-1 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
+      {/* Tab 1: Customer-Replica Luxury Merchant Storefront & Catalog Studio */}
+      {merchantTab === 'catalog' && (
+        <MerchantLuxuryCatalogView
+          store={activeStore}
+          products={storeProducts}
+          categories={categories}
+          formatPrice={fmtPrice}
+          onOpenCreateProduct={openCreateModal}
+          onEditProduct={openEditModal}
+          onDuplicateProduct={openDuplicateModal}
+          onDeleteProduct={onDeleteProduct}
+          onToggleInStock={(p) => onUpdateProduct(p.id, { inStock: !p.inStock })}
+          onToggleFeatured={handleToggleFeaturedProduct}
+          onMoveProduct={handleMoveProductOrder}
+          onQuickStockDelta={
+            onAdjustProductStock ? handleQuickStockDelta : undefined
+          }
+          onOpenStoreSettings={() => {
+            setDrawerTab('settings');
+            setSettingsDrawerOpen(true);
+          }}
+          searchQuery={prodSearch}
+          onSearchQueryChange={setProdSearch}
+        />
+      )}
+
+      {/* Tab 2: Inventory & Storage Requests */}
       {merchantTab === 'inventory_storage' && (
         <MerchantInventoryStorageTab
           store={activeStore}
@@ -1037,6 +1295,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
         />
       )}
 
+      {/* Tab 3: Comprehensive Sales Reports */}
       {merchantTab === 'reports' && (
         <ComprehensiveSalesReportPanel
           orders={storeOrders}
@@ -1061,601 +1320,100 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
         />
       )}
 
-      {/* Main Page View: Direct Products & Assortment Grid (أصناف المتجر فقط) */}
-      {merchantTab === 'catalog' && (
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        {/* Left Column: Add Product / Dish / Service Form */}
-        <div className="lg:col-span-5">
-          <form
-            ref={addFormRef}
-            onSubmit={handleCreateProduct}
-            className="bg-white border border-[#E2DFD7] rounded-2xl p-6 space-y-5 shadow-xs"
-          >
-            <div className="flex items-center gap-2 border-b border-[#E2DFD7] pb-3.5">
-              <Plus className="w-5 h-5 text-[#0E7C5B]" />
-              <h2 className="text-base font-bold text-[#121619]">
-                إضافة{' '}
-                {activeStore.vendorType === 'craftsman'
-                  ? 'خدمة مهنية جديدة'
-                  : 'صنف / وجبة جديدة'}
-              </h2>
-            </div>
-
-            <div>
-              <label
-                htmlFor="prod-title"
-                className="block text-xs font-semibold text-[#121619] mb-1.5"
-              >
-                اسم الصنف أو الوجبة أو الخدمة
-              </label>
-              <input
-                id="prod-title"
-                type="text"
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="مثال: مندي لحم بلدي فاخر / وجبة عائلية"
-                className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="prod-price"
-                className="block text-xs font-semibold text-[#121619] mb-1.5"
-              >
-                السعر (ريال يمني)
-              </label>
-              <input
-                id="prod-price"
-                type="number"
-                required
-                min={100}
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
-                placeholder="4500"
-                className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
-              />
-            </div>
-
-            <div className="space-y-2.5">
-              {/* Barcode Camera Scan & DB Recall (Collapsible) */}
-              <CollapsibleFormSection
-                title="باركود الصنف واستدعاء البيانات"
-                icon={<ScanBarcode className="w-4 h-4" />}
-                summary={barcode ? `باركود: ${barcode}` : 'اختياري · مسح بالكاميرا أو استدعاء من الدليل'}
-                defaultOpen={Boolean(barcode)}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label
-                    htmlFor="prod-barcode"
-                    className="text-xs font-semibold text-[#4B5563]"
-                  >
-                    رقم الباركود
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setScannerOpen(true)}
-                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 bg-[#121619] text-white text-xs font-semibold rounded-xl hover:bg-[#272D33] cursor-pointer"
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>مسح بالكاميرا</span>
-                  </button>
+      {/* Tab 4: Unified Kanz Business & Full Accounting Linkage */}
+      {merchantTab === 'accounting' && (
+        <div className="space-y-5" data-testid="merchant-accounting-panel">
+          {canEmbedBusiness && authHeaders && currentUser ? (
+            <Suspense
+              fallback={
+                <div className="bg-white border border-[#EAE2D3] rounded-2xl p-8 text-center text-sm text-[#575046]">
+                  جاري تحميل منظومة كنز أعمال والنظام المحاسبي...
                 </div>
-
-                <div className="flex gap-2">
-                  <input
-                    id="prod-barcode"
-                    type="text"
-                    value={barcode}
-                    onChange={(e) => setBarcode(e.target.value)}
-                    placeholder="امسح أو أدخل رقم الباركود..."
-                    className="flex-1 min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
-                  />
-                  <button
-                    type="button"
-                    disabled={barcodeLookupBusy || !barcode.trim()}
-                    onClick={() => lookupBarcode(barcode)}
-                    className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 bg-[#0E7C5B] text-white text-xs font-semibold rounded-xl hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer"
-                  >
-                    <Search className="w-3.5 h-3.5" />
-                    <span>{barcodeLookupBusy ? 'بحث...' : 'استدعاء'}</span>
-                  </button>
-                </div>
-
-                {barcodeNotice && (
-                  <div
-                    role="status"
-                    className={`p-3 rounded-xl text-xs font-medium ${
-                      barcodeNotice.type === 'found'
-                        ? 'bg-[#0E7C5B]/10 border border-[#0E7C5B]/30 text-[#0B6449]'
-                        : 'bg-[#FAF9F6] border border-[#D1CEC5] text-[#4B5563]'
-                    }`}
-                  >
-                    {barcodeNotice.text}
-                  </div>
-                )}
-              </CollapsibleFormSection>
-
-              {/* Secondary Stock / Unit / Category Options (Collapsible) */}
-              <CollapsibleFormSection
-                title="خيارات إضافية (الوحدة، المخزون والتصنيف)"
-                icon={<Boxes className="w-4 h-4" />}
-                summary={[
-                  unitLabel ? `الوحدة: ${unitLabel}` : '',
-                  activeStore.vendorType !== 'craftsman' ? `كمية: ${initialStockQty || 0}` : '',
-                  prodMainCatId
-                    ? mainCategories.find((c) => c.id === prodMainCatId)?.name
-                    : 'تصنيف تلقائي',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-                defaultOpen={false}
-              >
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label
-                      htmlFor="prod-unit"
-                      className="block text-xs font-semibold text-[#121619] mb-1.5"
-                    >
-                      الوحدة / المقاس
-                    </label>
-                    <input
-                      id="prod-unit"
-                      type="text"
-                      value={unitLabel}
-                      onChange={(e) => setUnitLabel(e.target.value)}
-                      placeholder="نفر / وجبة / قطعة"
-                      className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl"
-                    />
-                  </div>
-                  {activeStore.vendorType !== 'craftsman' && (
-                    <>
-                      <div>
-                        <label
-                          htmlFor="prod-stock-qty"
-                          className="block text-xs font-semibold text-[#121619] mb-1.5"
-                        >
-                          الكمية الافتتاحية بالمخزون
-                        </label>
-                        <input
-                          id="prod-stock-qty"
-                          type="number"
-                          min={0}
-                          value={initialStockQty}
-                          onChange={(e) => setInitialStockQty(e.target.value)}
-                          className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
-                        />
-                      </div>
-                      <div>
-                        <label
-                          htmlFor="prod-min-stock"
-                          className="block text-xs font-semibold text-[#121619] mb-1.5"
-                        >
-                          حد التنبيه لنفاد المخزون
-                        </label>
-                        <input
-                          id="prod-min-stock"
-                          type="number"
-                          min={0}
-                          value={initialMinStock}
-                          onChange={(e) => setInitialMinStock(e.target.value)}
-                          className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
-                        />
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                {mainCategories.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    <div>
-                      <label
-                        htmlFor="prod-main-cat"
-                        className="block text-xs font-semibold text-[#121619] mb-1.5"
-                      >
-                        القسم الرئيسي للصنف
-                      </label>
-                      <select
-                        id="prod-main-cat"
-                        value={prodMainCatId}
-                        onChange={(e) => {
-                          setProdMainCatId(e.target.value);
-                          setProdSubCatId('');
-                        }}
-                        className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl"
-                      >
-                        <option value="">تلقائي (قسم المتجر)</option>
-                        {mainCategories.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="prod-sub-cat"
-                        className="block text-xs font-semibold text-[#121619] mb-1.5"
-                      >
-                        القسم الفرعي للصنف
-                      </label>
-                      <select
-                        id="prod-sub-cat"
-                        value={prodSubCatId}
-                        onChange={(e) => setProdSubCatId(e.target.value)}
-                        disabled={prodSubCategories.length === 0}
-                        className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl disabled:bg-[#F7F6F2]"
-                      >
-                        <option value="">
-                          {prodSubCategories.length > 0
-                            ? 'بدون قسم فرعي'
-                            : 'لا توجد أقسام فرعية'}
-                        </option>
-                        {prodSubCategories.map((sub) => (
-                          <option key={sub.id} value={sub.id}>
-                            {sub.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                )}
-              </CollapsibleFormSection>
-            </div>
-
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                <label
-                  htmlFor="prod-desc"
-                  className="block text-xs font-semibold text-[#121619]"
-                >
-                  وصف الصنف أو المكونات
-                </label>
-                <button
-                  type="button"
-                  disabled={aiLoading}
-                  onClick={handleAiAssistProduct}
-                  className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 bg-[#0E7C5B]/10 border border-[#0E7C5B]/30 text-[#0E7C5B] text-xs font-bold rounded-xl hover:bg-[#0E7C5B]/15 disabled:opacity-50 cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{aiLoading ? 'جاري التوليد...' : 'توليد وصف بالذكاء الاصطناعي'}</span>
-                </button>
-              </div>
-              <textarea
-                id="prod-desc"
-                rows={3}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="المكونات، بهارات التتبيل، طريقة التقديم، أو مواصفات التنفيذ..."
-                className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#D1CEC5] rounded-xl"
-              />
-              {aiPromoHint && (
-                <div className="mt-2 p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
-                  <strong className="block mb-0.5">مقترح ترويجي:</strong>
-                  <span>{aiPromoHint}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Media Controls */}
-            <AssortmentMediaControls
-              subjectType="product"
-              itemTitle={title}
-              itemDescription={description}
-              itemPrice={Number(price) || undefined}
-              imageValue={productImage}
-              onImageChange={setProductImage}
-              videoValue={productVideoUrl}
-              onVideoChange={setProductVideoUrl}
-              onErrorToast={(msg) => setErrorNotice(msg)}
-            />
-
-            {/* Product Sizes / Weights / Options */}
-            <ProductVariantsEditor
-              variants={productVariants}
-              onChange={setProductVariants}
-              fallbackPrice={Number(price) || 0}
-              onErrorToast={(msg) => setErrorNotice(msg)}
-            />
-
-            {Number(price) > 0 && (
-              <div className="pt-3 border-t border-[#E2DFD7] text-xs space-y-1.5">
-                <div className="flex justify-between text-[#4B5563]">
-                  <span>عمولة المنصة ({rate}%)</span>
-                  <span className="font-mono-num">
-                    {formatYER(Math.round((Number(price) * rate) / 100))}
-                  </span>
-                </div>
-                <div className="flex justify-between font-bold text-[#0E7C5B]">
-                  <span>صافي ربحك بعد العمولة</span>
-                  <span className="font-mono-num">
-                    {formatYER(
-                      Number(price) - Math.round((Number(price) * rate) / 100)
-                    )}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={saving}
-              className="w-full min-h-[48px] py-3 bg-[#0E7C5B] text-white text-sm font-extrabold rounded-xl hover:bg-[#0B6449] cursor-pointer shadow-xs transition-colors"
+              }
             >
-              {saving ? 'جاري الحفظ...' : 'نشر الصنف في المتجر'}
-            </button>
-          </form>
+              <LazyEmbeddedBusinessView
+                currentUser={currentUser}
+                authHeaders={authHeaders}
+                categories={categories}
+                stores={stores}
+                governorates={governorates}
+                config={config}
+                preferredStoreId={activeStore.id}
+                initialTab={businessInitialTab}
+                embedded
+                onCreateCategory={onCreateCategory}
+                onRefreshPlatformState={async () => {
+                  await onRefreshState?.();
+                }}
+                onInspectOrder={(orderId) => {
+                  onInspectOrder?.(orderId);
+                }}
+              />
+            </Suspense>
+          ) : (
+            <UnifiedAccountingBridge
+              storeName={activeStore.name}
+              summary={fallbackAccountingSummary}
+              formatPrice={fmtPrice}
+              onOpenWalletDrawer={() => {
+                setDrawerTab('wallet');
+                setSettingsDrawerOpen(true);
+              }}
+            />
+          )}
         </div>
-
-        {/* Right Column: Published Products / Assortment CRUD List */}
-        <div className="lg:col-span-7 space-y-4">
-          <div className="bg-white border border-[#E2DFD7] rounded-2xl p-6 space-y-4 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-3">
-              <div>
-                <h2 className="text-base font-bold text-[#121619] flex items-center gap-2">
-                  <ScanBarcode className="w-5 h-5 text-[#0E7C5B]" />
-                  <span>أصناف المتجر المنشورة ({filteredStoreProducts.length})</span>
-                </h2>
-                <p className="text-xs text-[#4B5563] mt-0.5">
-                  قائمة الأصناف المعروضة حالياً لعملائك للطلب المباشر
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 w-full sm:w-auto">
-                <div className="relative w-full sm:w-64">
-                  <Search className="w-3.5 h-3.5 text-[#6B7280] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="search"
-                    value={prodSearch}
-                    onChange={(e) => setProdSearch(e.target.value)}
-                    placeholder="ابحث بالاسم أو الباركود..."
-                    className="w-full pr-8 pl-3 py-1.5 text-xs bg-[#F7F6F2] border border-[#D1CEC5] rounded-xl"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {filteredStoreProducts.length === 0 ? (
-              <p className="text-sm text-[#4B5563] py-8 text-center">
-                لا توجد أصناف مطابقة لبحثك في متجرك.
-              </p>
-            ) : (
-              <div className="divide-y divide-[#E2DFD7]">
-                {filteredStoreProducts.map((p) => {
-                  const isEditing = editingProductId === p.id;
-                  return (
-                    <div key={p.id} className="py-3.5 space-y-2">
-                      {isEditing ? (
-                        <div className="p-4 bg-[#FAF9F6] border border-[#D1CEC5] rounded-xl space-y-3.5 text-xs">
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            <div>
-                              <label className="block font-semibold text-[#4B5563] mb-1">اسم الصنف</label>
-                              <input
-                                type="text"
-                                value={editProdTitle}
-                                onChange={(e) => setEditProdTitle(e.target.value)}
-                                placeholder="اسم الصنف"
-                                className="w-full min-h-[42px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl font-semibold"
-                              />
-                            </div>
-                            <div>
-                              <label className="block font-semibold text-[#4B5563] mb-1">السعر (ر.ي)</label>
-                              <input
-                                type="number"
-                                value={editProdPrice}
-                                onChange={(e) => setEditProdPrice(e.target.value)}
-                                placeholder="السعر"
-                                className="w-full min-h-[42px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
-                              />
-                            </div>
-                            <div>
-                              <label className="block font-semibold text-[#4B5563] mb-1">الوحدة</label>
-                              <input
-                                type="text"
-                                value={editProdUnitLabel}
-                                onChange={(e) => setEditProdUnitLabel(e.target.value)}
-                                placeholder="الوحدة"
-                                className="w-full min-h-[42px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl"
-                              />
-                            </div>
-                          </div>
-                          <div>
-                            <label className="block font-semibold text-[#4B5563] mb-1">وصف الصنف</label>
-                            <textarea
-                              rows={2}
-                              value={editProdDesc}
-                              onChange={(e) => setEditProdDesc(e.target.value)}
-                              placeholder="وصف الصنف..."
-                              className="w-full px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl"
-                            />
-                          </div>
-                          <AssortmentMediaControls
-                            key={`merchant-edit-media-${p.id}`}
-                            subjectType="product"
-                            itemTitle={editProdTitle}
-                            itemDescription={editProdDesc}
-                            itemCategory={resolveItemCategoryLabels(p, categories).mainName}
-                            itemPrice={Number(editProdPrice) || undefined}
-                            imageValue={editProdImage}
-                            onImageChange={setEditProdImage}
-                            videoValue={editProdVideoUrl}
-                            onVideoChange={setEditProdVideoUrl}
-                            defaultVideoExpanded
-                            compact
-                            onErrorToast={(msg) => setErrorNotice(msg)}
-                          />
-                          <ProductVariantsEditor
-                            key={`merchant-edit-variants-${p.id}`}
-                            variants={editProdVariants}
-                            onChange={setEditProdVariants}
-                            fallbackPrice={Number(editProdPrice) || p.price}
-                            defaultOpen={editProdVariants.length > 0}
-                            onErrorToast={(msg) => setErrorNotice(msg)}
-                          />
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
-                            <button
-                              type="button"
-                              disabled={saving}
-                              onClick={() => handleSaveProductEdit(p.id)}
-                              className="min-h-[40px] px-4 py-1.5 text-xs font-bold bg-[#0E7C5B] text-white rounded-xl cursor-pointer"
-                            >
-                              {saving ? 'جاري الحفظ...' : 'حفظ التعديلات'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingProductId(null)}
-                              className="min-h-[40px] px-4 py-1.5 text-xs bg-white border border-[#D1CEC5] rounded-xl text-[#4B5563] cursor-pointer"
-                            >
-                              إلغاء
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-                          <div className="flex items-center gap-3 min-w-0">
-                            {p.image && (
-                              <img
-                                src={p.image}
-                                alt={p.title}
-                                referrerPolicy="no-referrer"
-                                className="w-12 h-12 rounded-xl object-cover border border-[#E2DFD7] shrink-0"
-                              />
-                            )}
-                            <div className="min-w-0">
-                              <div className="font-bold text-[#121619] flex items-center gap-1.5">
-                                <span className="truncate">{p.title}</span>
-                                {p.videoUrl && (
-                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 text-[#0E7C5B] text-[10px] font-bold shrink-0">
-                                    <Video className="w-3 h-3" />
-                                    فيديو
-                                  </span>
-                                )}
-                                {p.variants && p.variants.length > 0 && (
-                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold shrink-0">
-                                    {formatVariantCountLabel(p.variants)}
-                                  </span>
-                                )}
-                                {p.moderationStatus && p.moderationStatus !== 'approved' && (
-                                  <span
-                                    data-testid={`merchant-product-mod-status-${p.id}`}
-                                    className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                                      p.moderationStatus === 'rejected'
-                                        ? 'bg-red-50 text-red-700 border border-red-200'
-                                        : 'bg-amber-50 text-amber-800 border border-amber-200'
-                                    }`}
-                                  >
-                                    {p.moderationStatus === 'pending_review'
-                                      ? 'قيد مراجعة الرقابة'
-                                      : p.moderationStatus === 'quarantined'
-                                        ? 'معزول مؤقتاً'
-                                        : 'مرفوض من النشر'}
-                                  </span>
-                                )}
-                              </div>
-                              {p.moderationStatus &&
-                                p.moderationStatus !== 'approved' &&
-                                p.moderationReason && (
-                                  <div className="text-[11px] text-amber-800 font-semibold mt-0.5">
-                                    سبب الرقابة: {p.moderationReason}
-                                  </div>
-                                )}
-                              <div className="text-xs text-[#4B5563] mt-0.5">
-                                {resolveItemCategoryLabels(p, categories).mainName} · {p.unitLabel} ·{' '}
-                                <span className={p.inStock ? 'text-[#0E7C5B] font-bold' : 'text-red-600 font-bold'}>
-                                  {p.inStock ? 'متوفر للطلب' : 'نفذت الكمية'}
-                                </span>
-                                {!p.isService && (
-                                  <span className="font-mono-num text-[#121619] mr-1.5">
-                                    · المخزون: {p.stockQty ?? 0}
-                                  </span>
-                                )}
-                                {p.barcode && (
-                                  <span className="font-mono-num text-[#0E7C5B] mr-1.5">
-                                    · باركود: {p.barcode}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono-num font-extrabold text-[#121619] text-base">
-                              {(() => {
-                                const pr = getProductDisplayPriceRange(p);
-                                return pr.hasRange
-                                  ? `${fmtPrice(pr.min)} – ${fmtPrice(pr.max)}`
-                                  : fmtPrice(pr.min);
-                              })()}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onUpdateProduct(p.id, { inStock: !p.inStock })
-                              }
-                              className="min-h-[40px] px-3 py-1.5 text-xs font-semibold border border-[#D1CEC5] rounded-lg hover:bg-[#F7F6F2] whitespace-nowrap cursor-pointer"
-                            >
-                              {p.inStock ? 'إيقاف مؤقت' : 'تفعيل'}
-                            </button>
-                            <button
-                              type="button"
-                              title="نسخ كحجم أو مقاس آخر"
-                              aria-label={`نسخ ${p.title} كحجم أو مقاس آخر`}
-                              onClick={() => {
-                                const draft = buildDuplicateProductDraft(p);
-                                setTitle(draft.title);
-                                setDescription(draft.description);
-                                setPrice(draft.price);
-                                setUnitLabel(draft.unitLabel);
-                                setProdMainCatId(draft.categoryId);
-                                setProdSubCatId(draft.subCategoryId);
-                                setProductImage(draft.image);
-                                setProductVideoUrl(draft.videoUrl);
-                                setProductVariants([]);
-                                setBarcode('');
-                                setNotice('تم نسخ بيانات الصنف والصورة — غيّر الحجم أو المقاس والسعر ثم اضغط نشر.');
-                                addFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                              }}
-                              className="min-h-[40px] min-w-[40px] flex items-center justify-center text-[#0E7C5B] hover:bg-[#E6F4EF] rounded-lg cursor-pointer"
-                            >
-                              <Copy className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={`تعديل ${p.title}`}
-                              onClick={() => {
-                                setEditingProductId(p.id);
-                                setEditProdTitle(p.title);
-                                setEditProdPrice(String(p.price));
-                                setEditProdUnitLabel(p.unitLabel || 'وجبة / صنف');
-                                setEditProdDesc(p.description || '');
-                                setEditProdImage(p.image || '');
-                                setEditProdVideoUrl(p.videoUrl || '');
-                                setEditProdVariants(p.variants ? [...p.variants] : []);
-                              }}
-                              className="min-h-[40px] min-w-[40px] flex items-center justify-center text-[#4B5563] hover:text-[#121619] hover:bg-[#F7F6F2] rounded-lg cursor-pointer"
-                            >
-                              <Pencil className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={`حذف ${p.title}`}
-                              onClick={() => onDeleteProduct(p.id)}
-                              className="min-h-[40px] min-w-[40px] flex items-center justify-center text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
       )}
+
+      {/* Spacious Product Create / Edit Modal */}
+      <MerchantProductEditorModal
+        open={productModalOpen}
+        mode={editingProductId ? 'edit' : 'create'}
+        store={activeStore}
+        rate={rate}
+        saving={saving}
+        onClose={() => {
+          setProductModalOpen(false);
+          setEditingProductId(null);
+        }}
+        onSubmit={handleSaveProductModal}
+        title={title}
+        setTitle={setTitle}
+        price={price}
+        setPrice={setPrice}
+        description={description}
+        setDescription={setDescription}
+        unitLabel={unitLabel}
+        setUnitLabel={setUnitLabel}
+        initialStockQty={initialStockQty}
+        setInitialStockQty={setInitialStockQty}
+        initialMinStock={initialMinStock}
+        setInitialMinStock={setInitialMinStock}
+        barcode={barcode}
+        setBarcode={setBarcode}
+        barcodeLookupBusy={barcodeLookupBusy}
+        barcodeNotice={barcodeNotice}
+        onLookupBarcode={lookupBarcode}
+        onOpenBarcodeScanner={() => setScannerOpen(true)}
+        prodMainCatId={prodMainCatId}
+        setProdMainCatId={setProdMainCatId}
+        prodSubCatId={prodSubCatId}
+        setProdSubCatId={setProdSubCatId}
+        mainCategories={mainCategories}
+        subCategories={prodSubCategories}
+        image={productImage}
+        setImage={setProductImage}
+        videoUrl={productVideoUrl}
+        setVideoUrl={setProductVideoUrl}
+        variants={productVariants}
+        setVariants={setProductVariants}
+        isFeatured={prodIsFeatured}
+        setIsFeatured={setProdIsFeatured}
+        aiLoading={aiLoading}
+        aiPromoHint={aiPromoHint}
+        onAiAssist={handleAiAssistProduct}
+        errorNotice={errorNotice}
+        onErrorNotice={setErrorNotice}
+      />
 
       {/* Department-Tailored Orders Dispatch Station Modal */}
       <RestaurantOrderStationModal
@@ -1670,7 +1428,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
         initialStage={orderStationInitialStage}
       />
 
-      {/* Hidden Side Drawer for Store Settings & Wallet */}
+      {/* Slide Drawer for Store Settings & Wallet */}
       {settingsDrawerOpen && (
         <div
           role="dialog"
@@ -1683,10 +1441,10 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
           dir="rtl"
         >
           <div className="w-full max-w-2xl bg-white h-[100dvh] max-h-[100dvh] flex flex-col overflow-hidden shadow-2xl border-r border-[#E2DFD7]">
-            <div className="px-5 sm:px-6 py-4 border-b border-[#E2DFD7] bg-[#FAF9F6] flex items-center justify-between gap-3 shrink-0">
+            <div className="px-5 sm:px-6 py-4 border-b border-[#E2DFD7] bg-[#FAF6EE] flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <Settings className="w-5 h-5 text-[#0E7C5B] shrink-0" />
-                <h2 className="text-base sm:text-lg font-extrabold text-[#121619] truncate">
+                <h2 className="text-base sm:text-lg font-extrabold text-[#1C1917] truncate">
                   إعدادات المتجر والمحفظة
                 </h2>
               </div>
@@ -1700,18 +1458,17 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
               </button>
             </div>
 
-            {/* Drawer Tabs */}
             <div className="px-5 sm:px-6 py-2.5 border-b border-[#E2DFD7] bg-white flex items-center gap-2 shrink-0 overflow-x-auto">
               <button
                 type="button"
                 onClick={() => setDrawerTab('settings')}
                 className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-xl whitespace-nowrap transition-colors cursor-pointer ${
                   drawerTab === 'settings'
-                    ? 'bg-[#0E7C5B] text-white'
-                    : 'bg-[#F7F6F2] text-[#4B5563] hover:bg-[#E2DFD7]'
+                    ? 'bg-[#1C1917] text-white'
+                    : 'bg-[#FAF6EE] text-[#4B5563] hover:bg-[#EFE8D8]'
                 }`}
               >
-                إعدادات المتجر
+                إعدادات وهوية المتجر
               </button>
               <button
                 type="button"
@@ -1719,7 +1476,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
                 className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-xl whitespace-nowrap transition-colors cursor-pointer ${
                   drawerTab === 'wallet'
                     ? 'bg-[#0E7C5B] text-white'
-                    : 'bg-[#F7F6F2] text-[#4B5563] hover:bg-[#E2DFD7]'
+                    : 'bg-[#FAF6EE] text-[#4B5563] hover:bg-[#EFE8D8]'
                 }`}
               >
                 المحفظة والأرباح
@@ -1727,12 +1484,13 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-6">
-              {/* Drawer Tab 1: Store Settings & 1-Click Template Packs */}
               {drawerTab === 'settings' && (
                 <form onSubmit={handleSaveStoreSettings} className="space-y-5 text-xs">
                   <div className="space-y-4">
                     <div>
-                      <label className="block font-semibold text-[#121619] mb-1.5">اسم المتجر / الورشة</label>
+                      <label className="block font-semibold text-[#121619] mb-1.5">
+                        اسم المتجر / الورشة
+                      </label>
                       <input
                         type="text"
                         value={storeName}
@@ -1743,7 +1501,9 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block font-semibold text-[#121619] mb-1.5">المحافظة</label>
+                        <label className="block font-semibold text-[#121619] mb-1.5">
+                          المحافظة
+                        </label>
                         <select
                           value={storeGov}
                           onChange={(e) => {
@@ -1763,7 +1523,9 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
                         </select>
                       </div>
                       <div>
-                        <label className="block font-semibold text-[#121619] mb-1.5">المديرية</label>
+                        <label className="block font-semibold text-[#121619] mb-1.5">
+                          المديرية
+                        </label>
                         <select
                           value={storeDist}
                           onChange={(e) => setStoreDist(e.target.value)}
@@ -1808,6 +1570,36 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
                       </div>
                     </div>
 
+                    <div>
+                      <label className="block font-semibold text-[#121619] mb-1.5">
+                        نبذة عن المتجر للعملاء
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={storeDesc}
+                        onChange={(e) => setStoreDesc(e.target.value)}
+                        className="w-full px-3.5 py-2.5 text-sm border border-[#D1CEC5] rounded-xl"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="block font-semibold text-[#121619]">
+                        صورة غلاف واجهة المتجر (اختياري)
+                      </label>
+                      <AssortmentMediaControls
+                        subjectType="category"
+                        itemTitle={storeName || activeStore.name}
+                        imageValue={storeCoverImage || storeImage}
+                        onImageChange={(val) => {
+                          setStoreCoverImage(val);
+                          if (!storeImage) setStoreImage(val);
+                        }}
+                        includeVideo={false}
+                        compact
+                        onErrorToast={setErrorNotice}
+                      />
+                    </div>
+
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#E2DFD7]">
                       <label className="inline-flex items-center gap-2 cursor-pointer font-semibold">
                         <input
@@ -1830,12 +1622,11 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
                 </form>
               )}
 
-              {/* Drawer Tab 2: Wallet & Payout */}
               {drawerTab === 'wallet' && (
                 <div className="space-y-4">
                   {storeOwner ? (
-                    <div className="p-4 bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl space-y-3.5">
-                      <h3 className="text-sm font-bold text-[#121619]">
+                    <div className="p-4 bg-[#FAF8F4] border border-[#EAE2D3] rounded-xl space-y-3.5">
+                      <h3 className="text-sm font-bold text-[#1C1917]">
                         محفظة الأرباح وسحب المستحقات
                       </h3>
                       <p className="text-xs text-[#4B5563]">
@@ -1862,7 +1653,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
                           type="button"
                           disabled={saving || storeOwner.walletBalance <= 0}
                           onClick={handleRequestWithdrawal}
-                          className="px-4 py-2 bg-[#121619] text-white text-xs font-semibold rounded-xl disabled:opacity-50 cursor-pointer"
+                          className="px-4 py-2 bg-[#1C1917] text-white text-xs font-semibold rounded-xl disabled:opacity-50 cursor-pointer"
                         >
                           طلب سحب
                         </button>

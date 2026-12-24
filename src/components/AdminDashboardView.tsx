@@ -1062,6 +1062,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [newGovFee, setNewGovFee] = useState<number>(2000);
   const [newGovDistrictsText, setNewGovDistrictsText] = useState('المركز الرئيسي, المديرية الأولى');
   const [locActionStatus, setLocActionStatus] = useState('');
+  const [locActionError, setLocActionError] = useState('');
 
   useEffect(() => {
     if (inspectedGov) {
@@ -7118,6 +7119,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               {locActionStatus}
             </div>
           )}
+          {locActionError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs font-semibold text-red-700">
+              {locActionError}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Governorates list */}
@@ -7400,8 +7406,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
+                      setLocActionError('');
+                      setLocActionStatus('');
                       if (!newGovName.trim() || !newGovCode.trim()) {
-                        alert('الرجاء إدخال اسم المحافظة والرمز.');
+                        setLocActionError('الرجاء إدخال اسم المحافظة والرمز.');
                         return;
                       }
                       const districtsArr = newGovDistrictsText
@@ -7422,7 +7430,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           setNewGovCode('');
                           setLocActionStatus(`تمت إضافة محافظة ${newGovName} بنجاح.`);
                         } catch (err) {
-                          alert(err instanceof Error ? err.message : 'تعذر إضافة المحافظة.');
+                          setLocActionError(err instanceof Error ? err.message : 'تعذر إضافة المحافظة.');
                         }
                       }
                     }}

@@ -12,6 +12,10 @@ import {
   normalizeArabicSearchText,
 } from '../src/utils/growthAndLoyalty';
 import { parseVoiceCommerceCommand } from '../src/utils/voiceActionEngine';
+import {
+  evaluateSovereignRiskLocal,
+  SOVEREIGN_MODEL_ID,
+} from './sovereignAiEngine';
 
 export interface AiIntelligenceRouteDeps {
   app: express.Express;
@@ -71,11 +75,32 @@ export function registerAiIntelligenceRoutes(deps: AiIntelligenceRouteDeps): voi
     }
 
     const storeById = new Map(db.stores.map((s) => [s.id, s]));
-    const products = db.products.filter((p) => p.inStock !== false).slice(0, 120);
+    const products = db.products
+      .filter(
+        (p) =>
+          p.inStock !== false &&
+          (!p.moderationStatus || p.moderationStatus === 'approved')
+      )
+      .slice(0, 120);
     const expandedTokens = expandArabicQueryTokens(rawQuery);
     const ai = createGeminiClient();
     let mode: 'embedding' | 'dialect_lexical' = 'dialect_lexical';
     let rankedIds: Array<{ id: string; score: number }> = [];
+
+    const normalizedQuery = normalizeArabicSearchText(rawQuery);
+    const lexicalScores = new Map<string, number>();
+    for (const product of products) {
+      const store = storeById.get(product.storeId);
+      const haystack = normalizeArabicSearchText(
+        `${product.title} ${product.category} ${product.description || ''} ${store?.name || ''} ${store?.governorate || ''}`
+      );
+      let lex = 0;
+      if (normalizedQuery && haystack.includes(normalizedQuery)) lex += 1;
+      for (const token of expandedTokens) {
+        if (token && haystack.includes(token)) lex += 0.35;
+      }
+      if (lex > 0) lexicalScores.set(product.id, lex);
+    }
 
     if (ai && products.length > 0) {
       try {
@@ -104,15 +129,15 @@ export function registerAiIntelligenceRoutes(deps: AiIntelligenceRouteDeps): voi
           }
 
           const toEmbed: Array<{ id: string; text: string; textHash: string }> = [];
-          const scored: Array<{ id: string; score: number }> = [];
+          const vectorScores = new Map<string, number>();
           for (const product of products) {
             const store = storeById.get(product.storeId);
             const text = `${product.title} ${product.category} ${product.description || ''} ${store?.governorate || ''}`.trim();
             const textHash = hashText(text);
             const cached = cachedMap.get(product.id);
             if (cached && cached.textHash === textHash && cached.vector.length === queryVec.length) {
-              scored.push({ id: product.id, score: cosineSimilarity(queryVec, cached.vector) });
-            } else if (toEmbed.length < 16) {
+              vectorScores.set(product.id, cosineSimilarity(queryVec, cached.vector));
+            } else if (toEmbed.length < 24) {
               toEmbed.push({ id: product.id, text, textHash });
             }
           }
@@ -127,7 +152,7 @@ export function registerAiIntelligenceRoutes(deps: AiIntelligenceRouteDeps): voi
               const vec = embeddings[i]?.values;
               if (!Array.isArray(vec) || vec.length === 0) continue;
               const entry = toEmbed[i];
-              scored.push({ id: entry.id, score: cosineSimilarity(queryVec, vec) });
+              vectorScores.set(entry.id, cosineSimilarity(queryVec, vec));
               if (isSqlConfigured()) {
                 sqlDb
                   .insert(productEmbeddings)
@@ -152,9 +177,22 @@ export function registerAiIntelligenceRoutes(deps: AiIntelligenceRouteDeps): voi
             }
           }
 
-          if (scored.length > 0) {
-            rankedIds = scored.sort((a, b) => b.score - a.score).slice(0, limit);
-            mode = 'embedding';
+          if (vectorScores.size > 0) {
+            const hybrid: Array<{ id: string; score: number }> = [];
+            for (const product of products) {
+              const lex = lexicalScores.get(product.id) || 0;
+              const vec = vectorScores.get(product.id);
+              if (vec === undefined && lex === 0) continue;
+              // Prioritize genuine lexical/dialect matches while using cosine similarity for semantic recall
+              const combined = (vec ?? 0) * 0.55 + Math.min(lex, 2.5) * 0.45;
+              if (lex > 0 || (vec !== undefined && vec >= 0.62)) {
+                hybrid.push({ id: product.id, score: combined });
+              }
+            }
+            if (hybrid.length > 0) {
+              rankedIds = hybrid.sort((a, b) => b.score - a.score).slice(0, limit);
+              mode = 'embedding';
+            }
           }
         }
       } catch {
@@ -163,19 +201,8 @@ export function registerAiIntelligenceRoutes(deps: AiIntelligenceRouteDeps): voi
     }
 
     if (rankedIds.length === 0) {
-      rankedIds = products
-        .map((product) => {
-          const store = storeById.get(product.storeId);
-          const haystack = normalizeArabicSearchText(
-            `${product.title} ${product.category} ${product.description || ''} ${store?.name || ''} ${store?.governorate || ''}`
-          );
-          let score = 0;
-          if (haystack.includes(normalizeArabicSearchText(rawQuery))) score += 1;
-          for (const token of expandedTokens) {
-            if (haystack.includes(token)) score += 0.35;
-          }
-          return { id: product.id, score };
-        })
+      rankedIds = Array.from(lexicalScores.entries())
+        .map(([id, score]) => ({ id, score }))
         .filter((item) => item.score > 0)
         .sort((a, b) => b.score - a.score)
         .slice(0, limit);
@@ -224,8 +251,16 @@ export function registerAiIntelligenceRoutes(deps: AiIntelligenceRouteDeps): voi
 
     const decisionsAi = createDecisionsClient();
     if (!decisionsAi) {
-      res.status(503).json({
-        error: 'خدمة القرارات الذكية غير مفعّلة لعدم ضبط مفتاح Gemini على الخادم.',
+      const local = evaluateSovereignRiskLocal(text, contextKind);
+      res.json({
+        model: SOVEREIGN_MODEL_ID,
+        engineUsed: 'sovereign_local',
+        reasonsAr: local.reasonsAr,
+        answers: {
+          suspicious_activity: { value: local.suspiciousActivity },
+          recommended_action: { value: local.recommendedAction },
+          risk_score: { value: local.riskScore },
+        },
       });
       return;
     }
@@ -268,22 +303,27 @@ export function registerAiIntelligenceRoutes(deps: AiIntelligenceRouteDeps): voi
 
       res.json({
         model: 'gemini-decision-2',
+        engineUsed: 'gemini_decisions',
         answers: result.answers,
       });
-    } catch (err) {
-      res.status(502).json({
-        error: 'تعذر إتمام تقييم المخاطر من خدمة القرارات الذكية.',
-        details: err instanceof Error ? err.message : undefined,
+    } catch {
+      const local = evaluateSovereignRiskLocal(text, contextKind);
+      res.json({
+        model: SOVEREIGN_MODEL_ID,
+        engineUsed: 'sovereign_local',
+        reasonsAr: local.reasonsAr,
+        answers: {
+          suspicious_activity: { value: local.suspiciousActivity },
+          recommended_action: { value: local.recommendedAction },
+          risk_score: { value: local.riskScore },
+        },
       });
     }
   });
 
   // 3. Safe Arabic voice commerce draft preview (never executes mutations directly!)
   app.post('/api/ai/voice-action-preview', (req, res) => {
-    const actor = req.headers.authorization || req.headers.cookie
-      ? null
-      : null;
-    void actor;
+    if (!checkRateLimit(req, res, 'ai-voice-preview', 30, 60_000)) return;
     const transcript = String(req.body?.transcript || '').trim();
     const roleRaw = String(req.body?.role || 'customer');
     const allowedRoles = ['customer', 'merchant', 'driver', 'craftsman', 'admin', 'staff', 'guest'] as const;
@@ -305,7 +345,11 @@ export function registerAiIntelligenceRoutes(deps: AiIntelligenceRouteDeps): voi
     ) {
       const tokens = expandArabicQueryTokens(draft.payload.query);
       matchedProducts = db.products
-        .filter((p) => p.inStock !== false)
+        .filter(
+          (p) =>
+            p.inStock !== false &&
+            (!p.moderationStatus || p.moderationStatus === 'approved')
+        )
         .map((p) => {
           const hay = normalizeArabicSearchText(`${p.title} ${p.category} ${p.description || ''}`);
           let hits = 0;

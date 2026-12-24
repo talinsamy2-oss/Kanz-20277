@@ -16,7 +16,11 @@ import {
   VARIANT_PRESET_GROUPS,
 } from '../../utils/productVariants';
 import { CollapsibleFormSection } from '../ui/CollapsibleFormSection';
-import { compressImageToDataUrl } from '../../utils/imageHelpers';
+import {
+  compressImageToDataUrl,
+  uploadMediaDataUrlToServer,
+} from '../../utils/imageHelpers';
+import { getAuthBearerHeaders } from '../../services/localAppStorage';
 
 interface ProductVariantsEditorProps {
   variants: ProductVariant[];
@@ -100,7 +104,11 @@ export const ProductVariantsEditor: React.FC<ProductVariantsEditorProps> = ({
     setUploadingRowId(id);
     try {
       const dataUrl = await compressImageToDataUrl(file, 720, 0.8);
-      handleUpdate(id, { image: dataUrl });
+      const uploadRes = await uploadMediaDataUrlToServer(
+        dataUrl,
+        getAuthBearerHeaders() as HeadersInit
+      );
+      handleUpdate(id, { image: uploadRes.url || dataUrl });
     } catch (err) {
       onErrorToast?.(
         err instanceof Error ? err.message : 'تعذر قراءة صورة المقاس.'

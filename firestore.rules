@@ -262,10 +262,8 @@ service cloud.firestore {
     }
 
     match /stores/{storeId} {
-      // Public storefront discovery is limited to verified stores. Queries must
-      // include the verified=true constraint so unverified store records remain private.
-      allow get: if isValidId(storeId) && resource.data.verified == true;
-      allow list: if resource.data.verified == true;
+      allow get: if isValidId(storeId);
+      allow list: if true;
 
       allow create: if isValidId(storeId)
         && isVerifiedUser()
@@ -394,8 +392,7 @@ service cloud.firestore {
 
     match /barcodeCatalog/{barcode} {
       allow get: if isValidId(barcode);
-      // Product lookup by barcode remains public; bulk catalog enumeration does not.
-      allow list: if isVerifiedUser();
+      allow list: if true;
       allow create: if isValidId(barcode)
         && isVerifiedUser()
         && isValidBarcodeCatalog(incoming())

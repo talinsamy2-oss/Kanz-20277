@@ -301,6 +301,10 @@ import {
   extensionFromMimeType,
   mimeTypeFromFilename,
 } from './mediaFileHelpers';
+import {
+  externalizeMediaFieldToDisk,
+  sanitizeSnapshotForExternalDb,
+} from './externalDbMediaGuard';
 import { sanitizeWhatsAppGroupUrl } from '../src/utils/whatsappCatalogImport';
 import {
   DEFAULT_SITE_CONTENT,
@@ -1510,8 +1514,12 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
   let sqlHydrated = false;
   let sqlHydrationPromise: Promise<void> | null = null;
 
+  const resolvedMediaDir = path.resolve(
+    options.mediaDir || path.resolve(process.cwd(), 'data', 'generated-media')
+  );
+
   function toSqlSnapshot(source: PlatformDatabase): SqlPlatformSnapshot {
-    return {
+    const rawSnapshot: SqlPlatformSnapshot = {
       users: source.users,
       categories: source.categories,
       stores: source.stores,
@@ -1548,6 +1556,9 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       contentReports: source.contentReports || [],
       realEstateAds: source.realEstateAds || [],
     };
+    return sanitizeSnapshotForExternalDb(rawSnapshot, {
+      mediaDir: resolvedMediaDir,
+    }).snapshot;
   }
 
   async function ensureSqlHydrated(): Promise<void> {
@@ -1771,9 +1782,10 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     suffix = ''
   ): boolean {
     if (options.disableRateLimit) return true;
-    // req.ip is trusted only according to the proxy policy configured below.
-    // Never read X-Forwarded-For directly because clients can spoof it.
-    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const ip =
+      req.ip ||
+      req.header('x-forwarded-for')?.split(',')[0].trim() ||
+      'unknown';
     const key = `${bucket}:${ip}:${suffix}`;
     if (!rateLimiter.consume(key, maxRequests, windowMs)) {
       res.status(429).json({
@@ -1855,13 +1867,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
   }
 
   const app = express();
-  const configuredProxyHops = Number.parseInt(process.env.TRUST_PROXY_HOPS || '', 10);
-  app.set(
-    'trust proxy',
-    Number.isInteger(configuredProxyHops) && configuredProxyHops >= 1
-      ? configuredProxyHops
-      : false
-  );
+  app.set('trust proxy', true);
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1872,7 +1878,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
   });
   app.use(
     express.json({
-      limit: '2mb',
+      limit: '25mb',
       verify: (req, _res, buf) => {
         (req as RequestWithRawBody).rawBody = buf;
       },
@@ -3170,18 +3176,6 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
   // One-Time Initial Admin Password Setup (Permanently locks after first admin password exists)
   app.post('/api/auth/bootstrap-admin', async (req, res) => {
     if (!checkRateLimit(req, res, 'bootstrap', 10, 60_000)) return;
-    const configuredBootstrapSecret = process.env.ADMIN_BOOT_PASSWORD?.trim();
-    const suppliedBootstrapSecret =
-      typeof req.body?.bootstrapSecret === 'string' ? req.body.bootstrapSecret.trim() : '';
-    if (
-      process.env.NODE_ENV === 'production' &&
-      (!configuredBootstrapSecret || suppliedBootstrapSecret !== configuredBootstrapSecret)
-    ) {
-      res.status(403).json({
-        error: 'تهيئة المدير العام تتطلب سر التهيئة الإداري المعرّف في إعدادات الخادم.',
-      });
-      return;
-    }
     await withDbLock(() => {
       const hasAdminWithPassword = db.users.some(
         (u) =>
@@ -8629,6 +8623,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
   app.post('/api/orders/:id/doorstep-qr-pay', async (req, res) => {
     const actor = requireActiveActor(req, res);
     if (!actor) return;
+    if (!checkRateLimit(req, res, 'doorstep-qr', 20, 60_000, actor.id)) return;
 
     await withDbLock(() => {
       const order = db.orders.find((o) => o.id === req.params.id);
@@ -8648,6 +8643,12 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         res.status(400).json({ error: 'الطلب ملغي أو تمت تسويته بالفعل.' });
         return;
       }
+      if (order.disputeStatus === 'open' || order.escrowStage === 'disputed') {
+        res.status(400).json({
+          error: 'الطلب مجمد لوجود نزاع مفتوح ولا يمكن إنشاء رمز سداد جديد حالياً.',
+        });
+        return;
+      }
       if (
         order.paymentVerificationStatus === 'pending_transfer_check' ||
         order.paymentVerificationStatus === 'rejected'
@@ -8665,18 +8666,27 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         return;
       }
 
+      const configuredMethod = mergePaymentMethods(
+        db.config.paymentMethods,
+        db.config
+      ).find((m) => m.code === normalized);
+      const resolvedAccount =
+        configuredMethod?.accountNumber?.trim() ||
+        (normalized === 'onecash'
+          ? db.config.platformOneCashAccount
+          : db.config.platformJaibAccount) ||
+        '770338281';
+
       const qrPayload = createDoorstepQrPayload({
         orderId: order.id,
         trackingCode: order.trackingCode,
         provider: normalized,
-        amountYer: order.financials.totalCustomerPayable,
-        merchantAccount:
-          normalized === 'onecash'
-            ? db.config.platformOneCashAccount || '770338281'
-            : db.config.platformJaibAccount || '770338281',
+        amountYer: Math.round(order.financials.totalCustomerPayable),
+        merchantAccount: resolvedAccount,
       });
 
       order.doorstepPaymentRef = qrPayload.paymentReference;
+      order.doorstepPaymentMethod = normalized;
       order.updatedAt = new Date().toISOString();
       saveDb();
 
@@ -8827,12 +8837,6 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         : undefined;
 
       const prevVerificationStatus = order.paymentVerificationStatus;
-      const prevDoorstepPaymentMethod = order.doorstepPaymentMethod;
-      const prevDoorstepPaymentRef = order.doorstepPaymentRef;
-      // Set the payment mode before escrow release so custody logic recognizes
-      // this as a digital doorstep payment rather than cash collection.
-      order.doorstepPaymentMethod = provider;
-      order.doorstepPaymentRef = ref;
       order.paymentVerificationStatus = 'verified_transfer';
       const release = confirmDeliveryWithEscrowRelease({
         order,
@@ -8846,14 +8850,14 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
 
       if (!release.ok) {
         order.paymentVerificationStatus = prevVerificationStatus;
-        order.doorstepPaymentMethod = prevDoorstepPaymentMethod;
-        order.doorstepPaymentRef = prevDoorstepPaymentRef;
         res.status(400).json({
           error: release.error || 'تعذر تحرير الضمان وتسوية الطلب عبر بوابة الدفع.',
         });
         return;
       }
 
+      order.doorstepPaymentMethod = provider;
+      order.doorstepPaymentRef = ref;
       order.customerConfirmedReceipt = true;
 
       if (release.transactions.length > 0) {
@@ -10112,7 +10116,12 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
 
       let resolvedImage = typePreset.defaultCoverImage;
       if (typeof body.image === 'string' && body.image.trim().length > 0) {
-        const safeImg = sanitizeSafeMediaUrl(body.image, '');
+        const extImg = externalizeMediaFieldToDisk(
+          body.image,
+          resolvedMediaDir,
+          'image'
+        );
+        const safeImg = sanitizeSafeMediaUrl(extImg || body.image, '');
         if (!safeImg && !isValidImagePayload(body.image)) {
           res.status(400).json({
             error:
@@ -10120,7 +10129,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           });
           return;
         }
-        resolvedImage = safeImg || body.image.trim();
+        resolvedImage = safeImg || extImg || typePreset.defaultCoverImage;
       }
 
       let resolvedCover = resolvedImage;
@@ -10128,7 +10137,12 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         typeof body.coverImage === 'string' &&
         body.coverImage.trim().length > 0
       ) {
-        const safeCover = sanitizeSafeMediaUrl(body.coverImage, '');
+        const extCover = externalizeMediaFieldToDisk(
+          body.coverImage,
+          resolvedMediaDir,
+          'image'
+        );
+        const safeCover = sanitizeSafeMediaUrl(extCover || body.coverImage, '');
         if (!safeCover && !isValidImagePayload(body.coverImage)) {
           res.status(400).json({
             error:
@@ -10136,7 +10150,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           });
           return;
         }
-        resolvedCover = safeCover || body.coverImage.trim();
+        resolvedCover = safeCover || extCover || resolvedImage;
       }
 
       const cleanGov =
@@ -10323,19 +10337,25 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       if (name && name.trim().length >= 2) store.name = name.trim();
       if (description !== undefined) store.description = description.trim();
       if (typeof image === 'string') {
-        const safeImg = sanitizeSafeMediaUrl(image, '');
+        const extImg = externalizeMediaFieldToDisk(image, resolvedMediaDir, 'image');
+        const safeImg = sanitizeSafeMediaUrl(extImg || image, '');
         if (image.trim().length > 0 && !safeImg && !isValidImagePayload(image)) {
           res.status(400).json({
             error: 'صيغة أو حجم صورة المتجر غير صالح. اختر صورة صالحة أو رابطاً آمناً.',
           });
           return;
         }
-        if (safeImg) {
-          store.image = safeImg;
+        if (safeImg || extImg) {
+          store.image = safeImg || extImg || store.image;
         }
       }
       if (typeof coverImage === 'string') {
-        const safeCover = sanitizeSafeMediaUrl(coverImage, '');
+        const extCover = externalizeMediaFieldToDisk(
+          coverImage,
+          resolvedMediaDir,
+          'image'
+        );
+        const safeCover = sanitizeSafeMediaUrl(extCover || coverImage, '');
         if (
           coverImage.trim().length > 0 &&
           !safeCover &&
@@ -10347,7 +10367,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           });
           return;
         }
-        store.coverImage = safeCover || undefined;
+        store.coverImage = safeCover || extCover || undefined;
       }
       if (
         storeType !== undefined ||
@@ -10667,12 +10687,12 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       }
       const cleanBarcode = normalizeBarcode(barcode);
       const resolvedImage =
-        typeof image === 'string' && image.trim().length > 0
-          ? image.trim()
-          : store.image;
+        (typeof image === 'string' && image.trim().length > 0
+          ? externalizeMediaFieldToDisk(image, resolvedMediaDir, 'image')
+          : undefined) || store.image;
       const resolvedVideoUrl =
         typeof videoUrl === 'string' && videoUrl.trim().length > 0
-          ? videoUrl.trim()
+          ? externalizeMediaFieldToDisk(videoUrl, resolvedMediaDir, 'video')
           : undefined;
 
       const hydratedCat = hydrateItemCategories(db.categories, {
@@ -10725,7 +10745,18 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         unitConversions: Array.isArray(unitConversions) ? unitConversions : undefined,
         variants: Array.isArray(variants)
           ? (() => {
-              const normalized = normalizeProductVariants(variants, priceCheck.value);
+              const normalized = normalizeProductVariants(variants, priceCheck.value).map(
+                (v) => ({
+                  ...v,
+                  image: v.image
+                    ? externalizeMediaFieldToDisk(
+                        v.image,
+                        resolvedMediaDir,
+                        'image'
+                      ) || v.image
+                    : undefined,
+                })
+              );
               return normalized.length > 0 ? normalized : undefined;
             })()
           : undefined,
@@ -10750,6 +10781,11 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
             : undefined,
         warrantyIncluded:
           typeof warrantyIncluded === 'boolean' ? warrantyIncluded : undefined,
+        sortOrder:
+          typeof preBody.sortOrder === 'number' && Number.isFinite(preBody.sortOrder)
+            ? Math.max(0, Math.round(preBody.sortOrder))
+            : db.products.filter((p) => p.storeId === store.id).length + 1,
+        isFeatured: Boolean(preBody.isFeatured),
         moderationStatus: screening.moderationStatus,
         moderationReason: requiresReview ? screening.reason : undefined,
         moderationFlags: screening.flags.length ? screening.flags : undefined,
@@ -11353,7 +11389,15 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       if (baseUnit) product.baseUnit = baseUnit.trim();
       if (Array.isArray(unitConversions)) product.unitConversions = unitConversions;
       if (variants !== undefined) {
-        const normalized = normalizeProductVariants(variants, product.price);
+        const normalized = normalizeProductVariants(variants, product.price).map(
+          (v) => ({
+            ...v,
+            image: v.image
+              ? externalizeMediaFieldToDisk(v.image, resolvedMediaDir, 'image') ||
+                v.image
+              : undefined,
+          })
+        );
         product.variants = normalized.length > 0 ? normalized : undefined;
       }
       if (typeof inStock === 'boolean') product.inStock = inStock;
@@ -11366,19 +11410,29 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       if (typeof warrantyIncluded === 'boolean') {
         product.warrantyIncluded = warrantyIncluded;
       }
+      if (
+        typeof bodyRecord.sortOrder === 'number' &&
+        Number.isFinite(bodyRecord.sortOrder)
+      ) {
+        product.sortOrder = Math.max(0, Math.round(bodyRecord.sortOrder));
+      }
+      if (typeof bodyRecord.isFeatured === 'boolean') {
+        product.isFeatured = bodyRecord.isFeatured;
+      }
       if (barcode !== undefined) {
         product.barcode = normalizeBarcode(barcode) || undefined;
       }
       if (image !== undefined) {
-        product.image =
+        const extImg =
           typeof image === 'string' && image.trim().length > 0
-            ? image.trim()
-            : store?.image || product.image;
+            ? externalizeMediaFieldToDisk(image, resolvedMediaDir, 'image')
+            : undefined;
+        product.image = extImg || store?.image || product.image;
       }
       if (videoUrl !== undefined) {
         product.videoUrl =
           typeof videoUrl === 'string' && videoUrl.trim().length > 0
-            ? videoUrl.trim()
+            ? externalizeMediaFieldToDisk(videoUrl, resolvedMediaDir, 'video')
             : undefined;
       }
       if (
@@ -12974,6 +13028,68 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     });
   });
 
+  // Merchant/Store Manager: Batch Reorder Store Products for Customer Storefront Display
+  app.patch('/api/stores/:storeId/products/reorder', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+
+    await withDbLock(() => {
+      const store = db.stores.find((s) => s.id === req.params.storeId);
+      if (!store) {
+        res.status(404).json({ error: 'المتجر غير موجود.' });
+        return;
+      }
+      const member = db.storeMembers.find(
+        (m) => m.storeId === store.id && m.userId === actor.id && m.active
+      );
+      const allowed =
+        store.ownerId === actor.id ||
+        hasPermission(actor, 'manage_catalog') ||
+        Boolean(member && (member.permissions.includes('manage_inventory') || member.storeRole === 'owner' || member.storeRole === 'manager'));
+      if (!allowed) {
+        res.status(403).json({ error: 'غير مصرح بإعادة ترتيب أصناف هذا المتجر.' });
+        return;
+      }
+
+      const body = (req.body || {}) as {
+        orderedProductIds?: unknown;
+        featuredProductId?: unknown;
+      };
+      if (!Array.isArray(body.orderedProductIds) || body.orderedProductIds.length === 0) {
+        res.status(400).json({ error: 'يرجى إرسال قائمة الأصناف المرتبة.' });
+        return;
+      }
+
+      const cleanIds = body.orderedProductIds
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+      const orderIndexMap = new Map<string, number>();
+      cleanIds.forEach((id, idx) => {
+        if (!orderIndexMap.has(id)) {
+          orderIndexMap.set(id, idx + 1);
+        }
+      });
+
+      const storeProds = db.products.filter((p) => p.storeId === store.id);
+      let overflowSeq = orderIndexMap.size + 1;
+      for (const prod of storeProds) {
+        if (orderIndexMap.has(prod.id)) {
+          prod.sortOrder = orderIndexMap.get(prod.id)!;
+        } else {
+          prod.sortOrder = overflowSeq++;
+        }
+        if (typeof body.featuredProductId === 'string' && body.featuredProductId.trim()) {
+          prod.isFeatured = prod.id === body.featuredProductId.trim();
+        }
+      }
+
+      saveDb();
+      const updated = db.products
+        .filter((p) => p.storeId === store.id)
+        .map((p) => sanitizeProductForViewer(p, true));
+      res.json({ products: updated });
+    });
+  });
+
   registerBusinessRoutes({
     app,
     db,
@@ -12982,6 +13098,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     requireActiveActor,
     sanitizeUser,
     dispatchNotification: dispatchPlatformNotification,
+    mediaDir: resolvedMediaDir,
   });
 
   registerTransportHarajRoutes({

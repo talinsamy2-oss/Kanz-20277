@@ -1,7 +1,8 @@
 export async function compressImageToDataUrl(
   file: File,
   maxDimension = 960,
-  quality = 0.78
+  quality = 0.78,
+  maxDataUrlChars = 240_000
 ): Promise<string> {
   if (!file.type.startsWith('image/')) {
     throw new Error('يرجى اختيار ملف صورة صالح (JPG / PNG / WebP).');
@@ -21,31 +22,78 @@ export async function compressImageToDataUrl(
   return new Promise<string>((resolve) => {
     const img = new Image();
     img.onload = () => {
-      let { width, height } = img;
-      if (width > maxDimension || height > maxDimension) {
-        if (width >= height) {
-          height = Math.round((height * maxDimension) / width);
-          width = maxDimension;
-        } else {
-          width = Math.round((width * maxDimension) / height);
-          height = maxDimension;
+      let currentMaxDim = maxDimension;
+      let currentQuality = quality;
+      let bestCandidate = '';
+
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        let { width, height } = img;
+        if (width > currentMaxDim || height > currentMaxDim) {
+          if (width >= height) {
+            height = Math.round((height * currentMaxDim) / width);
+            width = currentMaxDim;
+          } else {
+            width = Math.round((width * currentMaxDim) / height);
+            height = currentMaxDim;
+          }
         }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawDataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressed = canvas.toDataURL('image/jpeg', currentQuality);
+        bestCandidate = compressed || bestCandidate;
+        if (compressed && compressed.length <= maxDataUrlChars) {
+          resolve(compressed);
+          return;
+        }
+        currentQuality = Math.max(0.48, Number((currentQuality - 0.14).toFixed(2)));
+        currentMaxDim = Math.max(540, Math.round(currentMaxDim * 0.8));
       }
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, width);
-      canvas.height = Math.max(1, height);
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        resolve(rawDataUrl);
-        return;
-      }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const compressed = canvas.toDataURL('image/jpeg', quality);
-      resolve(compressed || rawDataUrl);
+
+      resolve(bestCandidate || rawDataUrl);
     };
     img.onerror = () => resolve(rawDataUrl);
     img.src = rawDataUrl;
   });
+}
+
+export async function uploadMediaDataUrlToServer(
+  dataUrl: string,
+  authHeaders?: HeadersInit
+): Promise<{ url: string; uploadedToDisk: boolean }> {
+  const trimmed = String(dataUrl || '').trim();
+  if (!trimmed.startsWith('data:')) {
+    return { url: trimmed, uploadedToDisk: false };
+  }
+  if (typeof fetch !== 'function') {
+    return { url: trimmed, uploadedToDisk: false };
+  }
+  try {
+    const headers = new Headers(authHeaders);
+    headers.set('Content-Type', 'application/json');
+    const res = await fetch('/api/media/upload', {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: JSON.stringify({ dataUrl: trimmed }),
+    });
+    if (!res.ok) {
+      return { url: trimmed, uploadedToDisk: false };
+    }
+    const payload = (await res.json()) as { url?: string };
+    if (payload?.url && typeof payload.url === 'string') {
+      return { url: payload.url, uploadedToDisk: true };
+    }
+    return { url: trimmed, uploadedToDisk: false };
+  } catch {
+    return { url: trimmed, uploadedToDisk: false };
+  }
 }
 
 export function isValidImagePayload(value: unknown): value is string {

@@ -13,7 +13,9 @@ import {
 import {
   compressImageToDataUrl,
   readVideoToDataUrl,
+  uploadMediaDataUrlToServer,
 } from '../../utils/imageHelpers';
+import { getAuthBearerHeaders } from '../../services/localAppStorage';
 import {
   getSocialPlatformMeta,
   parseSocialVideoUrl,
@@ -83,8 +85,12 @@ export const AssortmentMediaControls: React.FC<AssortmentMediaControlsProps> = (
     }
     setUploadingImage(true);
     try {
-      const dataUrl = await compressImageToDataUrl(file, 960, 0.82);
-      onImageChange(dataUrl);
+      const dataUrl = await compressImageToDataUrl(file, 960, 0.78);
+      const uploaded = await uploadMediaDataUrlToServer(
+        dataUrl,
+        getAuthBearerHeaders()
+      );
+      onImageChange(uploaded.url);
     } catch (err) {
       reportError(
         err instanceof Error ? err.message : 'تعذر قراءة الصورة من المعرض.'
@@ -120,7 +126,11 @@ export const AssortmentMediaControls: React.FC<AssortmentMediaControlsProps> = (
     setUploadingVideo(true);
     try {
       const dataUrl = await readVideoToDataUrl(file);
-      onVideoChange(dataUrl);
+      const uploaded = await uploadMediaDataUrlToServer(
+        dataUrl,
+        getAuthBearerHeaders()
+      );
+      onVideoChange(uploaded.url);
       setVideoExpanded(true);
     } catch (err) {
       reportError(
@@ -417,7 +427,13 @@ export const AssortmentMediaControls: React.FC<AssortmentMediaControlsProps> = (
               : 'تصوير الصنف بالكاميرا'
         }
         onClose={() => setCameraOpen(false)}
-        onCaptured={(dataUrl) => onImageChange(dataUrl)}
+        onCaptured={async (dataUrl) => {
+          const uploaded = await uploadMediaDataUrlToServer(
+            dataUrl,
+            getAuthBearerHeaders()
+          );
+          onImageChange(uploaded.url);
+        }}
       />
 
       <WebMediaSearchModal

@@ -67,6 +67,22 @@ export const YEMENI_WALLET_CONNECTORS: Record<string, YemeniWalletConnectorConfi
     defaultBaseUrl: 'https://api.onecash.ye/v1',
     merchantCodeHeader: 'X-OneCash-Signature',
   },
+  sabacash: {
+    provider: 'sabacash',
+    nameAr: 'محفظة سبأ كاش (SabaCash)',
+    apiBaseEnvKey: 'SABACASH_API_BASE_URL',
+    webhookSecretEnvKey: 'SABACASH_WEBHOOK_SECRET',
+    defaultBaseUrl: 'https://api.sabacash.ye/v1',
+    merchantCodeHeader: 'X-SabaCash-Signature',
+  },
+  kuraimi: {
+    provider: 'kuraimi',
+    nameAr: 'بنك الكريمي (Kuraimi)',
+    apiBaseEnvKey: 'KURAIMI_API_BASE_URL',
+    webhookSecretEnvKey: 'KURAIMI_WEBHOOK_SECRET',
+    defaultBaseUrl: 'https://api.kuraimibank.com/v1',
+    merchantCodeHeader: 'X-Kuraimi-Signature',
+  },
 };
 
 export function normalizeYemeniWalletProvider(raw: string): WalletProvider | null {
@@ -156,7 +172,12 @@ export function createDoorstepQrPayload(params: {
 }): DoorstepQrPayload {
   const cleanProvider = normalizeYemeniWalletProvider(params.provider) || 'jaib';
   const connector = YEMENI_WALLET_CONNECTORS[cleanProvider];
-  const ref = `QR-${cleanProvider.toUpperCase().slice(0, 3)}-${params.trackingCode}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const safeAmount = Math.round(Number(params.amountYer));
+  if (!Number.isFinite(safeAmount) || safeAmount <= 0) {
+    throw new Error('قيمة الدفع لرمز QR يجب أن تكون مبلغاً موجباً صالحاً.');
+  }
+  const safeTracking = String(params.trackingCode || params.orderId || 'ORD').trim() || 'ORD';
+  const ref = `QR-${cleanProvider.toUpperCase().slice(0, 3)}-${safeTracking}-${crypto.randomInt(100000, 1000000)}`;
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
   const qrData = {
@@ -165,7 +186,7 @@ export function createDoorstepQrPayload(params: {
     provider: cleanProvider,
     orderId: params.orderId,
     trackingCode: params.trackingCode,
-    amount: Math.round(params.amountYer),
+    amount: safeAmount,
     currency: 'YER',
     account: params.merchantAccount,
     ref,
@@ -177,7 +198,7 @@ export function createDoorstepQrPayload(params: {
     trackingCode: params.trackingCode,
     provider: cleanProvider,
     providerNameAr: connector?.nameAr || cleanProvider,
-    amountYer: Math.round(params.amountYer),
+    amountYer: safeAmount,
     merchantAccount: params.merchantAccount,
     paymentReference: ref,
     qrText: `kanzpay://doorstep?data=${encodeURIComponent(JSON.stringify(qrData))}`,

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { X, Lock, ArrowLeft } from 'lucide-react';
 import type { CommissionConfig, YemenGovernorate, PlatformUser } from '../../types/platform';
 import { getProtectedActionPromptAr, type PendingGuestAction } from '../../utils/engagementEngine';
@@ -39,6 +39,18 @@ export const GuestAuthSheet: React.FC<GuestAuthSheetProps> = ({
     }
   }, [open, pendingAction]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const promptMessage = pendingAction
@@ -65,6 +77,7 @@ export const GuestAuthSheet: React.FC<GuestAuthSheetProps> = ({
               type="button"
               onClick={onClose}
               aria-label="العودة للتصفح كضيف"
+              data-testid="guest-auth-close-btn"
               className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white px-3.5 text-xs font-semibold cursor-pointer transition-colors"
             >
               <X className="w-4 h-4" />
@@ -72,18 +85,26 @@ export const GuestAuthSheet: React.FC<GuestAuthSheetProps> = ({
               <ArrowLeft className="w-3.5 h-3.5 hidden sm:inline" />
             </button>
           </div>
-          <AuthGatewayComponent
-            governorates={governorates}
-            config={config}
-            embedded
-            mapsApiKey={mapsApiKey}
-            onLoginSuccess={(user, updatedConfig, token) => {
-              onAuthSuccess(user, updatedConfig, token);
-            }}
-            onRegisterSuccess={(user, token) => {
-              onAuthSuccess(user, undefined, token);
-            }}
-          />
+          <Suspense
+            fallback={
+              <div className="py-16 px-6 text-center text-sm text-stone-300">
+                جاري تجهيز بوابة تسجيل الدخول...
+              </div>
+            }
+          >
+            <AuthGatewayComponent
+              governorates={governorates}
+              config={config}
+              embedded
+              mapsApiKey={mapsApiKey}
+              onLoginSuccess={(user, updatedConfig, token) => {
+                onAuthSuccess(user, updatedConfig, token);
+              }}
+              onRegisterSuccess={(user, token) => {
+                onAuthSuccess(user, undefined, token);
+              }}
+            />
+          </Suspense>
         </div>
       ) : (
         <div

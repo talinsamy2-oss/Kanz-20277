@@ -172,32 +172,42 @@ export async function screenPublishedContent(params: {
         ]
       : promptText;
 
-    const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
-      input: inputPayload,
-      system_instruction:
-        'You are a strict marketplace trust & safety classifier for a Yemeni e-commerce app. Return JSON only with verdict ("approve" | "review" | "reject"), reasonAr (concise Arabic explanation), and flags (string array). Reject explicit, adult, drugs, weapons, scams, or obvious gibberish.',
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            verdict: {
-              type: 'string',
-              enum: ['approve', 'review', 'reject'],
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    const interaction = await Promise.race([
+      ai.interactions.create({
+        model: 'gemini-helium',
+        input: inputPayload,
+        system_instruction:
+          'You are a strict marketplace trust & safety classifier for a Yemeni e-commerce app. Return JSON only with verdict ("approve" | "review" | "reject"), reasonAr (concise Arabic explanation), and flags (string array). Reject explicit, adult, drugs, weapons, scams, or obvious gibberish.',
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              verdict: {
+                type: 'string',
+                enum: ['approve', 'review', 'reject'],
+              },
+              reasonAr: { type: 'string' },
+              flags: {
+                type: 'array',
+                items: { type: 'string' },
+              },
             },
-            reasonAr: { type: 'string' },
-            flags: {
-              type: 'array',
-              items: { type: 'string' },
-            },
+            required: ['verdict', 'reasonAr', 'flags'],
           },
-          required: ['verdict', 'reasonAr', 'flags'],
         },
-      },
+      }),
+      new Promise<null>((resolve) => {
+        timeoutHandle = setTimeout(() => resolve(null), 3500);
+      }),
+    ]).finally(() => {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
     });
+
+    if (!interaction) return baseResult;
 
     const raw = (interaction.output_text || '').trim();
     if (!raw) return baseResult;

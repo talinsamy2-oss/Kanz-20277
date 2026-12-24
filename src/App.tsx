@@ -1583,6 +1583,8 @@ export default function App() {
     subCategoryId?: string;
     image?: string;
     videoUrl?: string;
+    variants?: ProductItem['variants'];
+    isFeatured?: boolean;
     isService: boolean;
     estimatedDurationMinutes?: number;
     warrantyIncluded?: boolean;
@@ -1608,6 +1610,18 @@ export default function App() {
     await apiFetch(`/api/products/${productId}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    });
+    await refreshState();
+  };
+
+  const handleReorderStoreProducts = async (
+    storeId: string,
+    orderedProductIds: string[],
+    featuredProductId?: string
+  ) => {
+    await apiFetch(`/api/stores/${encodeURIComponent(storeId)}/products/reorder`, {
+      method: 'PATCH',
+      body: JSON.stringify({ orderedProductIds, featuredProductId }),
     });
     await refreshState();
   };
@@ -2803,6 +2817,8 @@ export default function App() {
                 publishedOffers={state.publishedOffers}
                 orders={state.orders}
                 transactions={state.transactions}
+                harajCount={state.harajListings.length}
+                realEstateCount={state.realEstateAds.length}
                 governorates={state.governorates}
                 config={state.config}
                 currentUser={currentUser}
@@ -3062,8 +3078,10 @@ export default function App() {
                 governorates={state.governorates}
                 config={state.config}
                 currentUser={currentUser}
+                authHeaders={authHeaders}
                 onAddProduct={handleAddProduct}
                 onUpdateProduct={handleUpdateProduct}
+                onReorderProducts={handleReorderStoreProducts}
                 onDeleteProduct={handleDeleteProduct}
                 onCreateStore={handleCreateStore}
                 onUpdateStore={handleUpdateStore}
@@ -3076,6 +3094,10 @@ export default function App() {
                     ? () => setActiveSection('business')
                     : undefined
                 }
+                onInspectOrder={(orderId: string) => {
+                  setSelectedOrderId(orderId);
+                  setActiveSection('tracking');
+                }}
                 storageRequests={state.storageRequests || []}
                 activeCurrency={activeCurrency}
                 onChangeCurrency={handleChangeCurrency}
@@ -3094,6 +3116,11 @@ export default function App() {
                 governorates={state.governorates}
                 config={state.config}
                 onCreateCategory={handleCreateCategory}
+                onOpenMerchantStorefront={
+                  canAccessSection(currentUser, 'merchant', hasBusinessAccess)
+                    ? () => setActiveSection('merchant')
+                    : undefined
+                }
                 onRefreshPlatformState={async () => {
                   await refreshState();
                 }}

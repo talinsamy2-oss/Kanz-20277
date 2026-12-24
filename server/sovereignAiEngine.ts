@@ -242,6 +242,7 @@ function searchCatalogMatches(params: {
 
   for (const p of params.db.products) {
     if ((p as any).active === false) continue;
+    if (p.moderationStatus && p.moderationStatus !== 'approved') continue;
     if (maxBudget && p.price > maxBudget) continue;
     const store = params.db.stores.find((s) => s.id === p.storeId);
     const doc = `${p.title} ${p.description} ${p.category} ${p.subCategory || ''} ${store?.name || ''} ${store?.governorate || ''}`;
@@ -283,6 +284,7 @@ function searchCatalogMatches(params: {
 
   for (const h of params.db.harajListings || []) {
     if (h.status !== 'active') continue;
+    if (h.moderationStatus && h.moderationStatus !== 'approved') continue;
     if (maxBudget && h.price > maxBudget) continue;
     const doc = `${h.title} ${h.description} ${h.category} ${h.governorate}`;
     const score = scoreTextRelevance(params.query, doc);
@@ -303,6 +305,7 @@ function searchCatalogMatches(params: {
 
   for (const r of params.db.realEstateAds || []) {
     if (r.status !== 'active') continue;
+    if (r.moderationStatus && r.moderationStatus !== 'approved') continue;
     if (maxBudget && r.price > maxBudget) continue;
     const doc = `${r.title} ${r.description} ${r.category} ${r.governorate} ${r.district}`;
     const score = scoreTextRelevance(params.query, doc);
@@ -936,8 +939,19 @@ export function runSovereignLocalAssistant(params: {
     normPrompt.includes('تتبع') ||
     normPrompt.includes('رمز')
   ) {
+    const myStoreIds = new Set(
+      params.db.stores
+        .filter((s) => s.ownerId === params.actor.id)
+        .map((s) => s.id)
+    );
     const myOrders = params.db.orders
-      .filter((o) => o.customerId === params.actor.id || o.driverId === params.actor.id)
+      .filter(
+        (o) =>
+          o.customerId === params.actor.id ||
+          o.driverId === params.actor.id ||
+          o.sellerUserId === params.actor.id ||
+          myStoreIds.has(o.storeId)
+      )
       .slice(-3)
       .reverse();
     const orderLines =
@@ -1226,3 +1240,70 @@ export function evaluateSovereignModelAccuracy(params: {
 
   return computeEvaluationSummary(results);
 }
+
+export interface SovereignLocalRiskResult {
+  suspiciousActivity: boolean;
+  recommendedAction: 'approve' | 'hold_for_review' | 'escalate';
+  riskScore: 0 | 1 | 2 | 3;
+  reasonsAr: string[];
+}
+
+export function evaluateSovereignRiskLocal(
+  rawText: string,
+  contextKind = 'order'
+): SovereignLocalRiskResult {
+  const norm = normalizeArabicText(rawText);
+  const digits = normalizeArabicDigits(rawText);
+  const reasonsAr: string[] = [];
+  let points = 0;
+
+  if (
+    /(?:احتيال|نصب|مزور|تزوير|وهمي|مكرر|حواله\s*غير\s*مطابق|تلاعب|اختراق|تهديد|سلاح|مخدرات|اباحي|غسيل)/i.test(
+      norm
+    )
+  ) {
+    points += 3;
+    reasonsAr.push('رصد مؤشرات أو عبارات عالية المخاطر أو مخالفة للسياسات.');
+  }
+  if (/(?:تحويل\s*خارج|واتساب\s*فقط|تلقرام\s*فقط|خارج\s*المنص|لا\s*تستخدم\s*الضمان|bit\.ly|tinyurl|t\.me\/)/i.test(digits)) {
+    points += 2;
+    reasonsAr.push('محاولة توجيه الدفع أو التواصل خارج ضمان المنصة.');
+  }
+  if (/(?:نزاع|شكوي|شكوى|لم\s*يصل|مختلف|ناقص|مكسور|تالف|رفض\s*الاستلام)/i.test(norm)) {
+    points += 1;
+    reasonsAr.push('يوجد بلاغ نزاع أو إشكال تسليم يتطلب مراجعة الضمان.');
+  }
+  const priceMatch = /(?:السعر|سعر|مبلغ|بقيمه|بقيمة|price|amount)\s*[:=]?\s*(\d+(?:\.\d+)?)/i.exec(digits);
+  if (priceMatch) {
+    const val = Number(priceMatch[1]);
+    if (Number.isFinite(val) && val > 0 && val < 50 && (contextKind === 'listing' || contextKind === 'product' || contextKind === 'haraj')) {
+      points += 2;
+      reasonsAr.push('سعر رمزي مشبوه أقل من 50 ر.ي يتطلب تحققاً يدوياً.');
+    } else if (Number.isFinite(val) && val >= 500_000) {
+      points += 1;
+      reasonsAr.push('عملية ذات قيمة مرتفعة يُنصح بمطابقة المرجع المالي لها قبل الاعتماد.');
+    }
+  }
+  if (/(?:1234|0000|1111|test|تجرب)/i.test(digits) && /(?:مرجع|حواله|اشعار|ref)/i.test(norm)) {
+    points += 2;
+    reasonsAr.push('رقم مرجع حوالة ضعيف أو يبدو تجريبياً.');
+  }
+
+  const riskScore: 0 | 1 | 2 | 3 =
+    points >= 4 ? 3 : points >= 2 ? 2 : points === 1 ? 1 : 0;
+  const recommendedAction: 'approve' | 'hold_for_review' | 'escalate' =
+    riskScore >= 3 ? 'escalate' : riskScore >= 1 ? 'hold_for_review' : 'approve';
+  const suspiciousActivity = riskScore >= 2;
+
+  if (reasonsAr.length === 0) {
+    reasonsAr.push('لم تُرصد مؤشرات احتيال أو تلاعب ظاهرة؛ العملية تبدو اعتيادية.');
+  }
+
+  return {
+    suspiciousActivity,
+    recommendedAction,
+    riskScore,
+    reasonsAr,
+  };
+}
+

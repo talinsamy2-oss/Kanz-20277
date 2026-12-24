@@ -34,12 +34,15 @@ import type {
 import {
   STORE_STAFF_ROLE_LABELS,
   computeStoreFinancialSummary,
+  computeTrialBalance,
   evaluateOfferEffectiveStatus,
   generateOperationId,
   hasStorePermission,
 } from '../../utils/businessEngine';
 import { formatYER } from '../../utils/commissionEngine';
 import { buildFinancialReportPdfSpec, type PdfDocumentSpec } from '../../utils/pdfExport';
+import { computeUnifiedMerchantAccountingSummary } from '../../utils/merchantStorefrontHelpers';
+import { UnifiedAccountingBridge } from '../merchant/UnifiedAccountingBridge';
 import type {
   AccessibleBusinessStore,
   BusinessTabId,
@@ -138,6 +141,10 @@ interface WaslaBusinessViewProps {
   stores: StoreVendor[];
   governorates: YemenGovernorate[];
   config: CommissionConfig;
+  initialTab?: BusinessTabId;
+  preferredStoreId?: string;
+  embedded?: boolean;
+  onOpenMerchantStorefront?: () => void;
   onCreateCategory?: (payload: {
     name: string;
     parentId: string | null;
@@ -157,6 +164,10 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
   stores,
   governorates,
   config,
+  initialTab,
+  preferredStoreId,
+  embedded = false,
+  onOpenMerchantStorefront,
   onCreateCategory,
   onRefreshPlatformState,
   onInspectOrder,
@@ -164,12 +175,16 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
   const [accessibleStores, setAccessibleStores] = useState<
     AccessibleBusinessStore[]
   >([]);
-  const [selectedStoreId, setSelectedStoreId] = useState<string>('');
+  const [selectedStoreId, setSelectedStoreId] = useState<string>(
+    preferredStoreId || ''
+  );
   const [workspace, setWorkspace] = useState<StoreWorkspaceData | null>(null);
   const [loadingStores, setLoadingStores] = useState(true);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const [activeTab, setActiveTab] = useState<BusinessTabId>('overview');
+  const [activeTab, setActiveTab] = useState<BusinessTabId>(
+    initialTab || 'overview'
+  );
   const [invoiceComposePreset, setInvoiceComposePreset] = useState<
     'sale' | 'purchase' | null
   >(null);
@@ -225,11 +240,14 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
       );
       const list = data.stores || [];
       setAccessibleStores(list);
-      setSelectedStoreId((prev) =>
-        prev && list.some((s) => s.store.id === prev)
+      setSelectedStoreId((prev) => {
+        if (preferredStoreId && list.some((s) => s.store.id === preferredStoreId)) {
+          return preferredStoreId;
+        }
+        return prev && list.some((s) => s.store.id === prev)
           ? prev
-          : list[0]?.store.id || ''
-      );
+          : list[0]?.store.id || '';
+      });
     } catch (err) {
       setLoadError(
         err instanceof Error ? err.message : 'تعذر تحميل المتاجر المصرح بها.'
@@ -237,7 +255,7 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
     } finally {
       setLoadingStores(false);
     }
-  }, [apiRequest]);
+  }, [apiRequest, preferredStoreId]);
 
   const loadWorkspace = useCallback(
     async (storeId: string) => {
@@ -289,6 +307,22 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
   useEffect(() => {
     void loadAccessibleStores();
   }, [loadAccessibleStores]);
+
+  useEffect(() => {
+    if (
+      preferredStoreId &&
+      accessibleStores.some((s) => s.store.id === preferredStoreId) &&
+      selectedStoreId !== preferredStoreId
+    ) {
+      setSelectedStoreId(preferredStoreId);
+    }
+  }, [preferredStoreId, accessibleStores, selectedStoreId]);
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
 
   useEffect(() => {
     if (selectedStoreId) {
@@ -545,6 +579,33 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
       return evaluateOfferEffectiveStatus(o, p) === 'active';
     });
 
+    const financialSummary = computeStoreFinancialSummary({
+      store: workspace.store,
+      invoices: workspace.invoices,
+      expenses: workspace.expenses,
+      platformOrders: workspace.platformOrders,
+      products: workspace.products,
+      contacts: workspace.contacts,
+    });
+    const trialBalance = computeTrialBalance(
+      workspace.accounts,
+      workspace.accountEntries
+    );
+    const unifiedAccounting = computeUnifiedMerchantAccountingSummary({
+      store: workspace.store,
+      products: workspace.products,
+      orders: workspace.platformOrders,
+      ownerWalletBalance: currentUser.walletBalance,
+      storeFinancialSummary: financialSummary,
+      trialBalance: trialBalance
+        ? {
+            totalDebit: trialBalance.totalDebits,
+            totalCredit: trialBalance.totalCredits,
+            isBalanced: trialBalance.isBalanced,
+          }
+        : null,
+    });
+
     return {
       directSales,
       platformSalesNet,
@@ -554,8 +615,9 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
       dueInvoices,
       dueAmountTotal,
       activeOffersCount: activeOffers.length,
+      unifiedAccounting,
     };
-  }, [workspace]);
+  }, [workspace, currentUser.walletBalance]);
 
   const showToastSuccess = useCallback((msg: string) => {
     setErrorToast('');
@@ -602,82 +664,131 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
   }
 
   return (
-    <div className="max-w-[1320px] mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5">
-      {/* Header Strip */}
-      <header className="bg-[#121619] text-white rounded-2xl p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[#D4A459] font-semibold">
-            <Briefcase className="w-4 h-4" />
-            <span>كنز أعمال · نظام التاجر وإدارة المتجر المتكامل</span>
-            {workspace && (
-              <span className="px-2 py-0.5 bg-white/10 text-white rounded-md">
-                {workspace.storeRole === 'platform_admin'
-                  ? 'صلاحية مدير المنصة'
-                  : STORE_STAFF_ROLE_LABELS[workspace.storeRole]}
-              </span>
-            )}
-          </div>
-          <h1 className="text-xl sm:text-2xl font-bold">
-            {workspace?.store.name || 'متجرك في كنز أعمال'}
-          </h1>
-          <p className="text-xs text-[#CBD5E1]">
-            {workspace?.store.governorate} · {workspace?.store.district} ·
-            مخزون موحد مع المتجر العام وطلبات الجملة
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          {accessibleStores.length > 1 && (
-            <div className="min-w-[200px]">
-              <label htmlFor="wb-store-select" className="sr-only">
-                اختر المتجر النشط
-              </label>
-              <select
-                id="wb-store-select"
-                value={selectedStoreId}
-                onChange={(e) => {
-                  setSelectedStoreId(e.target.value);
-                  setActiveTab('overview');
-                }}
-                className="w-full min-h-[44px] px-3 py-2 text-xs sm:text-sm bg-[#1E2429] text-white border border-white/20 rounded-xl"
-              >
-                {accessibleStores.map((entry) => (
-                  <option key={entry.store.id} value={entry.store.id}>
-                    {entry.store.name} ({entry.store.governorate})
-                  </option>
-                ))}
-              </select>
+    <div
+      className={
+        embedded
+          ? 'space-y-4'
+          : 'max-w-[1320px] mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5'
+      }
+    >
+      {/* Header Strip (full dark banner in standalone mode, compact toolbar when embedded inside MerchantPortalView) */}
+      {!embedded ? (
+        <header className="bg-[#1C1917] text-white rounded-2xl p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border border-[#342F2A]">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#D4AF5A] font-semibold">
+              <Briefcase className="w-4 h-4" />
+              <span>كنز أعمال · النظام المحاسبي وإدارة المتجر المتكامل</span>
+              {workspace && (
+                <span className="px-2 py-0.5 bg-white/10 text-white rounded-md">
+                  {workspace.storeRole === 'platform_admin'
+                    ? 'صلاحية مدير المنصة'
+                    : STORE_STAFF_ROLE_LABELS[workspace.storeRole]}
+                </span>
+              )}
             </div>
-          )}
+            <h1 className="text-xl sm:text-2xl font-bold">
+              {workspace?.store.name || 'متجرك في كنز أعمال'}
+            </h1>
+            <p className="text-xs text-[#D6CEC2]">
+              {workspace?.store.governorate} · {workspace?.store.district} ·
+              مخزون موحد مع المتجر العام وطلبات الجملة
+            </p>
+          </div>
 
-          <span
-            className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-xl text-xs font-semibold ${
-              isOnline
-                ? 'bg-[#0E7C5B]/25 text-[#A7F3D0] border border-[#0E7C5B]/50'
-                : 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
-            }`}
-          >
-            {isOnline ? (
-              <Wifi className="w-4 h-4" />
-            ) : (
-              <WifiOff className="w-4 h-4" />
+          <div className="flex flex-wrap items-center gap-2.5">
+            {onOpenMerchantStorefront && (
+              <button
+                type="button"
+                onClick={onOpenMerchantStorefront}
+                className="min-h-[44px] px-4 py-2 bg-[#C8A24D] hover:bg-[#B89038] text-[#171614] rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span>واجهة متجر التاجر</span>
+              </button>
             )}
-            <span>{isOnline ? 'متصل بالخادم' : 'وضع عدم الاتصال'}</span>
-          </span>
 
-          <button
-            type="button"
-            onClick={() => void refreshAll()}
-            disabled={loadingWorkspace}
-            className="min-h-[44px] px-3.5 py-2 bg-white/10 hover:bg-white/15 border border-white/20 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <RefreshCw
-              className={`w-4 h-4 ${loadingWorkspace ? 'animate-spin' : ''}`}
-            />
-            <span>تحديث</span>
-          </button>
+            {accessibleStores.length > 1 && (
+              <div className="min-w-[200px]">
+                <label htmlFor="wb-store-select" className="sr-only">
+                  اختر المتجر النشط
+                </label>
+                <select
+                  id="wb-store-select"
+                  value={selectedStoreId}
+                  onChange={(e) => {
+                    setSelectedStoreId(e.target.value);
+                    setActiveTab('overview');
+                  }}
+                  className="w-full min-h-[44px] px-3 py-2 text-xs sm:text-sm bg-[#2A2622] text-white border border-white/20 rounded-xl"
+                >
+                  {accessibleStores.map((entry) => (
+                    <option key={entry.store.id} value={entry.store.id}>
+                      {entry.store.name} ({entry.store.governorate})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-xl text-xs font-semibold ${
+                isOnline
+                  ? 'bg-[#0E7C5B]/25 text-[#A7F3D0] border border-[#0E7C5B]/50'
+                  : 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+              }`}
+            >
+              {isOnline ? (
+                <Wifi className="w-4 h-4" />
+              ) : (
+                <WifiOff className="w-4 h-4" />
+              )}
+              <span>{isOnline ? 'متصل بالخادم' : 'وضع عدم الاتصال'}</span>
+            </span>
+
+            <button
+              type="button"
+              onClick={() => void refreshAll()}
+              disabled={loadingWorkspace}
+              className="min-h-[44px] px-3.5 py-2 bg-white/10 hover:bg-white/15 border border-white/20 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${loadingWorkspace ? 'animate-spin' : ''}`}
+              />
+              <span>تحديث</span>
+            </button>
+          </div>
+        </header>
+      ) : (
+        <div className="bg-[#FAF6EE] border border-[#E5DEC9] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 text-xs font-bold text-[#1C1917]">
+            <Briefcase className="w-4 h-4 text-[#0E7C5B]" />
+            <span>نظام كنز أعمال المحاسبي ونقاط البيع — {workspace?.store.name}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                isOnline
+                  ? 'bg-[#E6F4EF] text-[#065F46]'
+                  : 'bg-amber-100 text-amber-900'
+              }`}
+            >
+              {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+              <span>{isOnline ? 'مزامنة مباشرة' : 'عمل محلي'}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void refreshAll()}
+              disabled={loadingWorkspace}
+              className="min-h-[36px] px-3 bg-white hover:bg-[#F3ECE1] border border-[#D8CDB8] rounded-xl text-xs font-bold text-[#1C1917] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loadingWorkspace ? 'animate-spin' : ''}`}
+              />
+              <span>مزامنة الأرصدة</span>
+            </button>
+          </div>
         </div>
-      </header>
+      )}
 
       {/* Offline / Pending Sync Queue Banner */}
       {storePendingOps.length > 0 && (
@@ -818,6 +929,19 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
       {/* Tab Content */}
       {workspace && activeTab === 'overview' && overviewStats && (
         <div className="space-y-5">
+          {/* Unified Accounting Bridge connecting Storefront & Kanz Business Ledger */}
+          <UnifiedAccountingBridge
+            storeName={workspace.store.name}
+            summary={overviewStats.unifiedAccounting}
+            formatPrice={formatYER}
+            onJumpToBusinessTab={(tab, preset) => {
+              if (tab === 'invoices' && preset) {
+                setInvoiceComposePreset(preset);
+              }
+              setActiveTab(tab);
+            }}
+          />
+
           {/* 5 Mandatory Quick Actions + Manager Panel Shortcut */}
           <section
             aria-label="الإجراءات السريعة"

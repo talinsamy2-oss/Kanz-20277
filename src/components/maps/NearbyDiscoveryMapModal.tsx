@@ -286,6 +286,18 @@ export const NearbyDiscoveryMapModal: React.FC<NearbyDiscoveryMapModalProps> = (
   }, [isOpen, defaultFilter]);
 
   useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
+  }, [isOpen, onClose]);
+
+  useEffect(() => {
     if (initialUserLocation && isValidLatLng(initialUserLocation.lat, initialUserLocation.lng)) {
       setOrigin(initialUserLocation);
     }
@@ -341,6 +353,9 @@ export const NearbyDiscoveryMapModal: React.FC<NearbyDiscoveryMapModalProps> = (
   return (
     <div
       dir="rtl"
+      role="dialog"
+      aria-modal="true"
+      aria-label="البحث عن القريب منك عبر الخريطة والموقع"
       className="fixed inset-0 z-[90] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
       onClick={onClose}
     >

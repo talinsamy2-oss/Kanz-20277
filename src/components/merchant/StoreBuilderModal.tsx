@@ -33,7 +33,11 @@ import {
 } from '../../utils/storeThemeEngine';
 import { getMainCategories, getSubCategories } from '../../utils/categoryEngine';
 import { formatYER } from '../../utils/commissionEngine';
-import { compressImageToDataUrl } from '../../utils/imageHelpers';
+import {
+  compressImageToDataUrl,
+  uploadMediaDataUrlToServer,
+} from '../../utils/imageHelpers';
+import { getAuthBearerHeaders } from '../../services/localAppStorage';
 
 export interface CreateStoreSubmitPayload {
   name: string;
@@ -174,8 +178,13 @@ export const StoreBuilderModal: React.FC<StoreBuilderModalProps> = ({
     setErrorMsg('');
     try {
       const dataUrl = await compressImageToDataUrl(file, 1024, 0.8);
-      if (target === 'logo') setImage(dataUrl);
-      else setCoverImage(dataUrl);
+      const uploadRes = await uploadMediaDataUrlToServer(
+        dataUrl,
+        getAuthBearerHeaders() as HeadersInit
+      );
+      const finalUrl = uploadRes.url || dataUrl;
+      if (target === 'logo') setImage(finalUrl);
+      else setCoverImage(finalUrl);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'تعذر قراءة الصورة المختارة.'

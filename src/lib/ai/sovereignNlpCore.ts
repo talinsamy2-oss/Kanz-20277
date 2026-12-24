@@ -141,8 +141,8 @@ const ARABIC_SYNONYM_GROUPS: string[][] = [
   ['صوت', 'نطق', 'لهجه', 'لهجات', 'نبره', 'lahgtna', 'omnivoice', 'معايره', 'شخصيه', 'شخصيات', 'رجل', 'فتاه', 'نسائي', 'رجالي'],
   ['سيادي', 'تدريب', 'قاعده', 'قواعد', 'معلومات', 'بيانات', 'تعليم', 'مختبر', 'تطوير'],
   ['محافظات', 'محافظه', 'صنعاء', 'عدن', 'تعز', 'حضرموت', 'المكلا', 'اب', 'الحديده', 'ذمار', 'مارب', 'شحن', 'توصيل', 'نقل'],
-  ['ضمان', 'وسيط', 'اسكرو', 'escrow', 'فحص', 'صندوق', 'استرجاع', 'نزاع', 'حمايه'],
-  ['محفظه', 'جيب', 'جوالي', 'فلوسك', 'ون كاش', 'كريمي', 'دفع', 'سداد', 'شحن رصيد'],
+  ['ضمان', 'وسيط', 'اسكرو', 'escrow', 'فحص', 'صندوق', 'استرجاع', 'استرداد', 'مرتجع', 'نزاع', 'تجميد', 'حمايه'],
+  ['محفظه', 'جيب', 'جوالي', 'فلوسك', 'ون كاش', 'كريمي', 'سبأ كاش', 'دفع', 'سداد', 'شحن رصيد', 'qr', 'رمز دفع', 'حواله'],
   ['فاتوره', 'فواتير', 'باركود', 'كاشير', 'pos', 'ذمم', 'اجل', 'مصروفات', 'مشتريات'],
   ['عموله', 'عمولات', 'ضريبه', 'رسوم', 'اعدادات'],
   ['حرفي', 'مهني', 'فني', 'صيانه', 'طاقه', 'شمسيه', 'كهرباء', 'سباكه', 'تكييف', 'عرض سعر', 'معاينه'],
@@ -380,37 +380,86 @@ export function evaluateSafeArithmetic(text: string): {
 } {
   const norm = normalizeArabicDigits(text)
     .replace(/×/g, '*')
-    .replace(/÷/g, '/');
+    .replace(/÷/g, '/')
+    .replace(/٪/g, '%');
+
+  // Arabic percentage, discount, commission & markup expressions
+  // e.g. "خصم 15% من 20000", "زيادة 10% على 50000", "كم 5% من 30000"
+  const pctMatch =
+    /(خصم|تخفيض|زيادة|زياده|اضافه|إضافة|عمولة|عموله|نسبة|نسبه|ضريبة|ضريبه)?\s*(\d+(?:\.\d+)?)\s*%\s*(?:من|على|علي)\s*(\d+(?:\.\d+)?)/i.exec(
+      norm
+    );
+  if (pctMatch) {
+    const keyword = (pctMatch[1] || '').trim();
+    const pct = Number(pctMatch[2]);
+    const base = Number(pctMatch[3]);
+    if (Number.isFinite(pct) && Number.isFinite(base) && pct >= 0 && pct <= 1000 && base >= 0) {
+      const part = (base * pct) / 100;
+      if (/خصم|تخفيض/.test(keyword)) {
+        return {
+          matched: true,
+          expression: `${base} - ${pct}% (${Number(part.toFixed(2))})`,
+          result: Number((base - part).toFixed(2)),
+        };
+      }
+      if (/زيادة|زياده|اضافه|إضافة|ضريبة|ضريبه/.test(keyword)) {
+        return {
+          matched: true,
+          expression: `${base} + ${pct}% (${Number(part.toFixed(2))})`,
+          result: Number((base + part).toFixed(2)),
+        };
+      }
+      return {
+        matched: true,
+        expression: `${pct}% × ${base}`,
+        result: Number(part.toFixed(2)),
+      };
+    }
+  }
+
+  // Extract binary/ternary/chained arithmetic expression with real precedence (* / before + -)
   const match =
-    /(?:^|[^\d.])(\d+(?:\.\d+)?)\s*([+\-*/])\s*(\d+(?:\.\d+)?)(?:\s*([+\-*/])\s*(\d+(?:\.\d+)?))?(?:[^\d.]|$)/.exec(
+    /(?:^|[^\d.])(\d+(?:\.\d+)?(?:\s*[+\-*/]\s*\d+(?:\.\d+)?){1,5})(?:[^\d.]|$)/.exec(
       norm
     );
   if (!match) return { matched: false };
 
-  const a = Number(match[1]);
-  const op1 = match[2];
-  const b = Number(match[3]);
-  const applyOp = (x: number, op: string, y: number): number | null => {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-    if (op === '+') return x + y;
-    if (op === '-') return x - y;
-    if (op === '*') return x * y;
-    if (op === '/') return y === 0 ? null : x / y;
-    return null;
-  };
-
-  let acc = applyOp(a, op1, b);
-  let expr = `${a} ${op1} ${b}`;
-  if (acc !== null && match[4] && match[5]) {
-    const op2 = match[4];
-    const c = Number(match[5]);
-    acc = applyOp(acc, op2, c);
-    expr = `${expr} ${op2} ${c}`;
+  const exprRaw = match[1].trim();
+  const tokens = exprRaw.match(/\d+(?:\.\d+)?|[+\-*/]/g);
+  if (!tokens || tokens.length < 3 || tokens.length % 2 === 0) {
+    return { matched: false };
   }
-  if (acc === null || !Number.isFinite(acc)) return { matched: false };
+
+  // First pass: resolve * and /
+  const pass1: Array<number | string> = [Number(tokens[0])];
+  if (!Number.isFinite(pass1[0] as number)) return { matched: false };
+  for (let i = 1; i < tokens.length; i += 2) {
+    const op = tokens[i];
+    const rhs = Number(tokens[i + 1]);
+    if (!Number.isFinite(rhs)) return { matched: false };
+    if (op === '*' || op === '/') {
+      const lhs = pass1.pop() as number;
+      if (op === '/' && rhs === 0) return { matched: false };
+      const val = op === '*' ? lhs * rhs : lhs / rhs;
+      if (!Number.isFinite(val)) return { matched: false };
+      pass1.push(val);
+    } else {
+      pass1.push(op, rhs);
+    }
+  }
+
+  // Second pass: resolve + and -
+  let acc = pass1[0] as number;
+  for (let i = 1; i < pass1.length; i += 2) {
+    const op = pass1[i];
+    const rhs = pass1[i + 1] as number;
+    acc = op === '+' ? acc + rhs : acc - rhs;
+    if (!Number.isFinite(acc)) return { matched: false };
+  }
+
   return {
     matched: true,
-    expression: expr,
+    expression: exprRaw.replace(/\s+/g, ' '),
     result: Number(acc.toFixed(2)),
   };
 }

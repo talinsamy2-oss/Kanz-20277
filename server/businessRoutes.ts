@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type express from 'express';
 import type {
   BusinessAuditEntry,
@@ -63,6 +64,7 @@ import { normalizeBarcode, upsertBarcodeCatalogItem } from '../src/utils/catalog
 import { getDefaultPermissionsForRole } from '../src/utils/permissions';
 import { sanitizeWhatsAppGroupUrl } from '../src/utils/whatsappCatalogImport';
 import { hashPassword, validateStrongPassword } from './security';
+import { externalizeMediaFieldToDisk } from './externalDbMediaGuard';
 
 export interface BusinessRouteDeps {
   app: express.Express;
@@ -75,6 +77,7 @@ export interface BusinessRouteDeps {
   ) => PlatformUser | null;
   sanitizeUser: (u: PlatformUser) => PlatformUser;
   dispatchNotification?: (input: DispatchNotificationInput) => RealtimeNotification[];
+  mediaDir?: string;
 }
 
 export function ensureStoreBusinessDefaults(
@@ -146,6 +149,9 @@ export function getAccessibleBusinessStores(
 
 export function registerBusinessRoutes(deps: BusinessRouteDeps) {
   const { app, db, withDbLock, saveDb, requireActiveActor, sanitizeUser } = deps;
+  const resolvedMediaDir = path.resolve(
+    deps.mediaDir || path.resolve(process.cwd(), 'data', 'generated-media')
+  );
 
   function resolveStoreAccess(
     req: express.Request,
@@ -868,6 +874,25 @@ export function registerBusinessRoutes(deps: BusinessRouteDeps) {
             }))
         : undefined;
 
+      const externalizedProductImage =
+        typeof image === 'string' && image.trim().length > 0
+          ? externalizeMediaFieldToDisk(image, resolvedMediaDir, 'image')
+          : undefined;
+      const externalizedProductVideo =
+        typeof videoUrl === 'string' && videoUrl.trim().length > 0
+          ? externalizeMediaFieldToDisk(videoUrl, resolvedMediaDir, 'video')
+          : undefined;
+      const rawBodyObj = (req.body || {}) as {
+        variants?: unknown;
+        sortOrder?: unknown;
+        isFeatured?: unknown;
+      };
+      const existingStoreProds = db.products.filter((p) => p.storeId === store.id);
+      const nextSortOrder =
+        typeof rawBodyObj.sortOrder === 'number' && Number.isFinite(rawBodyObj.sortOrder)
+          ? Math.max(0, Math.round(rawBodyObj.sortOrder))
+          : existingStoreProds.length + 1;
+
       const product: ProductItem = {
         id: `prod-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         storeId: store.id,
@@ -884,9 +909,17 @@ export function registerBusinessRoutes(deps: BusinessRouteDeps) {
         baseUnit: cleanBaseUnit,
         unitConversions: cleanConversions,
         variants: (() => {
-          const rawVariants = (req.body as { variants?: unknown })?.variants;
+          const rawVariants = rawBodyObj.variants;
           if (!Array.isArray(rawVariants)) return undefined;
-          const normalized = normalizeProductVariants(rawVariants, Math.round(Number(price)));
+          const normalized = normalizeProductVariants(rawVariants, Math.round(Number(price))).map(
+            (v) => ({
+              ...v,
+              image: v.image
+                ? externalizeMediaFieldToDisk(v.image, resolvedMediaDir, 'image') ||
+                  v.image
+                : undefined,
+            })
+          );
           return normalized.length > 0 ? normalized : undefined;
         })(),
         stockQty: cleanTrack ? openingQty : 0,
@@ -897,11 +930,10 @@ export function registerBusinessRoutes(deps: BusinessRouteDeps) {
         subCategory: hydratedCat.subCategory,
         categoryId: hydratedCat.categoryId,
         subCategoryId: hydratedCat.subCategoryId,
-        image: (image && image.trim()) || store.image,
-        videoUrl:
-          typeof videoUrl === 'string' && videoUrl.trim().length > 0
-            ? videoUrl.trim()
-            : undefined,
+        image: externalizedProductImage || store.image,
+        videoUrl: externalizedProductVideo,
+        sortOrder: nextSortOrder,
+        isFeatured: Boolean(rawBodyObj.isFeatured),
         inStock: !cleanTrack || allowNeg || openingQty > 0,
         isService: store.vendorType === 'craftsman',
       };
@@ -1060,7 +1092,15 @@ export function registerBusinessRoutes(deps: BusinessRouteDeps) {
           }));
       }
       if (variants !== undefined) {
-        const normalized = normalizeProductVariants(variants, product.price);
+        const normalized = normalizeProductVariants(variants, product.price).map(
+          (v) => ({
+            ...v,
+            image: v.image
+              ? externalizeMediaFieldToDisk(v.image, resolvedMediaDir, 'image') ||
+                v.image
+              : undefined,
+          })
+        );
         product.variants = normalized.length > 0 ? normalized : undefined;
       }
       if (typeof minStock === 'number' && minStock >= 0) {
@@ -1068,16 +1108,24 @@ export function registerBusinessRoutes(deps: BusinessRouteDeps) {
       }
       if (supplierId !== undefined) product.supplierId = supplierId || undefined;
       if (image !== undefined) {
-        product.image =
+        const extImg =
           typeof image === 'string' && image.trim().length > 0
-            ? image.trim()
-            : store.image;
+            ? externalizeMediaFieldToDisk(image, resolvedMediaDir, 'image')
+            : undefined;
+        product.image = extImg || store.image;
       }
       if (videoUrl !== undefined) {
         product.videoUrl =
           typeof videoUrl === 'string' && videoUrl.trim().length > 0
-            ? videoUrl.trim()
+            ? externalizeMediaFieldToDisk(videoUrl, resolvedMediaDir, 'video')
             : undefined;
+      }
+      const patchExtra = req.body as Partial<ProductItem>;
+      if (typeof patchExtra.sortOrder === 'number' && Number.isFinite(patchExtra.sortOrder)) {
+        product.sortOrder = Math.max(0, Math.round(patchExtra.sortOrder));
+      }
+      if (typeof patchExtra.isFeatured === 'boolean') {
+        product.isFeatured = patchExtra.isFeatured;
       }
       if (categoryId !== undefined || subCategoryId !== undefined) {
         const hydrated = hydrateItemCategories(db.categories, {

@@ -73,6 +73,10 @@ interface BentoEngagementHubProps {
   formatPrice?: (amountYer: number) => string;
   gridColumns?: 3 | 4;
   todayPick?: TodayPickConfig;
+  requestedTab?: {
+    tab: 'recommended' | 'following' | 'deals' | 'recent';
+    seq: number;
+  };
 }
 
 interface MissionItem {
@@ -143,10 +147,17 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
   formatPrice = defaultFormatPrice,
   gridColumns = 4,
   todayPick,
+  requestedTab,
 }) => {
   const [feed, setFeed] = useState<EngagementFeedResponse | null>(null);
   const [feedLoading, setFeedLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'recommended' | 'following' | 'deals' | 'recent'>('recommended');
+
+  useEffect(() => {
+    if (requestedTab?.tab) {
+      setActiveTab(requestedTab.tab);
+    }
+  }, [requestedTab?.seq, requestedTab?.tab]);
   const [activeStoryIndex, setActiveStoryIndex] = useState<number | null>(null);
   const [missionsOpen, setMissionsOpen] = useState(false);
   const [collectionsOpen, setCollectionsOpen] = useState(false);

@@ -565,6 +565,8 @@ export interface ProductItem {
   isService?: boolean;
   estimatedDurationMinutes?: number;
   warrantyIncluded?: boolean;
+  sortOrder?: number;
+  isFeatured?: boolean;
   moderationStatus?: ModerationStatus;
   moderationReason?: string;
   moderationFlags?: string[];
@@ -1522,6 +1524,7 @@ export interface PlatformDocumentDispatch {
   storeId?: string;
   orderId?: string;
   totalAmount?: number;
+  fileDataUrl?: string;
   summaryText: string;
   sentByUserId: string;
   sentByName: string;
@@ -1662,6 +1665,7 @@ export interface HarajListing {
   district: string;
   address?: string;
   images: string[];
+  videoUrl?: string;
   suggestedVehicle: TransportVehicleType;
   status: HarajListingStatus;
   escrowOrderId?: string;

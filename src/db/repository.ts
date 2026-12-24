@@ -904,6 +904,8 @@ function extractModerationMeta(snapshot: SqlPlatformSnapshot) {
       (p.reportsCount && p.reportsCount > 0) ||
       p.moderatedAt ||
       p.moderatedByName ||
+      typeof p.sortOrder === 'number' ||
+      typeof p.isFeatured === 'boolean' ||
       p.createdAt ||
       p.updatedAt
     ) {
@@ -914,6 +916,8 @@ function extractModerationMeta(snapshot: SqlPlatformSnapshot) {
         ...(p.reportsCount ? { reportsCount: p.reportsCount } : {}),
         ...(p.moderatedAt ? { moderatedAt: p.moderatedAt } : {}),
         ...(p.moderatedByName ? { moderatedByName: p.moderatedByName } : {}),
+        ...(typeof p.sortOrder === 'number' ? { sortOrder: p.sortOrder } : {}),
+        ...(typeof p.isFeatured === 'boolean' ? { isFeatured: p.isFeatured } : {}),
         ...(p.createdAt ? { createdAt: p.createdAt } : {}),
         ...(p.updatedAt ? { updatedAt: p.updatedAt } : {}),
       };

@@ -34,11 +34,6 @@ import {
 import { lookupBarcodeInCatalog, normalizeBarcode } from '../../utils/catalogBarcode';
 import { formatYER } from '../../utils/commissionEngine';
 import { getMainCategories, getSubCategories } from '../../utils/categoryEngine';
-import {
-  compressImageToDataUrl,
-  extractYouTubeEmbedUrl,
-  readVideoToDataUrl,
-} from '../../utils/imageHelpers';
 import { buildInventoryReportPdfSpec, type PdfDocumentSpec } from '../../utils/pdfExport';
 import { BarcodeCameraModal } from '../BarcodeCameraModal';
 import { DocumentExportModal } from './DocumentExportModal';

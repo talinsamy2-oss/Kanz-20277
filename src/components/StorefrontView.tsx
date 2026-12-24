@@ -40,8 +40,16 @@ import {
   Box,
   Navigation,
   Package,
+  Percent,
 } from 'lucide-react';
+import {
+  LUXURY_HERO_BANNER_IMG,
+  LuxuryHeroCarousel,
+  StorefrontTrustStrip,
+  type LuxuryHeroSlide,
+} from './storefront/KanzLuxuryChrome';
 import { formatCategoryLabel, formatStoreName } from '../utils/arabicTextHelper';
+import { sortStorefrontProducts } from '../utils/merchantStorefrontHelpers';
 import {
   formatVariantCountLabel,
   getProductDisplayPriceRange,
@@ -204,6 +212,8 @@ interface StorefrontViewProps {
   publishedOffers?: BusinessOffer[];
   orders: PlatformOrder[];
   transactions?: WalletTransaction[];
+  harajCount?: number;
+  realEstateCount?: number;
   governorates: YemenGovernorate[];
   config: CommissionConfig;
   currentUser: PlatformUser | null;
@@ -305,6 +315,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   publishedOffers = [],
   orders,
   transactions = [],
+  harajCount = 0,
+  realEstateCount = 0,
   governorates,
   config,
   currentUser,
@@ -384,6 +396,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const [selectedSubCategoryId, setSelectedSubCategoryId] =
     useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showAllCuratedProducts, setShowAllCuratedProducts] = useState(false);
+  const [hubTabRequest, setHubTabRequest] = useState<
+    { tab: 'recommended' | 'following' | 'deals' | 'recent'; seq: number } | undefined
+  >(undefined);
   const [nearbyMapOpen, setNearbyMapOpen] = useState(false);
   const [nearbyHealthcare, setNearbyHealthcare] = useState<HealthcareFacility[]>([]);
   const [userGeoPoint, setUserGeoPoint] = useState<GeoPoint | null>(null);
@@ -934,12 +950,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const handleSelectMainCategory = (catId: string) => {
     setSelectedMainCategoryId(catId);
     setSelectedSubCategoryId('all');
-    window.requestAnimationFrame(() => {
-      document.getElementById('storefront-stores-section')?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'start',
-      });
-    });
     if (activeStoreId) {
       const activeSt = storeById.get(activeStoreId);
       if (
@@ -1141,6 +1151,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       }
       return true;
     });
+
+    if (productSortMode === 'default') {
+      return sortStorefrontProducts(filtered);
+    }
 
     return [...filtered].sort((a, b) => {
       if (productSortMode === 'priceAsc') return a.price - b.price;
@@ -1853,14 +1867,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       id="categories-carousel-banner"
       data-testid="categories-carousel-banner"
       aria-label="شريط الأقسام والأنشطة الرئيسية"
-      className="relative overflow-hidden rounded-2xl bg-white border border-slate-200/90 shadow-xs p-3 sm:p-4"
+      className="relative py-1"
     >
-      <div className="mb-3 flex items-center justify-between gap-2" dir="rtl">
+      <div className="mb-2.5 sm:mb-3 flex items-center justify-between gap-2" dir="rtl">
         <div className="flex items-baseline gap-2 min-w-0">
-          <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+          <h3 className="text-sm sm:text-base font-extrabold text-[#1C1917] truncate">
             الأقسام والأنشطة الرئيسية
           </h3>
-          <span className="hidden sm:inline text-xs text-slate-500 tabular-nums whitespace-nowrap">
+          <span className="hidden sm:inline text-xs text-[#78716C] tabular-nums whitespace-nowrap">
             ({activeMainCategories.length} قسم)
           </span>
         </div>
@@ -1869,7 +1883,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             type="button"
             onClick={() => scrollCategories('right')}
             aria-label="التمرير إلى السابق"
-            className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 flex items-center justify-center hover:bg-slate-100 transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-full border border-[#E6DCCA] bg-[#FAF6EE] text-[#1C1917] flex items-center justify-center hover:bg-[#F1E8D8] transition-colors cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -1877,36 +1891,59 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             type="button"
             onClick={() => scrollCategories('left')}
             aria-label="التمرير إلى التالي"
-            className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 flex items-center justify-center hover:bg-slate-100 transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-full border border-[#E6DCCA] bg-[#FAF6EE] text-[#1C1917] flex items-center justify-center hover:bg-[#F1E8D8] transition-colors cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* Categories and Main Activities Strip */}
+      {/* Circular Photo Categories and Main Activities Strip */}
       <div
         ref={categoriesScrollRef}
         dir="rtl"
-        className="flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overscroll-x-contain scroll-px-1 snap-x snap-mandatory py-1 px-0.5 no-scrollbar"
+        className="overflow-x-auto overscroll-x-contain scroll-px-1 snap-x snap-mandatory py-1 px-0.5 no-scrollbar"
       >
-        {/* "All Categories" Card */}
+        <div className="flex items-start justify-center gap-3 sm:gap-5 w-max min-w-full">
+        {/* Exclusive Offers Circle */}
+        <button
+          type="button"
+          data-testid="storefront-exclusive-offers-btn"
+          onClick={() => {
+            setHubTabRequest({ tab: 'deals', seq: Date.now() });
+            document.getElementById('storefront-engagement-hub')?.scrollIntoView({ behavior: 'smooth' });
+          }}
+          className="group w-[72px] sm:w-[86px] shrink-0 snap-start flex flex-col items-center gap-1.5 text-center cursor-pointer"
+        >
+          <span className="w-[62px] h-[62px] sm:w-[74px] sm:h-[74px] rounded-full p-[3px] border border-[#E6DCCA] bg-white group-hover:border-[#C8A24D] transition-colors flex items-center justify-center">
+            <span className="w-full h-full rounded-full bg-gradient-to-br from-[#DFBE6A] to-[#C19A41] flex items-center justify-center text-[#FAF6EE] shadow-xs group-hover:scale-[1.04] transition-transform">
+              <Percent className="w-6 h-6 sm:w-7 sm:h-7 stroke-[2.4]" />
+            </span>
+          </span>
+          <span className="text-[11px] sm:text-xs font-bold text-[#1C1917] leading-tight line-clamp-2">
+            عروض حصرية
+          </span>
+        </button>
+
+        {/* "All Categories" Circle */}
         <button
           type="button"
           data-testid="carousel-cat-all"
           onClick={() => handleSelectMainCategory('all')}
           aria-pressed={selectedMainCategoryId === 'all'}
-          className={`group w-[112px] sm:w-[136px] lg:w-[148px] shrink-0 rounded-xl overflow-hidden snap-start cursor-pointer transition-all select-none flex flex-col items-stretch text-center border-2 ${
-            selectedMainCategoryId === 'all'
-              ? 'border-[#0E7C5B] bg-emerald-50 shadow-xs'
-              : 'border-slate-200/90 bg-white hover:border-[#0E7C5B]/50 hover:shadow-xs'
-          }`}
+          className="group w-[72px] sm:w-[86px] shrink-0 snap-start flex flex-col items-center gap-1.5 text-center cursor-pointer"
         >
-          <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100 shrink-0">
+          <span
+            className={`w-[62px] h-[62px] sm:w-[74px] sm:h-[74px] rounded-full p-[3px] transition-all flex items-center justify-center ${
+              selectedMainCategoryId === 'all'
+                ? 'border-2 border-[#C8A24D] bg-[#FAF6EE] ring-2 ring-[#C8A24D]/25'
+                : 'border border-[#E6DCCA] bg-white group-hover:border-[#C8A24D]'
+            }`}
+          >
             <img
               src={HERO_IMAGE_URL}
               alt=""
-              className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
+              className="w-full h-full rounded-full object-cover group-hover:scale-[1.05] transition-transform duration-300"
               loading="eager"
               onError={(e) => {
                 const target = e.currentTarget;
@@ -1916,21 +1953,19 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 }
               }}
             />
-          </div>
-          <div className="flex-1 min-h-[46px] px-2 py-2 flex items-center justify-center">
-            <span
-              className={`text-[12px] sm:text-[13px] font-bold leading-[1.35] line-clamp-2 ${
-                selectedMainCategoryId === 'all'
-                  ? 'text-[#065F46]'
-                  : 'text-slate-900'
-              }`}
-            >
-              كافة الأقسام
-            </span>
-          </div>
+          </span>
+          <span
+            className={`text-[11px] sm:text-xs font-bold leading-tight line-clamp-2 ${
+              selectedMainCategoryId === 'all'
+                ? 'text-[#8C6D22]'
+                : 'text-[#1C1917]'
+            }`}
+          >
+            كافة الأقسام
+          </span>
         </button>
 
-        {/* Active Main Categories Cards */}
+        {/* Active Main Categories Circles */}
         {activeMainCategories.map((cat) => {
           const stats = categoryStatsMap.get(cat.id);
           const storesCount = stats?.stores ?? 0;
@@ -1952,21 +1987,23 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               data-testid={`carousel-cat-${cat.id}`}
               aria-pressed={isSelected}
               title={`${formattedName} - ${storesCount} متجر و${prodsCount} منتج`}
-              className={`group w-[112px] sm:w-[136px] lg:w-[148px] shrink-0 rounded-xl overflow-hidden snap-start cursor-pointer transition-all select-none flex flex-col items-stretch text-center border-2 ${
-                isSelected
-                  ? 'border-[#0E7C5B] bg-emerald-50 shadow-xs'
-                  : 'border-slate-200/90 bg-white hover:border-[#0E7C5B]/50 hover:shadow-xs'
-              }`}
+              className="group w-[72px] sm:w-[86px] shrink-0 snap-start flex flex-col items-center gap-1.5 text-center cursor-pointer"
               onClick={() =>
                 handleSelectMainCategory(isSelected ? 'all' : cat.id)
               }
             >
-              <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100 shrink-0">
+              <span
+                className={`w-[62px] h-[62px] sm:w-[74px] sm:h-[74px] rounded-full p-[3px] transition-all flex items-center justify-center ${
+                  isSelected
+                    ? 'border-2 border-[#C8A24D] bg-[#FAF6EE] ring-2 ring-[#C8A24D]/25'
+                    : 'border border-[#E6DCCA] bg-white group-hover:border-[#C8A24D]'
+                }`}
+              >
                 <img
                   src={liveImg}
                   alt=""
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
+                  className="w-full h-full rounded-full object-cover group-hover:scale-[1.05] transition-transform duration-300"
                   loading="eager"
                   onError={(e) => {
                     const target = e.currentTarget;
@@ -1976,23 +2013,22 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     }
                   }}
                 />
-              </div>
-              <div className="flex-1 min-h-[46px] px-2 py-2 flex items-center justify-center">
-                <span
-                  className={`text-[12px] sm:text-[13px] font-bold leading-[1.35] line-clamp-2 ${
-                    isSelected ? 'text-[#065F46]' : 'text-slate-900'
-                  }`}
-                >
-                  {formattedName}
-                </span>
-              </div>
+              </span>
+              <span
+                className={`text-[11px] sm:text-xs font-bold leading-tight line-clamp-2 ${
+                  isSelected ? 'text-[#8C6D22]' : 'text-[#1C1917]'
+                }`}
+              >
+                {formattedName}
+              </span>
             </button>
           );
         })}
+        </div>
       </div>
 
       {selectedMainCategoryId !== 'all' && activeSubCategories.length > 0 && (
-        <div className="mt-3 pt-3 border-t border-slate-200">
+        <div className="mt-3 pt-3 border-t border-[#EAE2D3]">
           <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
             <button
               type="button"
@@ -2307,14 +2343,77 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       )}
       {/* Top Animated Categories & Activities Image Carousel */}
       {!activeStoreId && (
-        <div
-          className="border-b"
-          style={{
-            backgroundColor: marketPalette.heroBg,
-            borderColor: marketPalette.borderColor,
-          }}
-        >
-          <div className="max-w-[1520px] mx-auto px-3 sm:px-6 pt-3 sm:pt-4 pb-3 sm:pb-4">
+        <div className="bg-white border-b border-[#EAE2D3]">
+          <div className="max-w-[1520px] mx-auto px-3 sm:px-6 pt-3 sm:pt-4 pb-3 sm:pb-4 space-y-4">
+            {showHeroSection && !activeSelectedStore && (
+              <LuxuryHeroCarousel
+                slides={[
+                  {
+                    id: 'sf-main',
+                    title: siteContent.storefrontHeadline || 'كنز اليمن الإلكتروني',
+                    subtitle:
+                      siteContent.storefrontDescription ||
+                      'أصالة التراث، جودة الحاضر — تسوّق بثقة مع حماية الضمان.',
+                    ctaLabel: 'تصفح الآن',
+                    image: LUXURY_HERO_BANNER_IMG,
+                    imagePosition: 'object-left',
+                    onAction: () =>
+                      (
+                        document.getElementById('storefront-curated-products') ||
+                        document.getElementById('catalog-section')
+                      )?.scrollIntoView({ behavior: 'smooth' }),
+                  },
+                  {
+                    id: 'sf-honey',
+                    title: 'عسل سدر وبن يمني أصيل',
+                    subtitle: 'منتجات مختارة مباشرة من المتاجر والمناحل المعتمدة.',
+                    ctaLabel: 'استكشف العسل والبن',
+                    image: '/src/assets/images/store_sidr_honey_1794956799738.jpg',
+                    imagePosition: 'object-center',
+                    onAction: () => {
+                      setSelectedMainCategoryId('all');
+                      setSelectedSubCategoryId('all');
+                      setSearchQuery('عسل');
+                      (
+                        document.getElementById('storefront-curated-products') ||
+                        document.getElementById('catalog-section')
+                      )?.scrollIntoView({ behavior: 'smooth' });
+                    },
+                  },
+                  {
+                    id: 'sf-coffee',
+                    title: 'محاصيل البن والمشروبات اليمنية',
+                    subtitle: 'جودة تحميص فاخرة مع شحن موثوق لجميع المحافظات.',
+                    ctaLabel: 'تسوّق الآن',
+                    image: '/src/assets/images/store_mocha_coffee_1794956799801.jpg',
+                    imagePosition: 'object-center',
+                    onAction: () => {
+                      setSelectedMainCategoryId('all');
+                      setSelectedSubCategoryId('all');
+                      setSearchQuery('بن');
+                      (
+                        document.getElementById('storefront-curated-products') ||
+                        document.getElementById('catalog-section')
+                      )?.scrollIntoView({ behavior: 'smooth' });
+                    },
+                  },
+                  {
+                    id: 'sf-offers',
+                    title: 'عروض الفلاش والخصومات الحصرية',
+                    subtitle: 'تابع القصص الحية واغتنم عروض اليوم قبل انتهاء الوقت.',
+                    ctaLabel: 'شاهد العروض',
+                    image: '/src/assets/images/cat_yemen_perfume_1797884523899.jpg',
+                    imagePosition: 'object-center',
+                    onAction: () => {
+                      setHubTabRequest({ tab: 'deals', seq: Date.now() });
+                      document
+                        .getElementById('storefront-engagement-hub')
+                        ?.scrollIntoView({ behavior: 'smooth' });
+                    },
+                  },
+                ] satisfies LuxuryHeroSlide[]}
+              />
+            )}
             {categoriesCarouselBanner}
           </div>
         </div>
@@ -2540,11 +2639,15 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
       {/* Modern Bento Engagement Hub: Live Stories, Flash Deals, Missions & Personalized Picks */}
       {!activeStoreId && (
-        <div className="max-w-[1520px] mx-auto px-3 sm:px-6 pt-4 pb-2">
+        <div
+          id="storefront-engagement-hub"
+          className="max-w-[1520px] mx-auto px-3 sm:px-6 pt-4 pb-2 scroll-mt-20"
+        >
           <BentoEngagementHub
             isGuest={!currentUser}
             gridColumns={gridColumns}
             todayPick={siteContent.todayPick}
+            requestedTab={hubTabRequest}
             products={products.map((p) => ({
               id: p.id,
               storeId: p.storeId,
@@ -2563,8 +2666,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               image: s.image,
               rating: s.rating,
             }))}
-            harajCount={0}
-            realEstateCount={0}
+            harajCount={harajCount}
+            realEstateCount={realEstateCount}
             heroImage={heroImageUrl}
             onSelectProduct={(pid, sid) => {
               const found = productById.get(pid);
@@ -2587,208 +2690,27 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         </div>
       )}
 
-      {/* Section 1: Dynamic Admin-Configured Storefront Hero (General Market only) */}
-      {showHeroSection && !activeStoreId && (
+      {/* Compact Editorial Trust Stats Strip (no duplicate hero banner) */}
+      {showHeroSection && !activeStoreId && siteContent.storefrontTrustStats?.length > 0 && (
         <section
           data-testid="storefront-hero"
           data-market-style={marketStyle.id}
           data-market-palette={marketPalette.id}
-          className="border-b"
-          style={{
-            backgroundColor: marketPalette.heroBg,
-            color: marketPalette.heroText,
-            borderColor: marketPalette.borderColor,
-          }}
+          className="border-b border-[#EAE2D3] bg-[#FAF6EE]"
         >
-          {marketStyle.id === 'executive_minimal' ? (
-            <div className="max-w-[1520px] mx-auto px-4 sm:px-6 py-5 lg:py-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-              <div className="space-y-1.5 min-w-0 flex-1 text-right">
-                <p
-                  className="text-xs font-bold leading-snug"
-                  style={{ color: marketPalette.kickerColor }}
-                >
-                  {siteContent.storefrontKicker}
-                </p>
-                <h1 className="text-lg sm:text-xl lg:text-2xl font-extrabold leading-snug">
-                  {siteContent.storefrontHeadline}
-                </h1>
-                <div
-                  className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1.5 text-xs font-mono-num"
-                  style={{ color: marketPalette.heroSubtext }}
-                >
-                  {siteContent.storefrontTrustStats.map((stat, idx) => (
-                    <span key={`${stat.value}-${idx}`}>
-                      <strong style={{ color: marketPalette.heroText }}>
-                        {stat.value}
-                      </strong>{' '}
-                      · {stat.label}
-                    </span>
-                  ))}
-                </div>
-                <div className="flex flex-wrap items-center gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => document.getElementById('categories-carousel-banner')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                    className="h-11 px-4 rounded-xl text-xs font-bold text-white cursor-pointer"
-                    style={{ backgroundColor: marketPalette.ctaBg }}
-                  >
-                    تصفح التصنيفات
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => document.getElementById('store-search')?.focus()}
-                    className="h-11 px-4 rounded-xl text-xs font-bold border cursor-pointer"
-                    style={{ backgroundColor: marketPalette.secondaryBtnBg, color: marketPalette.heroText, borderColor: marketPalette.secondaryBtnBorder }}
-                  >
-                    ابحث عن منتج
-                  </button>
-                </div>
-              </div>
-              {!brokenImages['hero'] && (
-                <img
-                  src={heroImageUrl}
-                  alt={siteContent.storefrontHeadline}
-                  fetchPriority="high"
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  onError={() =>
-                    setBrokenImages((prev) => ({ ...prev, hero: true }))
-                  }
-                  className="hidden sm:block w-36 h-20 rounded-xl object-cover border shrink-0"
-                  style={{ borderColor: marketPalette.borderColor }}
-                />
-              )}
+          <div className="max-w-[1520px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-center sm:justify-between gap-x-6 gap-y-2 text-xs">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 font-mono-num">
+              {siteContent.storefrontTrustStats.map((stat, idx) => (
+                <span key={`${stat.value}-${idx}`} className="inline-flex items-baseline gap-1.5 text-[#575046]">
+                  <strong className="text-sm font-extrabold text-[#1C1917]">{stat.value}</strong>
+                  <span>{stat.label}</span>
+                </span>
+              ))}
             </div>
-          ) : (
-            <div
-              className={`max-w-[1520px] mx-auto px-4 sm:px-6 ${
-                marketStyle.id === 'sidebar_catalog' ||
-                marketStyle.id === 'directory_compact'
-                  ? 'py-5 sm:py-6 lg:py-7'
-                  : 'py-6 sm:py-8 lg:py-9'
-              }`}
-            >
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
-                <div
-                  className={`${
-                    marketStyle.id === 'spotlight_gallery'
-                      ? 'lg:col-span-5'
-                      : marketStyle.id === 'sidebar_catalog' ||
-                          marketStyle.id === 'directory_compact'
-                        ? 'lg:col-span-8'
-                        : 'lg:col-span-6'
-                  } flex flex-col justify-center space-y-5 text-right`}
-                >
-                  <div className="space-y-2.5">
-                    <p
-                      className="text-xs sm:text-[13px] font-bold leading-snug"
-                      style={{ color: marketPalette.kickerColor }}
-                    >
-                      {siteContent.storefrontKicker}
-                    </p>
-                    <h1
-                      className="text-xl sm:text-2xl lg:text-[26px] font-extrabold leading-snug"
-                      style={{ color: marketPalette.heroText }}
-                    >
-                      {siteContent.storefrontHeadline}
-                    </h1>
-                    <p
-                      className="text-sm sm:text-[15px] leading-[1.75] max-w-2xl"
-                      style={{ color: marketPalette.heroSubtext }}
-                    >
-                      {siteContent.storefrontDescription}
-                    </p>
-                  </div>
-
-                  {/* Claim-to-Proof Trust Strip */}
-                  <div
-                    className="grid grid-cols-3 gap-4 sm:gap-6 pt-4 border-t text-right"
-                    style={{ borderColor: marketPalette.statDividerColor }}
-                  >
-                    {siteContent.storefrontTrustStats.map((stat, idx) => (
-                      <div key={`${stat.value}-${idx}`} className="min-w-0">
-                        <div
-                          className="font-extrabold text-base sm:text-lg font-mono-num leading-tight"
-                          style={{ color: marketPalette.heroText }}
-                        >
-                          {stat.value}
-                        </div>
-                        <div
-                          className="text-[11px] sm:text-xs leading-snug mt-1"
-                          style={{ color: marketPalette.heroSubtext }}
-                        >
-                          {stat.label}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => document.getElementById('categories-carousel-banner')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                      className="h-11 px-4 rounded-xl text-xs sm:text-sm font-bold text-white cursor-pointer"
-                      style={{ backgroundColor: marketPalette.ctaBg }}
-                    >
-                      تصفح التصنيفات
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => document.getElementById('store-search')?.focus()}
-                      className="h-11 px-4 rounded-xl text-xs sm:text-sm font-bold border cursor-pointer"
-                      style={{ backgroundColor: marketPalette.secondaryBtnBg, color: marketPalette.heroText, borderColor: marketPalette.secondaryBtnBorder }}
-                    >
-                      ابحث عن منتج
-                    </button>
-                  </div>
-                </div>
-
-                <div
-                  className={
-                    marketStyle.id === 'spotlight_gallery'
-                      ? 'lg:col-span-7'
-                      : marketStyle.id === 'sidebar_catalog' ||
-                          marketStyle.id === 'directory_compact'
-                        ? 'lg:col-span-4'
-                        : 'lg:col-span-6'
-                  }
-                >
-                  <div
-                    className={`${
-                      marketStyle.id === 'sidebar_catalog' ||
-                      marketStyle.id === 'directory_compact'
-                        ? 'h-48 sm:h-52 lg:h-[214px]'
-                        : 'h-52 sm:h-60 lg:h-[248px]'
-                    } rounded-2xl overflow-hidden border shadow-md`}
-                    style={{
-                      borderColor: marketPalette.borderColor,
-                      backgroundColor: marketPalette.imageFrameBg,
-                    }}
-                  >
-                    {!brokenImages['hero'] ? (
-                      <img
-                        src={heroImageUrl}
-                        alt={siteContent.storefrontHeadline}
-                        fetchPriority="high"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        onError={() =>
-                          setBrokenImages((prev) => ({ ...prev, hero: true }))
-                        }
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div
-                        className="w-full h-full flex items-center justify-center text-sm"
-                        style={{ color: marketPalette.heroSubtext }}
-                      >
-                        {siteContent.siteName}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
+            <span className="hidden md:inline text-[11px] font-bold text-[#9A7A2C]">
+              {siteContent.storefrontKicker}
+            </span>
+          </div>
         </section>
       )}
 
@@ -2797,8 +2719,13 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           isAuthenticated={Boolean(currentUser)}
           governorate={selectedGov !== 'all' ? selectedGov : currentUser?.governorate}
           onSelectSearchQuery={(q) => {
+            setSelectedMainCategoryId('all');
+            setSelectedSubCategoryId('all');
             setSearchQuery(q);
-            document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' });
+            (
+              document.getElementById('storefront-curated-products') ||
+              document.getElementById('catalog-section')
+            )?.scrollIntoView({ behavior: 'smooth' });
           }}
           onApplyCouponCode={(code) => {
             setShareNote(`تم نسخ كود الخصم ${code} بنجاح — يمكنك استخدامه عند إتمام الطلب.`);
@@ -2843,7 +2770,161 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           )}
 
           {!activeSelectedStore ? (
-            storesSectionContent
+            <div className="space-y-8">
+              {/* Curated Best-Sellers Shelf matching luxury reference layout */}
+              {products.length > 0 && (
+                <section
+                  id="storefront-curated-products"
+                  aria-label="مختارات كنز الأكثر مبيعاً"
+                  className="space-y-3.5 scroll-mt-20"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base sm:text-xl font-extrabold text-[#1C1917]">
+                      مختارات كنز | الأكثر مبيعاً
+                    </h2>
+                    <button
+                      type="button"
+                      data-testid="storefront-curated-view-all-btn"
+                      onClick={() => {
+                        if (hasActiveStoreFilters) {
+                          handleResetStorefrontFilters();
+                          setShowAllCuratedProducts(true);
+                        } else {
+                          setShowAllCuratedProducts((prev) => !prev);
+                        }
+                      }}
+                      className="inline-flex items-center gap-0.5 text-xs sm:text-sm font-bold text-[#B38E3A] hover:text-[#8C6D22] cursor-pointer whitespace-nowrap"
+                    >
+                      <span>
+                        {showAllCuratedProducts && !hasActiveStoreFilters ? 'عرض أقل' : 'عرض الكل'}
+                      </span>
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div
+                    className={`grid grid-cols-2 md:grid-cols-3 ${
+                      gridColumns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+                    } gap-3 sm:gap-4`}
+                  >
+                    {products
+                      .filter((p) => {
+                        if (p.moderationStatus && p.moderationStatus !== 'approved') return false;
+                        if (selectedMainCategoryId !== 'all') {
+                          return matchesCategorySelection(
+                            p,
+                            categories,
+                            selectedMainCategoryId,
+                            selectedSubCategoryId,
+                            storeById.get(p.storeId)
+                          );
+                        }
+                        if (searchQuery.trim()) {
+                          return isCloseSearchMatch(
+                            searchQuery,
+                            `${p.title} ${p.category} ${p.description || ''}`
+                          );
+                        }
+                        return true;
+                      })
+                      .slice(0, showAllCuratedProducts || hasActiveStoreFilters ? undefined : 8)
+                      .map((product) => {
+                        const parentStore = storeById.get(product.storeId);
+                        const storeClosed = Boolean(parentStore && !parentStore.isOpen);
+                        const hasVariants = Boolean(product.variants && product.variants.length > 0);
+                        const priceRange = getProductDisplayPriceRange(product);
+                        const inCartQty = getProductCartQty(product.id);
+                        const ratingVal = Number(parentStore?.rating || 4.8).toFixed(1);
+                        const isCraft =
+                          parentStore?.vendorType === 'craftsman' ||
+                          product.category.includes('حرف') ||
+                          product.title.includes('يدو');
+                        return (
+                          <article
+                            key={product.id}
+                            className="group cv-auto rounded-2xl border border-[#EAE2D3] bg-white overflow-hidden flex flex-col hover:border-[#C8A24D]/70 hover:-translate-y-0.5 transition-all duration-150 shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
+                          >
+                            <div
+                              onClick={() => setQuickViewProduct(product)}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setQuickViewProduct(product);
+                                }
+                              }}
+                              aria-label={`عرض تفاصيل ${product.title}`}
+                              className="relative aspect-[4/3] sm:aspect-square w-full bg-[#F8F4ED] p-2.5 sm:p-4 overflow-hidden cursor-pointer flex items-center justify-center"
+                            >
+                              <img
+                                src={sanitizeSafeMediaUrl(product.image, DEFAULT_CATEGORY_FALLBACK_IMAGE)}
+                                alt={product.title}
+                                loading="lazy"
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-contain rounded-lg transition-transform duration-300 group-hover:scale-105"
+                                onError={(e) => {
+                                  const t = e.currentTarget;
+                                  if (!t.dataset.fbApplied) {
+                                    t.dataset.fbApplied = '1';
+                                    t.src = DEFAULT_CATEGORY_FALLBACK_IMAGE;
+                                  }
+                                }}
+                              />
+                              <span
+                                className={`absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold text-white ${
+                                  hasVariants && !isCraft ? 'bg-[#3FA374]' : 'bg-[#C8A24D]'
+                                }`}
+                              >
+                                {isCraft ? 'صنع يدوياً' : hasVariants ? 'خيارات متعددة' : 'حصري'}
+                              </span>
+                            </div>
+                            <div className="p-2.5 sm:p-3.5 flex flex-col flex-1 justify-between gap-2.5 bg-white">
+                              <div className="flex items-start justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setQuickViewProduct(product)}
+                                  className="text-right flex-1 min-w-0 text-[13px] sm:text-sm font-extrabold text-[#1C1917] hover:text-[#9A7A2C] line-clamp-1 leading-snug cursor-pointer"
+                                >
+                                  {product.title}
+                                </button>
+                                <span className="inline-flex items-center gap-0.5 text-[11px] font-bold tabular-nums text-[#575046] shrink-0 mt-0.5">
+                                  <Star className="w-3 h-3 fill-[#C8A24D] text-[#C8A24D]" />
+                                  {ratingVal}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[13px] sm:text-[15px] font-extrabold text-[#1C1917] tabular-nums whitespace-nowrap">
+                                  {hasVariants && priceRange.hasRange
+                                    ? `من ${fmtPrice(priceRange.min)}`
+                                    : fmtPrice(hasVariants ? priceRange.min : product.price)}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={!product.inStock || storeClosed}
+                                  onClick={() => handleModalQuickAdd(product)}
+                                  aria-label={hasVariants ? `اختيار أحجام ${product.title}` : `إضافة ${product.title} للسلة`}
+                                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#1D1B18] hover:bg-[#C8A24D] text-white hover:text-[#171614] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45"
+                                >
+                                  {inCartQty > 0 ? (
+                                    <span className="text-xs font-extrabold tabular-nums">{inCartQty}</span>
+                                  ) : (
+                                    <Plus className="w-4 h-4 stroke-[2.5]" />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          </article>
+                        );
+                      })}
+                  </div>
+                </section>
+              )}
+
+              <StorefrontTrustStrip />
+
+              {storesSectionContent}
+            </div>
           ) : (
             <div className="space-y-6" data-testid="dedicated-store-view">
               {/* Upscale Store Header */}
@@ -3384,7 +3465,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                         <article
                           key={product.id}
                           data-testid={`store-product-card-${product.id}`}
-                          className="cv-auto bg-white border border-[#E2DFD7] hover:border-[#0E7C5B]/50 rounded-2xl overflow-hidden flex flex-col justify-between transition-all duration-200"
+                          className="cv-auto bg-white border border-[#EAE2D3] hover:border-[#C8A24D]/70 rounded-2xl overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
                         >
                           <div>
                             <div
@@ -3398,7 +3479,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                                 }
                               }}
                               aria-label={`عرض تفاصيل ${product.title}`}
-                              className="group aspect-4/3 bg-white border-b border-[#E2DFD7] overflow-hidden relative cursor-pointer p-1.5 flex items-center justify-center"
+                              className="group aspect-4/3 bg-[#F8F4ED] border-b border-[#EAE2D3] overflow-hidden relative cursor-pointer p-2.5 flex items-center justify-center"
                             >
                               {!brokenImages[product.id] ? (
                                 <img
