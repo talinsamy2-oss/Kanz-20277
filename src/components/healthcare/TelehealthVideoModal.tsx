@@ -55,7 +55,6 @@ export const TelehealthVideoModal: React.FC<TelehealthVideoModalProps> = ({
   const wsRef = useRef<WebSocket | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
-  const pendingIceCandidatesRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const selfPeerIdRef = useRef<string>('');
 
   const [peers, setPeers] = useState<TelehealthPeer[]>([]);
@@ -67,7 +66,6 @@ export const TelehealthVideoModal: React.FC<TelehealthVideoModalProps> = ({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [ringNotice, setRingNotice] = useState('');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [connectionNotice, setConnectionNotice] = useState('');
 
   const signalCallState = useCallback(
     async (action: 'ring' | 'join' | 'end') => {
@@ -101,7 +99,6 @@ export const TelehealthVideoModal: React.FC<TelehealthVideoModalProps> = ({
   }, []);
 
   const closePeerConnection = useCallback((peerId: string) => {
-    pendingIceCandidatesRef.current.delete(peerId);
     const pc = peerConnectionsRef.current.get(peerId);
     if (pc) {
       try {
@@ -161,10 +158,7 @@ export const TelehealthVideoModal: React.FC<TelehealthVideoModalProps> = ({
       };
 
       pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'failed') {
-          setConnectionNotice('تم الاتصال بغرفة الإشارة لكن تعذر إنشاء مسار الفيديو. إذا كان الطرفان على شبكتين مختلفتين، يلزم إعداد خادم TURN.');
-          closePeerConnection(remotePeerId);
-        } else if (pc.connectionState === 'closed') {
+        if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
           closePeerConnection(remotePeerId);
         }
       };
@@ -221,19 +215,13 @@ export const TelehealthVideoModal: React.FC<TelehealthVideoModalProps> = ({
       } else {
         setAudioEnabled(false);
         setVideoEnabled(false);
-        setMediaNotice(
-          window.isSecureContext
-            ? 'انضممت إلى الغرفة، لكن هذا المتصفح لا يوفّر الكاميرا والميكروفون. يمكنك استخدام المحادثة وتبادل التقارير.'
-            : 'المتصفح يحجب الكاميرا والميكروفون لأن الرابط يعمل عبر HTTP. يلزم HTTPS موثوق لتفعيل الاتصال الصوتي والمرئي.'
-        );
+        setMediaNotice('تم الانضمام لغرفة الاستشارة عبر المحادثة المباشرة وتبادل التقارير.');
       }
 
       if (cancelled) return;
 
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const token = getAuthSessionToken();
       const qs = new URLSearchParams({ appointmentId: appointment.id });
-      if (token) qs.set('token', token);
       const wsUrl = `${proto}//${window.location.host}/ws/telehealth?${qs.toString()}`;
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
@@ -290,11 +278,6 @@ export const TelehealthVideoModal: React.FC<TelehealthVideoModalProps> = ({
           const pc = createPeerConnection(fromId);
           try {
             await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-            const pendingCandidates = pendingIceCandidatesRef.current.get(fromId) || [];
-            pendingIceCandidatesRef.current.delete(fromId);
-            for (const candidate of pendingCandidates) {
-              await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => undefined);
-            }
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
             if (ws.readyState === WebSocket.OPEN) {
@@ -314,24 +297,13 @@ export const TelehealthVideoModal: React.FC<TelehealthVideoModalProps> = ({
           if (pc) {
             try {
               await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-              const fromId = String(msg.fromPeerId);
-              const pendingCandidates = pendingIceCandidatesRef.current.get(fromId) || [];
-              pendingIceCandidatesRef.current.delete(fromId);
-              for (const candidate of pendingCandidates) {
-                await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => undefined);
-              }
             } catch {
               // Ignore answer failure
             }
           }
         } else if (msg.type === 'ice-candidate' && msg.fromPeerId && msg.candidate) {
-          const fromId = String(msg.fromPeerId);
-          const pc = peerConnectionsRef.current.get(fromId);
-          if (!pc || !pc.remoteDescription) {
-            const candidates = pendingIceCandidatesRef.current.get(fromId) || [];
-            candidates.push(msg.candidate as RTCIceCandidateInit);
-            pendingIceCandidatesRef.current.set(fromId, candidates);
-          } else {
+          const pc = peerConnectionsRef.current.get(String(msg.fromPeerId));
+          if (pc) {
             try {
               await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
             } catch {
@@ -344,19 +316,11 @@ export const TelehealthVideoModal: React.FC<TelehealthVideoModalProps> = ({
       };
 
       ws.onerror = () => {
-        if (!cancelled) {
-          setWsState('error');
-          setConnectionNotice('تعذر الوصول إلى غرفة الاتصال. تحقق من اتصال الشبكة وتسجيل الدخول، وأن الموعد يخص حساب الطبيب أو المريض.');
-        }
+        if (!cancelled) setWsState('error');
       };
 
-      ws.onclose = (event) => {
-        if (!cancelled) {
-          setWsState('closed');
-          if (event.code !== 1000) {
-            setConnectionNotice((notice) => notice || 'أغلق الخادم اتصال الغرفة. تحقق من صلاحية الموعد والجلسة، ثم أعد فتح غرفة الاستشارة.');
-          }
-        }
+      ws.onclose = () => {
+        if (!cancelled) setWsState('closed');
       };
     };
 
@@ -381,7 +345,6 @@ export const TelehealthVideoModal: React.FC<TelehealthVideoModalProps> = ({
         }
       });
       peerConnectionsRef.current.clear();
-      pendingIceCandidatesRef.current.clear();
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
     };
@@ -473,9 +436,7 @@ export const TelehealthVideoModal: React.FC<TelehealthVideoModalProps> = ({
                     ? peers.length > 0
                       ? `متصل (${peers.length + 1} مشاركين)`
                       : 'الغرفة جاهزة — بانتظار الطرف الآخر'
-                    : wsState === 'error' || wsState === 'closed'
-                      ? 'تعذر الاتصال بالغرفة'
-                      : 'جاري الاتصال بالغرفة...'}
+                    : 'جاري الاتصال بالغرفة...'}
                 </span>
               </div>
             </div>
@@ -505,9 +466,9 @@ export const TelehealthVideoModal: React.FC<TelehealthVideoModalProps> = ({
         </header>
 
         {/* Notices */}
-        {(mediaNotice || ringNotice || connectionNotice) && (
+        {(mediaNotice || ringNotice) && (
           <div className="px-4 py-2 bg-slate-800/90 border-b border-slate-700 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <span>{ringNotice || connectionNotice || mediaNotice}</span>
+            <span>{ringNotice || mediaNotice}</span>
           </div>
         )}
 

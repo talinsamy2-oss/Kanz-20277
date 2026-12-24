@@ -16,10 +16,10 @@ import {
   ImagePlus,
   X,
   FileText,
-  Film,
   Upload,
   Video,
 } from 'lucide-react';
+import { CollapsibleFormSection } from './ui/CollapsibleFormSection';
 import type {
   CommissionConfig,
   CraftQuote,
@@ -55,11 +55,6 @@ import {
 import { CRAFT_QUOTE_STATUS_LABELS } from '../utils/craftEngine';
 import { CRAFT_QUOTE_TEMPLATES } from '../utils/fulfillmentEnhancements';
 import {
-  compressImageToDataUrl,
-  extractYouTubeEmbedUrl,
-  readVideoToDataUrl,
-} from '../utils/imageHelpers';
-import {
   buildCraftQuotePdfSpec,
   buildCraftServicesReportPdfSpec,
   buildPlatformOrderPdfSpec,
@@ -68,6 +63,7 @@ import {
 } from '../utils/pdfExport';
 import { DocumentExportModal } from './business/DocumentExportModal';
 import { FourPartyEscrowCard } from './FourPartyEscrowCard';
+import { AssortmentMediaControls } from './media/AssortmentMediaControls';
 import { craftsmanAiLib } from '../lib/ai';
 
 interface CraftsmanPortalViewProps {
@@ -1037,7 +1033,7 @@ export const CraftsmanPortalView: React.FC<CraftsmanPortalViewProps> = ({
                             ))}
                           </div>
                         </div>
-                        <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                           <div>
                             <label className="block text-[11px] font-medium text-[#4B5563] mb-1">
                               السعر المقترح (ر.ي)
@@ -1211,211 +1207,20 @@ export const CraftsmanPortalView: React.FC<CraftsmanPortalViewProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-medium text-[#4B5563] mb-1">
-                    السعر الثابت (ر.ي)
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    min={100}
-                    value={srvPrice}
-                    onChange={(e) => setSrvPrice(e.target.value)}
-                    placeholder="8500"
-                    className="w-full px-3 py-2.5 bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
-                  />
-                </div>
-                <div>
-                  <label className="block font-medium text-[#4B5563] mb-1">
-                    المدة التقديرية (دقيقة)
-                  </label>
-                  <input
-                    type="number"
-                    min={15}
-                    value={srvDuration}
-                    onChange={(e) => setSrvDuration(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-medium text-[#4B5563] mb-1">
-                    وحدة التسعير
-                  </label>
-                  <input
-                    type="text"
-                    value={srvUnit}
-                    onChange={(e) => setSrvUnit(e.target.value)}
-                    placeholder="زيارة فنية"
-                    className="w-full px-3 py-2.5 bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg"
-                  />
-                </div>
-                <label className="flex items-center gap-2 pt-5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={srvWarranty}
-                    onChange={(e) => setSrvWarranty(e.target.checked)}
-                    className="accent-[#0E7C5B] w-4 h-4"
-                  />
-                  <span className="font-medium text-[#121619]">
-                    شاملة ضمان ما بعد الصيانة
-                  </span>
+              <div>
+                <label className="block font-medium text-[#4B5563] mb-1">
+                  السعر الثابت (ر.ي)
                 </label>
+                <input
+                  type="number"
+                  required
+                  min={100}
+                  value={srvPrice}
+                  onChange={(e) => setSrvPrice(e.target.value)}
+                  placeholder="8500"
+                  className="w-full min-h-[42px] px-3 py-2.5 bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
+                />
               </div>
-
-              {/* Main + Sub Category + Inline Create */}
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-medium text-[#4B5563] mb-1">
-                    القسم الرئيسي
-                  </label>
-                  <select
-                    value={srvMainCatId}
-                    onChange={(e) => {
-                      setSrvMainCatId(e.target.value);
-                      setSrvSubCatId('');
-                    }}
-                    className="w-full px-3 py-2.5 bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg"
-                  >
-                    <option value="">تلقائي (قسم المركز)</option>
-                    {mainCategories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-medium text-[#4B5563] mb-1">
-                    التخصص الفرعي
-                  </label>
-                  <select
-                    value={srvSubCatId}
-                    onChange={(e) => setSrvSubCatId(e.target.value)}
-                    disabled={!srvMainCatId}
-                    className="w-full px-3 py-2.5 bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg disabled:opacity-60"
-                  >
-                    <option value="">بدون تخصص فرعي</option>
-                    {srvSubCategories.map((sub) => (
-                      <option key={sub.id} value={sub.id}>
-                        {sub.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {canCreateCategories && (
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickCatError('');
-                      setQuickSubParentId(srvMainCatId || mainCategories[0]?.id || '');
-                      setQuickCatMode(srvMainCatId ? 'sub' : 'main');
-                      setQuickCatOpen((prev) => !prev);
-                    }}
-                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#0E7C5B] hover:underline cursor-pointer"
-                  >
-                    <FolderPlus className="w-3.5 h-3.5" />
-                    <span>
-                      {quickCatOpen
-                        ? 'إخفاء إنشاء القسم السريع'
-                        : 'التخصص غير موجود؟ أضف قسماً رئيسياً أو فرعياً'}
-                    </span>
-                  </button>
-
-                  {quickCatOpen && (
-                    <div className="mt-2 p-3 bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg space-y-2.5">
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setQuickCatMode('sub')}
-                          className={`flex-1 py-1.5 rounded text-[11px] font-semibold cursor-pointer ${
-                            quickCatMode === 'sub'
-                              ? 'bg-[#0E7C5B] text-white'
-                              : 'bg-white border border-[#D1CEC5] text-[#4B5563]'
-                          }`}
-                        >
-                          تخصص فرعي جديد
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setQuickCatMode('main')}
-                          className={`flex-1 py-1.5 rounded text-[11px] font-semibold cursor-pointer ${
-                            quickCatMode === 'main'
-                              ? 'bg-[#0E7C5B] text-white'
-                              : 'bg-white border border-[#D1CEC5] text-[#4B5563]'
-                          }`}
-                        >
-                          قسم رئيسي جديد
-                        </button>
-                      </div>
-
-                      {quickCatMode === 'main' ? (
-                        <div className="space-y-2">
-                          <input
-                            type="text"
-                            value={quickMainName}
-                            onChange={(e) => setQuickMainName(e.target.value)}
-                            placeholder="اسم القسم الرئيسي (مثال: أنظمة أمنية وكاميرات)"
-                            className="w-full px-2.5 py-2 bg-white border border-[#D1CEC5] rounded-lg"
-                          />
-                          <input
-                            type="text"
-                            value={quickOptionalSubName}
-                            onChange={(e) =>
-                              setQuickOptionalSubName(e.target.value)
-                            }
-                            placeholder="تخصص فرعي مرفق (اختياري)"
-                            className="w-full px-2.5 py-2 bg-white border border-[#D1CEC5] rounded-lg"
-                          />
-                        </div>
-                      ) : (
-                        <div className="space-y-2">
-                          <select
-                            value={quickSubParentId}
-                            onChange={(e) => setQuickSubParentId(e.target.value)}
-                            className="w-full px-2.5 py-2 bg-white border border-[#D1CEC5] rounded-lg"
-                          >
-                            <option value="">اختر القسم الرئيسي</option>
-                            {mainCategories.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name}
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            type="text"
-                            value={quickSubName}
-                            onChange={(e) => setQuickSubName(e.target.value)}
-                            placeholder="اسم التخصص الفرعي الجديد"
-                            className="w-full px-2.5 py-2 bg-white border border-[#D1CEC5] rounded-lg"
-                          />
-                        </div>
-                      )}
-
-                      {quickCatError && (
-                        <p className="text-[11px] text-[#DC2626] font-medium">
-                          {quickCatError}
-                        </p>
-                      )}
-
-                      <button
-                        type="button"
-                        disabled={quickCatSaving}
-                        onClick={handleQuickCreateCategory}
-                        className="w-full py-2 bg-[#121619] text-white rounded-lg font-semibold cursor-pointer disabled:opacity-60"
-                      >
-                        {quickCatSaving ? 'جاري الحفظ...' : 'حفظ وتعيين القسم'}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
 
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
@@ -1446,129 +1251,236 @@ export const CraftsmanPortalView: React.FC<CraftsmanPortalViewProps> = ({
                 )}
               </div>
 
-              <div className="bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-[#121619] flex items-center gap-1.5">
-                    <ImagePlus className="w-4 h-4 text-[#0E7C5B]" />
-                    <span>صورة الباقة / الخدمة</span>
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <label className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-[#0E7C5B] text-[#0E7C5B] rounded-lg cursor-pointer font-semibold">
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>{mediaBusy === 'image' ? 'معالجة...' : srvImage ? 'تغيير' : 'رفع صورة'}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0];
-                          e.target.value = '';
-                          if (!file) return;
-                          setMediaBusy('image');
-                          try {
-                            const dataUrl = await compressImageToDataUrl(file);
-                            setSrvImage(dataUrl);
-                          } catch (err) {
-                            setErrorNotice(err instanceof Error ? err.message : 'تعذر قراءة الصورة.');
-                          } finally {
-                            setMediaBusy(null);
-                          }
-                        }}
-                      />
+              <CollapsibleFormSection
+                title="تفاصيل إضافية (المدة، الضمان والتصنيف)"
+                icon={<Clock className="w-4 h-4" />}
+                summary={[
+                  srvDuration ? `${srvDuration} د` : '',
+                  srvUnit || '',
+                  srvWarranty ? 'شاملة ضمان' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || 'اختياري'}
+                defaultOpen={false}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block font-medium text-[#4B5563] mb-1">
+                      المدة التقديرية (دقيقة)
                     </label>
-                    {srvImage && (
-                      <button
-                        type="button"
-                        onClick={() => setSrvImage('')}
-                        className="text-[11px] text-[#DC2626] flex items-center gap-0.5 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                        <span>مسح</span>
-                      </button>
-                    )}
+                    <input
+                      type="number"
+                      min={15}
+                      value={srvDuration}
+                      onChange={(e) => setSrvDuration(e.target.value)}
+                      className="w-full px-3 py-2 bg-white border border-[#D1CEC5] rounded-lg font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-[#4B5563] mb-1">
+                      وحدة التسعير
+                    </label>
+                    <input
+                      type="text"
+                      value={srvUnit}
+                      onChange={(e) => setSrvUnit(e.target.value)}
+                      placeholder="زيارة فنية"
+                      className="w-full px-3 py-2 bg-white border border-[#D1CEC5] rounded-lg"
+                    />
                   </div>
                 </div>
-                <input
-                  type="text"
-                  value={srvImage}
-                  onChange={(e) => setSrvImage(e.target.value)}
-                  placeholder="أو الصق رابط الصورة https://..."
-                  className="w-full px-2.5 py-2 bg-white border border-[#D1CEC5] rounded-lg"
-                />
-                {srvImage && (
-                  <img
-                    src={srvImage}
-                    alt="معاينة صورة الخدمة"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-32 object-cover rounded-lg border border-[#E2DFD7]"
-                  />
-                )}
-              </div>
 
-              <div className="bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-[#121619] flex items-center gap-1.5">
-                    <Video className="w-4 h-4 text-[#0E7C5B]" />
-                    <span>فيديو توضيحي للخدمة (اختياري)</span>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={srvWarranty}
+                    onChange={(e) => setSrvWarranty(e.target.checked)}
+                    className="accent-[#0E7C5B] w-4 h-4"
+                  />
+                  <span className="font-medium text-[#121619]">
+                    شاملة ضمان ما بعد الصيانة
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    <label className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#121619] text-white rounded-lg cursor-pointer font-semibold">
-                      <Film className="w-3.5 h-3.5" />
-                      <span>{mediaBusy === 'video' ? 'جاري التحميل...' : 'رفع فيديو'}</span>
-                      <input
-                        type="file"
-                        accept="video/mp4,video/webm,video/ogg,video/quicktime"
-                        className="hidden"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0];
-                          e.target.value = '';
-                          if (!file) return;
-                          setMediaBusy('video');
-                          try {
-                            const dataUrl = await readVideoToDataUrl(file);
-                            setSrvVideoUrl(dataUrl);
-                          } catch (err) {
-                            setErrorNotice(err instanceof Error ? err.message : 'تعذر قراءة ملف الفيديو.');
-                          } finally {
-                            setMediaBusy(null);
-                          }
-                        }}
-                      />
+                </label>
+
+                {/* Main + Sub Category + Inline Create */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block font-medium text-[#4B5563] mb-1">
+                      القسم الرئيسي
                     </label>
-                    {srvVideoUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setSrvVideoUrl('')}
-                        className="text-[11px] text-[#DC2626] flex items-center gap-0.5 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                        <span>مسح</span>
-                      </button>
-                    )}
+                    <select
+                      value={srvMainCatId}
+                      onChange={(e) => {
+                        setSrvMainCatId(e.target.value);
+                        setSrvSubCatId('');
+                      }}
+                      className="w-full px-3 py-2 bg-white border border-[#D1CEC5] rounded-lg"
+                    >
+                      <option value="">تلقائي (قسم المركز)</option>
+                      {mainCategories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-medium text-[#4B5563] mb-1">
+                      التخصص الفرعي
+                    </label>
+                    <select
+                      value={srvSubCatId}
+                      onChange={(e) => setSrvSubCatId(e.target.value)}
+                      disabled={!srvMainCatId}
+                      className="w-full px-3 py-2 bg-white border border-[#D1CEC5] rounded-lg disabled:opacity-60"
+                    >
+                      <option value="">بدون تخصص فرعي</option>
+                      {srvSubCategories.map((sub) => (
+                        <option key={sub.id} value={sub.id}>
+                          {sub.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
-                <input
-                  type="text"
-                  value={srvVideoUrl}
-                  onChange={(e) => setSrvVideoUrl(e.target.value)}
-                  placeholder="أو الصق رابط فيديو https:// أو رابط يوتيوب..."
-                  className="w-full px-2.5 py-2 bg-white border border-[#D1CEC5] rounded-lg"
-                />
-                {srvVideoUrl && (
-                  <div className="rounded-lg overflow-hidden border border-[#E2DFD7] bg-black">
-                    {extractYouTubeEmbedUrl(srvVideoUrl) ? (
-                      <iframe
-                        src={extractYouTubeEmbedUrl(srvVideoUrl) || undefined}
-                        title="معاينة فيديو الخدمة"
-                        className="w-full h-36"
-                        allowFullScreen
-                      />
-                    ) : (
-                      <video src={srvVideoUrl} controls className="w-full max-h-36 object-contain" />
+
+                {canCreateCategories && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickCatError('');
+                        setQuickSubParentId(srvMainCatId || mainCategories[0]?.id || '');
+                        setQuickCatMode(srvMainCatId ? 'sub' : 'main');
+                        setQuickCatOpen((prev) => !prev);
+                      }}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#0E7C5B] hover:underline cursor-pointer"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5" />
+                      <span>
+                        {quickCatOpen
+                          ? 'إخفاء إنشاء القسم السريع'
+                          : 'التخصص غير موجود؟ أضف قسماً رئيسياً أو فرعياً'}
+                      </span>
+                    </button>
+
+                    {quickCatOpen && (
+                      <div className="mt-2 p-3 bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg space-y-2.5">
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setQuickCatMode('sub')}
+                            className={`flex-1 py-1.5 rounded text-[11px] font-semibold cursor-pointer ${
+                              quickCatMode === 'sub'
+                                ? 'bg-[#0E7C5B] text-white'
+                                : 'bg-white border border-[#D1CEC5] text-[#4B5563]'
+                            }`}
+                          >
+                            تخصص فرعي جديد
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setQuickCatMode('main')}
+                            className={`flex-1 py-1.5 rounded text-[11px] font-semibold cursor-pointer ${
+                              quickCatMode === 'main'
+                                ? 'bg-[#0E7C5B] text-white'
+                                : 'bg-white border border-[#D1CEC5] text-[#4B5563]'
+                            }`}
+                          >
+                            قسم رئيسي جديد
+                          </button>
+                        </div>
+
+                        {quickCatMode === 'main' ? (
+                          <div className="space-y-2">
+                            <input
+                              type="text"
+                              value={quickMainName}
+                              onChange={(e) => setQuickMainName(e.target.value)}
+                              placeholder="اسم القسم الرئيسي (مثال: أنظمة أمنية وكاميرات)"
+                              className="w-full px-2.5 py-2 bg-white border border-[#D1CEC5] rounded-lg"
+                            />
+                            <input
+                              type="text"
+                              value={quickOptionalSubName}
+                              onChange={(e) =>
+                                setQuickOptionalSubName(e.target.value)
+                              }
+                              placeholder="تخصص فرعي مرفق (اختياري)"
+                              className="w-full px-2.5 py-2 bg-white border border-[#D1CEC5] rounded-lg"
+                            />
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            <select
+                              value={quickSubParentId}
+                              onChange={(e) => setQuickSubParentId(e.target.value)}
+                              className="w-full px-2.5 py-2 bg-white border border-[#D1CEC5] rounded-lg"
+                            >
+                              <option value="">اختر القسم الرئيسي</option>
+                              {mainCategories.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="text"
+                              value={quickSubName}
+                              onChange={(e) => setQuickSubName(e.target.value)}
+                              placeholder="اسم التخصص الفرعي الجديد"
+                              className="w-full px-2.5 py-2 bg-white border border-[#D1CEC5] rounded-lg"
+                            />
+                          </div>
+                        )}
+
+                        {quickCatError && (
+                          <p className="text-[11px] text-[#DC2626] font-medium">
+                            {quickCatError}
+                          </p>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={quickCatSaving}
+                          onClick={handleQuickCreateCategory}
+                          className="w-full py-2 bg-[#121619] text-white rounded-lg font-semibold cursor-pointer disabled:opacity-60"
+                        >
+                          {quickCatSaving ? 'جاري الحفظ...' : 'حفظ وتعيين القسم'}
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}
-              </div>
+              </CollapsibleFormSection>
+
+              <CollapsibleFormSection
+                title="صورة وفيديو الخدمة"
+                icon={<ImagePlus className="w-4 h-4" />}
+                summary={
+                  srvImage || srvVideoUrl
+                    ? [srvImage && 'تم إرفاق صورة', srvVideoUrl && 'تم إرفاق فيديو'].filter(Boolean).join(' · ')
+                    : 'اختياري · بحث قوقل ويوتيوب، كاميرا، أو رفع'
+                }
+                defaultOpen={false}
+              >
+                <AssortmentMediaControls
+                  subjectType="service"
+                  compact
+                  itemTitle={srvTitle}
+                  itemDescription={srvDesc}
+                  itemCategory={
+                    mainCategories.find((c) => c.id === srvMainCatId)?.name ||
+                    activeStore?.category ||
+                    ''
+                  }
+                  imageValue={srvImage}
+                  onImageChange={setSrvImage}
+                  videoValue={srvVideoUrl}
+                  onVideoChange={setSrvVideoUrl}
+                  onErrorToast={(msg) => setErrorNotice(msg)}
+                />
+              </CollapsibleFormSection>
 
               <button
                 type="submit"
@@ -1645,62 +1557,21 @@ export const CraftsmanPortalView: React.FC<CraftsmanPortalViewProps> = ({
                             placeholder="وصف الخدمة..."
                             className="w-full px-3 py-1.5 bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg"
                           />
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                value={editSrvImage}
-                                onChange={(e) => setEditSrvImage(e.target.value)}
-                                placeholder="رابط الصورة أو رفع..."
-                                className="flex-1 px-2.5 py-1.5 bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg"
-                              />
-                              <label className="px-2.5 py-1.5 bg-white border border-[#0E7C5B] text-[#0E7C5B] rounded-lg font-semibold cursor-pointer">
-                                صورة
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  className="hidden"
-                                  onChange={async (e) => {
-                                    const file = e.target.files?.[0];
-                                    e.target.value = '';
-                                    if (!file) return;
-                                    try {
-                                      setEditSrvImage(await compressImageToDataUrl(file));
-                                    } catch (err) {
-                                      setErrorNotice(err instanceof Error ? err.message : 'تعذر قراءة الصورة.');
-                                    }
-                                  }}
-                                />
-                              </label>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                value={editSrvVideoUrl}
-                                onChange={(e) => setEditSrvVideoUrl(e.target.value)}
-                                placeholder="رابط الفيديو / يوتيوب أو رفع..."
-                                className="flex-1 px-2.5 py-1.5 bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg"
-                              />
-                              <label className="px-2.5 py-1.5 bg-[#121619] text-white rounded-lg font-semibold cursor-pointer">
-                                فيديو
-                                <input
-                                  type="file"
-                                  accept="video/mp4,video/webm,video/ogg,video/quicktime"
-                                  className="hidden"
-                                  onChange={async (e) => {
-                                    const file = e.target.files?.[0];
-                                    e.target.value = '';
-                                    if (!file) return;
-                                    try {
-                                      setEditSrvVideoUrl(await readVideoToDataUrl(file));
-                                    } catch (err) {
-                                      setErrorNotice(err instanceof Error ? err.message : 'تعذر قراءة الفيديو.');
-                                    }
-                                  }}
-                                />
-                              </label>
-                            </div>
-                          </div>
+                          <AssortmentMediaControls
+                            key={`craft-edit-media-${srv.id}`}
+                            subjectType="service"
+                            itemTitle={editSrvTitle}
+                            itemDescription={editSrvDesc}
+                            itemCategory={catInfo.mainName}
+                            itemPrice={Number(editSrvPrice) || undefined}
+                            imageValue={editSrvImage}
+                            onImageChange={setEditSrvImage}
+                            videoValue={editSrvVideoUrl}
+                            onVideoChange={setEditSrvVideoUrl}
+                            defaultVideoExpanded
+                            compact
+                            onErrorToast={(msg) => setErrorNotice(msg)}
+                          />
                           <label className="flex items-center gap-2 cursor-pointer">
                             <input
                               type="checkbox"

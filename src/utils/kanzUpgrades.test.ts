@@ -1304,7 +1304,21 @@ test('resolveCategoryLiveImage resolves explicit URLs safely, blocks unsafe sche
     ...safeCat,
     imageUrl: 'javascript:alert(1)',
   };
-  assert.equal(resolveCategoryLiveImage(xssCat), DEFAULT_CATEGORY_FALLBACK_IMAGE);
+  assert.equal(
+    resolveCategoryLiveImage(xssCat),
+    '/src/assets/images/cat_yemen_perfume_1797884523899.jpg'
+  );
+
+  const unmatchedXssCat: PlatformCategory = {
+    ...safeCat,
+    id: 'cat-unmatched-custom',
+    name: 'قسم خاص عام',
+    imageUrl: 'javascript:alert(1)',
+  };
+  assert.equal(
+    resolveCategoryLiveImage(unmatchedXssCat),
+    DEFAULT_CATEGORY_FALLBACK_IMAGE
+  );
 
   const coffeeCat: PlatformCategory = {
     ...safeCat,

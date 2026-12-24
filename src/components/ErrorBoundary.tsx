@@ -29,9 +29,13 @@ export class ErrorBoundary extends React.Component<Props, State> {
       /Failed to fetch dynamically imported module/i.test(error.message) ||
       /error loading dynamically imported module/i.test(error.message);
     if (isChunkError && typeof window !== 'undefined') {
-      const reloaded = window.sessionStorage.getItem('kanz_err_chunk_reloaded');
-      if (!reloaded) {
-        window.sessionStorage.setItem('kanz_err_chunk_reloaded', '1');
+      try {
+        const reloaded = window.sessionStorage.getItem('kanz_err_chunk_reloaded');
+        if (!reloaded) {
+          window.sessionStorage.setItem('kanz_err_chunk_reloaded', '1');
+          void applyAppUpdate();
+        }
+      } catch {
         void applyAppUpdate();
       }
       return;

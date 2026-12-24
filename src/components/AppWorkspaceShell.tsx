@@ -32,10 +32,8 @@ import {
 import type {
   AppShellModeId,
   CurrencyConfig,
-  PermissionKey,
   PlatformUser,
   SiteContentConfig,
-  UserRole,
   SupportedCurrencyCode,
 } from '../types/platform';
 import {
@@ -69,7 +67,6 @@ interface AppWorkspaceShellProps {
   onPrefetchSection?: (section: AppSection) => void;
   currentUser: PlatformUser;
   hasBusinessAccess: boolean;
-  roleEntryPermissions?: Partial<Record<UserRole, PermissionKey[]>>;
   onOpenAuth: () => void;
   onOpenAiAssistant: () => void;
   onOpenStoreNotifications?: () => void;
@@ -105,7 +102,6 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
   onPrefetchSection,
   currentUser,
   hasBusinessAccess,
-  roleEntryPermissions,
   onOpenAuth,
   onOpenAiAssistant,
   onOpenStoreNotifications,
@@ -184,42 +180,28 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         label: 'المتاجر والخدمات',
         group: 'markets',
         icon: <Store className="w-4 h-4 shrink-0" />,
-        allowed: hasPermission(currentUser, 'view_storefront', roleEntryPermissions),
+        allowed: hasPermission(currentUser, 'view_storefront'),
       },
       {
         id: 'transport',
         label: 'النقل والتوصيل',
         group: 'markets',
         icon: <Truck className="w-4 h-4 shrink-0" />,
-        allowed: hasPermission(currentUser, 'direct_transport', roleEntryPermissions),
+        allowed: hasPermission(currentUser, 'direct_transport'),
       },
       {
         id: 'haraj',
         label: 'بيع وشراء',
         group: 'markets',
         icon: <Tag className="w-4 h-4 shrink-0" />,
-        allowed: hasPermission(currentUser, 'haraj_market', roleEntryPermissions),
+        allowed: hasPermission(currentUser, 'haraj_market'),
       },
       {
         id: 'real_estate',
         label: 'العقارات',
         group: 'markets',
         icon: <Building2 className="w-4 h-4 shrink-0" />,
-        allowed: hasPermission(currentUser, 'real_estate_market', roleEntryPermissions),
-      },
-      {
-        id: 'healthcare',
-        label: 'المستشفيات والعيادات',
-        group: 'markets',
-        icon: <Stethoscope className="w-4 h-4 shrink-0" />,
-        allowed: true,
-      },
-      {
-        id: 'jobs',
-        label: 'الوظائف',
-        group: 'markets',
-        icon: <Briefcase className="w-4 h-4 shrink-0" />,
-        allowed: true,
+        allowed: hasPermission(currentUser, 'real_estate_market'),
       },
       {
         id: 'healthcare',
@@ -240,7 +222,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         label: 'طلباتي',
         group: 'markets',
         icon: <PackageSearch className="w-4 h-4 shrink-0" />,
-        allowed: hasPermission(currentUser, 'track_orders', roleEntryPermissions),
+        allowed: hasPermission(currentUser, 'track_orders'),
       },
       {
         id: 'merchant',
@@ -248,7 +230,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         group: 'portals',
         icon: <Briefcase className="w-4 h-4 shrink-0" />,
         allowed:
-          hasPermission(currentUser, 'merchant_portal', roleEntryPermissions) &&
+          hasPermission(currentUser, 'merchant_portal') &&
           currentUser.role !== 'craftsman',
       },
       {
@@ -264,7 +246,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         group: 'portals',
         icon: <Wrench className="w-4 h-4 shrink-0" />,
         allowed:
-          hasPermission(currentUser, 'craftsman_portal', roleEntryPermissions) ||
+          hasPermission(currentUser, 'craftsman_portal') ||
           currentUser.role === 'craftsman',
       },
       {
@@ -288,22 +270,17 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         label: 'طلبات التوصيل',
         group: 'portals',
         icon: <Compass className="w-4 h-4 shrink-0" />,
-        allowed: hasPermission(currentUser, 'driver_portal', roleEntryPermissions),
+        allowed: hasPermission(currentUser, 'driver_portal'),
       },
       {
         id: 'admin',
         label: 'لوحة التحكم',
         group: 'admin',
         icon: <Shield className="w-4 h-4 shrink-0" />,
-        allowed: hasPermission(currentUser, 'admin_dashboard', roleEntryPermissions),
+        allowed: hasPermission(currentUser, 'admin_dashboard'),
       },
     ];
-    const seenIds = new Set<AppSection>();
-    return all.filter((item) => {
-      if (!item.allowed || seenIds.has(item.id)) return false;
-      seenIds.add(item.id);
-      return true;
-    });
+    return all.filter((item) => item.allowed);
   }, [currentUser, hasBusinessAccess]);
 
   const activeNavItem =
@@ -389,6 +366,13 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
             <img
               src={logoSrc}
               alt={siteContent.siteName}
+              onError={(e) => {
+                const img = e.currentTarget;
+                if (!img.dataset.fbApplied) {
+                  img.dataset.fbApplied = '1';
+                  img.src = '/icon.svg';
+                }
+              }}
               className="w-8 h-8 rounded-lg border object-cover"
               style={{ borderColor: surfaceTheme.borderColor }}
             />
@@ -639,6 +623,13 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
                 <img
                   src={logoSrc}
                   alt={siteContent.siteName}
+                  onError={(e) => {
+                    const img = e.currentTarget;
+                    if (!img.dataset.fbApplied) {
+                      img.dataset.fbApplied = '1';
+                      img.src = '/icon.svg';
+                    }
+                  }}
                   className="w-8 h-8 rounded-xl border shrink-0 object-cover"
                   style={{ borderColor: surfaceTheme.borderColor }}
                 />
@@ -824,6 +815,13 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
                   <img
                     src={logoSrc}
                     alt={siteContent.siteName}
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (!img.dataset.fbApplied) {
+                        img.dataset.fbApplied = '1';
+                        img.src = '/icon.svg';
+                      }
+                    }}
                     className="w-7 h-7 rounded-lg border shrink-0 object-cover"
                     style={{ borderColor: surfaceTheme.borderColor }}
                   />
@@ -892,6 +890,13 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
                 <img
                   src={logoSrc}
                   alt={siteContent.siteName}
+                  onError={(e) => {
+                    const img = e.currentTarget;
+                    if (!img.dataset.fbApplied) {
+                      img.dataset.fbApplied = '1';
+                      img.src = '/icon.svg';
+                    }
+                  }}
                   className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg border object-cover shrink-0"
                   style={{ borderColor: surfaceTheme.borderColor }}
                 />
@@ -1048,6 +1053,13 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
                 <img
                   src={logoSrc}
                   alt={siteContent.siteName}
+                  onError={(e) => {
+                    const img = e.currentTarget;
+                    if (!img.dataset.fbApplied) {
+                      img.dataset.fbApplied = '1';
+                      img.src = '/icon.svg';
+                    }
+                  }}
                   className="w-7 h-7 rounded-lg border object-cover shrink-0"
                   style={{ borderColor: surfaceTheme.borderColor }}
                 />
@@ -1186,6 +1198,13 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
               <img
                 src={logoSrc}
                 alt={siteContent.siteName}
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  if (!img.dataset.fbApplied) {
+                    img.dataset.fbApplied = '1';
+                    img.src = '/icon.svg';
+                  }
+                }}
                 className="w-7 h-7 rounded-lg border object-cover shrink-0"
                 style={{ borderColor: surfaceTheme.borderColor }}
               />

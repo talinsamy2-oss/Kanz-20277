@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
+  Clock,
   Mail,
   MapPin,
   Megaphone,
   MessageCircle,
   Phone,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type {
   CommissionConfig,
@@ -122,8 +124,8 @@ const BANNER_CARD_STYLES: Record<
 
 const STYLE_PRESET_CLASSES: Record<string, string> = {
   modern_flat: 'shadow-xs',
-  gradient_glow: 'shadow-md bg-gradient-to-r from-emerald-50/80 via-white to-amber-50/50',
-  glassmorphism: 'backdrop-blur-md bg-white/90 shadow-sm',
+  gradient_glow: 'shadow-md bg-gradient-to-r from-emerald-50/80 via-white to-amber-50/50 dark:from-emerald-950/40 dark:via-[#171C21] dark:to-amber-950/30',
+  glassmorphism: 'backdrop-blur-md bg-white/90 dark:bg-[#171C21]/90 shadow-sm',
   bordered_classic: 'border-2 shadow-xs',
 };
 
@@ -203,7 +205,6 @@ export const InterfacePromoBanners: React.FC<InterfacePromoBannersProps> = ({
             STYLE_PRESET_CLASSES[banner.stylePreset || 'modern_flat'] || '';
           const safeImg = sanitizeSafeMediaUrl(banner.imageUrl, '');
           const isHero = banner.size === 'hero_large';
-          const isCompact = banner.size === 'compact';
 
           let expiresText = '';
           if (banner.expiresAt) {
@@ -220,7 +221,7 @@ export const InterfacePromoBanners: React.FC<InterfacePromoBannersProps> = ({
             <article
               key={banner.id}
               className={`border rounded-2xl overflow-hidden flex flex-col sm:flex-row items-stretch justify-between gap-4 ${
-                isHero ? 'lg:col-span-2 p-6 sm:p-8 bg-gradient-to-r from-[#0E7C5B]/10 via-white to-[#D4A459]/10' : 'p-4 sm:p-5'
+                isHero ? 'lg:col-span-2 p-6 sm:p-8 bg-gradient-to-r from-[#0E7C5B]/10 via-white to-[#D4A459]/10 dark:from-[#0E7C5B]/20 dark:via-[#171C21] dark:to-[#D4A459]/15' : 'p-4 sm:p-5'
               } ${styles.container} ${stylePresetClass}`}
             >
               <div className="flex-1 flex flex-col justify-between gap-3 min-w-0">
@@ -235,8 +236,9 @@ export const InterfacePromoBanners: React.FC<InterfacePromoBannersProps> = ({
                       </span>
                     )}
                     {expiresText && (
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                        ⏳ {expiresText}
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-700/60">
+                        <Clock className="w-3 h-3 shrink-0" />
+                        <span>{expiresText}</span>
                       </span>
                     )}
                   </div>
@@ -267,7 +269,15 @@ export const InterfacePromoBanners: React.FC<InterfacePromoBannersProps> = ({
                     src={safeImg}
                     alt={banner.title}
                     loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (!img.dataset.fbApplied) {
+                        img.dataset.fbApplied = '1';
+                        img.src = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
+                      }
+                    }}
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -303,6 +313,15 @@ export const SiteFooter: React.FC<SiteFooterProps> = React.memo(({
             <img
               src={logoSrc}
               alt={content.siteName}
+              loading="lazy"
+              decoding="async"
+              onError={(e) => {
+                const img = e.currentTarget;
+                if (!img.dataset.fbApplied) {
+                  img.dataset.fbApplied = '1';
+                  img.src = '/icon.svg';
+                }
+              }}
               className="w-9 h-9 rounded-xl border border-white/15 object-cover bg-white/5"
             />
             <div>
@@ -420,41 +439,47 @@ export const SiteFooter: React.FC<SiteFooterProps> = React.memo(({
           onClick={(event) => event.target === event.currentTarget && setPolicyOpen(false)}
           className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
         >
-          <div className="w-full max-w-2xl max-h-[88dvh] overflow-y-auto rounded-2xl border border-[#E2DFD7] bg-white text-[#121619] shadow-2xl">
-            <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-[#E2DFD7] bg-white px-5 py-4">
+          <div className="w-full max-w-2xl max-h-[88dvh] overflow-y-auto rounded-2xl border border-[#E2DFD7] dark:border-[#2A3138] bg-white dark:bg-[#161B20] text-[#121619] dark:text-[#F5F2EB] shadow-2xl">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-[#E2DFD7] dark:border-[#2A3138] bg-white dark:bg-[#161B20] px-5 py-4">
               <div>
                 <h2 className="text-base font-extrabold">سياسات الطلب والدعم</h2>
-                <p className="mt-0.5 text-xs text-[#66736C]">شروط واضحة قبل الإتمام وبعد التسليم</p>
+                <p className="mt-0.5 text-xs text-[#66736C] dark:text-[#9CA3AF]">شروط واضحة قبل الإتمام وبعد التسليم</p>
               </div>
-              <button type="button" onClick={() => setPolicyOpen(false)} aria-label="إغلاق السياسات" className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2DFD7] cursor-pointer">
-                ×
+              <button
+                type="button"
+                onClick={() => setPolicyOpen(false)}
+                aria-label="إغلاق السياسات"
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2DFD7] dark:border-[#2A3138] hover:bg-[#FAF9F6] dark:hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
               </button>
             </div>
             <div className="space-y-3 p-5 text-sm leading-relaxed">
-              <section className="rounded-xl border border-[#E2DFD7] p-4">
+              <section className="rounded-xl border border-[#E2DFD7] dark:border-[#2A3138] p-4">
                 <h3 className="font-bold">الشحن والتسليم</h3>
-                <p className="mt-1 text-xs text-[#4B5563]">تعتمد رسوم التوصيل والموعد المتوقع على محافظة ومقر المتجر ووجهة العميل. يظهر التكلفة النهائية قبل تأكيد الطلب، ويُراجع العنوان ونقطة الاستلام قبل الإرسال.</p>
+                <p className="mt-1 text-xs text-[#4B5563] dark:text-[#CBD5E1]">تعتمد رسوم التوصيل والموعد المتوقع على محافظة ومقر المتجر ووجهة العميل. تظهر التكلفة النهائية قبل تأكيد الطلب، ويُراجع العنوان ونقطة الاستلام قبل الإرسال.</p>
               </section>
-              <section className="rounded-xl border border-[#E2DFD7] p-4">
+              <section className="rounded-xl border border-[#E2DFD7] dark:border-[#2A3138] p-4">
                 <h3 className="font-bold">فحص الصندوق والاستبدال والاسترجاع</h3>
-                <p className="mt-1 text-xs text-[#4B5563]">افحص المنتج عند التسليم عند توفر فحص الصندوق. لا تسلم رمز الاستلام إلا بعد التأكد من الحالة والمواصفات. يبدأ طلب الاستبدال أو الاسترجاع بالتواصل مع الدعم، وتُحدد نتيجة الطلب وفق حالة المنتج وسياسة المتجر.</p>
+                <p className="mt-1 text-xs text-[#4B5563] dark:text-[#CBD5E1]">افحص المنتج عند التسليم عند توفر فحص الصندوق. لا تسلم رمز الاستلام إلا بعد التأكد من الحالة والمواصفات. يبدأ طلب الاستبدال أو الاسترجاع بالتواصل مع الدعم، وتُحدد نتيجة الطلب وفق حالة المنتج وسياسة المتجر.</p>
               </section>
-              <section className="rounded-xl border border-[#E2DFD7] p-4">
+              <section className="rounded-xl border border-[#E2DFD7] dark:border-[#2A3138] p-4">
                 <h3 className="font-bold">الخصوصية وشروط الاستخدام</h3>
-                <p className="mt-1 text-xs text-[#4B5563]">تستخدم بيانات التوصيل فقط لتنفيذ الطلب والتواصل بخصوصه وتتبع الشحنة. يرجى إدخال معلومات دقيقة وتجنب مشاركة رموز الأمان إلا مع الكيان المخول عند التسليم.</p>
+                <p className="mt-1 text-xs text-[#4B5563] dark:text-[#CBD5E1]">تستخدم بيانات التوصيل فقط لتنفيذ الطلب والتواصل بخصوصه وتتبع الشحنة. يرجى إدخال معلومات دقيقة وتجنب مشاركة رموز الأمان إلا مع الكيان المخول عند التسليم.</p>
               </section>
-              <section className="rounded-xl border border-[#0E7C5B]/30 bg-[#ECFDF5] p-4">
-                <h3 className="font-bold text-[#0B6449]">خدمة العملاء</h3>
-                <p className="mt-1 text-xs text-[#4B5563]">أوقات المساعدة: يوميًا من 8 صباحًا حتى 10 مساءً بحسب جاهزية الفريق.</p>
+              <section className="rounded-xl border border-[#0E7C5B]/30 bg-[#ECFDF5] dark:bg-[#0E7C5B]/15 p-4">
+                <h3 className="font-bold text-[#0B6449] dark:text-emerald-300">خدمة العملاء</h3>
+                <p className="mt-1 text-xs text-[#4B5563] dark:text-[#CBD5E1]">أوقات المساعدة: يوميًا من 8 صباحًا حتى 10 مساءً بحسب جاهزية الفريق.</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {content.supportPhone && <a href={`tel:${content.supportPhone}`} className="rounded-lg border border-[#0E7C5B] px-3 py-2 text-xs font-bold text-[#0B6449]">اتصال: {content.supportPhone}</a>}
-                  {content.supportEmail && <a href={`mailto:${content.supportEmail}`} className="rounded-lg border border-[#0E7C5B] px-3 py-2 text-xs font-bold text-[#0B6449]">البريد: {content.supportEmail}</a>}
+                  {content.supportPhone && <a href={`tel:${content.supportPhone}`} className="rounded-lg border border-[#0E7C5B] px-3 py-2 text-xs font-bold text-[#0B6449] dark:text-emerald-300">اتصال: {content.supportPhone}</a>}
+                  {content.supportEmail && <a href={`mailto:${content.supportEmail}`} className="rounded-lg border border-[#0E7C5B] px-3 py-2 text-xs font-bold text-[#0B6449] dark:text-emerald-300">البريد: {content.supportEmail}</a>}
                   {config.supportWhatsappNumber && <a href={`https://wa.me/${config.supportWhatsappNumber}`} target="_blank" rel="noopener noreferrer" className="rounded-lg bg-[#0E7C5B] px-3 py-2 text-xs font-bold text-white">محادثة واتساب</a>}
                 </div>
               </section>
             </div>
           </div>
         </div>
-      )}    </footer>
+      )}
+    </footer>
   );
 });

@@ -95,19 +95,6 @@ export interface CommunityHubRouteDeps {
     referenceCode: string;
     note: string;
   }) => Promise<{ ok: true; newBalance: number } | { ok: false; error: string }>;
-  chargeHealthcareAppointmentFee?: (params: {
-    userId: string;
-    amountYer: number;
-    referenceCode: string;
-    note: string;
-  }) => Promise<{ ok: true; newBalance: number } | { ok: false; error: string }>;
-  refundHealthcareAppointmentFee?: (params: {
-    userId: string;
-    amountYer: number;
-    paymentReference: string;
-    bookingCode: string;
-  }) => Promise<{ ok: true; newBalance: number } | { ok: false; error: string }>;
-  getHealthcareCommissionPercent?: () => number;
   appendAudit?: (
     actorName: string,
     actorRole: UserRole,
@@ -116,15 +103,11 @@ export interface CommunityHubRouteDeps {
     severity?: 'info' | 'warning' | 'critical'
   ) => void;
   dispatchNotification?: (params: {
-    userId?: string;
-    type?: string;
-    eventType?: 'chat_message' | 'system_alert';
-    kind?: 'chat:message' | 'system:alert' | 'healthcare_call' | 'healthcare_message';
-    targetUserIds?: string[];
-    actorUserId?: string;
+    userId: string;
+    type: string;
     title: string;
     body: string;
-    section?: 'healthcare' | 'doctor' | 'jobs';
+    section?: string;
   }) => void;
 }
 
@@ -178,12 +161,10 @@ interface AppointmentClinicalMeta {
   lastCallAt?: string;
   attachments?: AppointmentAttachment[];
   messages?: AppointmentMessage[];
-  paymentStatus?: HealthcareAppointment['paymentStatus'];
-  paymentMethod?: HealthcareAppointment['paymentMethod'];
+  paymentStatus?: 'waived' | 'pending_payment' | 'paid';
   paymentReference?: string;
-  platformFeePercent?: number;
-  platformFeeYer?: number;
-  facilityNetYer?: number;
+  paymentConfirmedBy?: string;
+  paidAt?: string;
 }
 
 interface PersistedCommunityStore {
@@ -314,10 +295,13 @@ function applyFacilityGeoOverlay(f: HealthcareFacility): HealthcareFacility {
 
 function applyAppointmentOverlay(a: HealthcareAppointment): HealthcareAppointment {
   const meta = appointmentMetaOverlay[a.id];
+  const defaultPaymentStatus: 'waived' | 'pending_payment' | 'paid' =
+    (a.feeYer || 0) <= 0 ? 'waived' : a.status === 'confirmed' || a.status === 'completed' ? 'paid' : 'pending_payment';
   if (!meta) {
     return {
       ...a,
       consultationType: a.consultationType || 'in_person',
+      paymentStatus: a.paymentStatus || defaultPaymentStatus,
       attachments: Array.isArray(a.attachments) ? a.attachments : [],
       messages: Array.isArray(a.messages) ? a.messages : [],
     };
@@ -337,12 +321,10 @@ function applyAppointmentOverlay(a: HealthcareAppointment): HealthcareAppointmen
     completedAt: meta.completedAt ?? a.completedAt,
     lastCallStatus: meta.lastCallStatus ?? a.lastCallStatus,
     lastCallAt: meta.lastCallAt ?? a.lastCallAt,
-    paymentStatus: meta.paymentStatus ?? a.paymentStatus,
-    paymentMethod: meta.paymentMethod ?? a.paymentMethod,
+    paymentStatus: meta.paymentStatus ?? a.paymentStatus ?? defaultPaymentStatus,
     paymentReference: meta.paymentReference ?? a.paymentReference,
-    platformFeePercent: meta.platformFeePercent ?? a.platformFeePercent,
-    platformFeeYer: meta.platformFeeYer ?? a.platformFeeYer,
-    facilityNetYer: meta.facilityNetYer ?? a.facilityNetYer,
+    paymentConfirmedBy: meta.paymentConfirmedBy ?? a.paymentConfirmedBy,
+    paidAt: meta.paidAt ?? a.paidAt,
     attachments: Array.isArray(meta.attachments)
       ? meta.attachments
       : Array.isArray(a.attachments)
@@ -657,9 +639,6 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
     getJobsConfig,
     saveJobsConfig,
     chargeJobPostingFee,
-    chargeHealthcareAppointmentFee,
-    refundHealthcareAppointmentFee,
-    getHealthcareCommissionPercent,
     appendAudit,
     dispatchNotification,
   } = deps;
@@ -825,8 +804,10 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
   app.post('/api/healthcare/my-facility/ensure', async (req, res) => {
     const actor = requireActiveActor(req, res);
     if (!actor) return;
-    if (actor.role !== 'hospital' && actor.role !== 'clinic' && actor.role !== 'pharmacy') {
-      res.status(403).json({ error: 'هذا الإجراء مخصص للمنشآت الطبية فقط.' });
+    if (actor.role !== 'hospital' && actor.role !== 'clinic') {
+      res.status(403).json({
+        error: 'ملف المنشأة الطبية وحجوزات المواعيد مخصص للمستشفيات والعيادات فقط. الصيدليات وتجار الجملة يديرون منتجاتهم ومبيعاتهم عبر بوابة المتجر والأعمال.',
+      });
       return;
     }
 
@@ -834,7 +815,7 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
       const facility = await upsertMedicalEntityFacilityDraft({
         ownerId: actor.id,
         name: actor.medicalEntityName || actor.name,
-        facilityType: actor.role === 'hospital' ? 'hospital' : actor.role === 'pharmacy' ? 'pharmacy' : 'clinic',
+        facilityType: actor.role === 'hospital' ? 'hospital' : 'clinic',
         governorate: actor.governorate || 'أمانة العاصمة',
         district: actor.district || 'السبعين',
         address: actor.savedAddress || actor.district || '',
@@ -878,13 +859,17 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
       await ensureCommunityTablesAndSeed();
       const now = new Date().toISOString();
       const isAdmin = ADMIN_ROLES.has(actor.role);
+      const requestedOwnerId =
+        isAdmin && typeof (req.body as any)?.ownerId === 'string' && (req.body as any).ownerId.trim()
+          ? String((req.body as any).ownerId).trim()
+          : actor.id;
       const facility: HealthcareFacility = {
         id: makeId('hc'),
-        ownerId: actor.id,
+        ownerId: requestedOwnerId,
         ...validated.data,
         doctors: [],
-        verified: isAdmin,
-        active: true,
+        verified: isAdmin ? Boolean((req.body as any)?.verified ?? true) : false,
+        active: isAdmin ? Boolean((req.body as any)?.active ?? true) : true,
         rating: 4.8,
         createdAt: now,
         updatedAt: now,
@@ -964,9 +949,22 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
       const verified = isAdmin && typeof body.verified === 'boolean' ? body.verified : existing.verified;
       const now = new Date().toISOString();
 
-      let next: HealthcareFacility = { ...existing, active, verified, updatedAt: now };
+      const nextOwnerId =
+        isAdmin && typeof body.ownerId === 'string' && body.ownerId.trim()
+          ? body.ownerId.trim()
+          : existing.ownerId;
+      let next: HealthcareFacility = {
+        ...existing,
+        ownerId: nextOwnerId,
+        active,
+        verified,
+        updatedAt: now,
+      };
       const hasProfileEdits =
         body.name !== undefined ||
+        body.facilityType !== undefined ||
+        body.governorate !== undefined ||
+        body.district !== undefined ||
         body.phone !== undefined ||
         body.whatsapp !== undefined ||
         body.address !== undefined ||
@@ -992,6 +990,7 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         next = {
           ...next,
           ...validated.data,
+          ownerId: nextOwnerId,
           doctors: existing.doctors || [],
           active,
           verified,
@@ -1022,6 +1021,7 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         await sqlDb
           .update(healthcareFacilities)
           .set({
+            ownerId: next.ownerId,
             name: next.name,
             facilityType: next.facilityType,
             governorate: next.governorate,
@@ -1520,7 +1520,7 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
       const uploadedByRole: AppointmentAttachment['uploadedByRole'] =
         actor.role === 'doctor'
           ? 'doctor'
-          : actor.role === 'hospital' || actor.role === 'clinic' || actor.role === 'pharmacy'
+          : actor.role === 'hospital' || actor.role === 'clinic'
             ? 'facility'
             : ADMIN_ROLES.has(actor.role)
               ? 'admin'
@@ -1756,12 +1756,16 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
       return;
     }
 
-    let chargedPayment: { referenceCode: string; amountYer: number; bookingCode: string } | null = null;
-    let createdAppointment: HealthcareAppointment | null = null;
     try {
       const facility = await loadFacilityById(validated.data.facilityId);
       if (!facility || !facility.active) {
         res.status(404).json({ error: 'المنشأة الطبية غير متاحة للحجز حالياً.' });
+        return;
+      }
+      if (facility.facilityType === 'pharmacy') {
+        res.status(400).json({
+          error: 'الصيدليات مخصصة لعرض المنتجات والبيع المباشر عبر المتجر وليس لحجز المواعيد أو المعاينة.',
+        });
         return;
       }
 
@@ -1844,44 +1848,10 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         consultationType: validated.data.consultationType,
       });
 
-      const configuredCommission = Number(getHealthcareCommissionPercent?.() ?? 0);
-      const platformFeePercent = Number.isFinite(configuredCommission)
-        ? Math.min(50, Math.max(0, configuredCommission))
-        : 0;
-      const platformFeeYer = Math.round((feeYer * platformFeePercent) / 100);
-      const facilityNetYer = Math.max(0, feeYer - platformFeeYer);
-      const appointmentId = makeId('appt');
-      const bookingCode = generateBookingCode(Date.now(), crypto.randomBytes(2).toString('hex'));
-      const paymentReference = feeYer > 0 ? `MED-${bookingCode}` : undefined;
-      let walletBalance: number | undefined;
-
-      if (feeYer > 0) {
-        if (!chargeHealthcareAppointmentFee || !paymentReference) {
-          res.status(503).json({
-            error: 'الدفع عبر محفظة المنصة غير متاح حالياً، ولم يتم إنشاء الحجز.',
-          });
-          return;
-        }
-        const payment = await chargeHealthcareAppointmentFee({
-          userId: actor.id,
-          amountYer: feeYer,
-          referenceCode: paymentReference,
-          note: `دفع كشفية ${facility.name} للحجز ${bookingCode}. عمولة المنصة ${platformFeeYer} ر.ي، ومستحق المنشأة ${facilityNetYer} ر.ي.`,
-        });
-        if (!payment.ok) {
-          res.status(402).json({
-            error: payment.error || 'رصيد محفظة كنز غير كافٍ لإتمام الحجز.',
-          });
-          return;
-        }
-        chargedPayment = { referenceCode: paymentReference, amountYer: feeYer, bookingCode };
-        walletBalance = payment.newBalance;
-      }
-
       const now = new Date().toISOString();
       const appointment: HealthcareAppointment = {
-        id: appointmentId,
-        bookingCode,
+        id: makeId('appt'),
+        bookingCode: generateBookingCode(Date.now(), crypto.randomBytes(2).toString('hex')),
         facilityId: facility.id,
         facilityName: facility.name,
         userId: actor.id,
@@ -1906,12 +1876,7 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         messages: [],
         notes: validated.data.notes || undefined,
         feeYer,
-        paymentStatus: feeYer > 0 ? 'paid_wallet' : 'free',
-        paymentMethod: feeYer > 0 ? 'platform_wallet' : 'free',
-        paymentReference,
-        platformFeePercent,
-        platformFeeYer,
-        facilityNetYer,
+        paymentStatus: feeYer > 0 ? 'pending_payment' : 'waived',
         status: 'pending',
         createdAt: now,
         updatedAt: now,
@@ -1924,14 +1889,9 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         doctorUserId: appointment.doctorUserId,
         scheduledTime: appointment.scheduledTime,
         queueNumber: appointment.queueNumber,
+        paymentStatus: feeYer > 0 ? 'pending_payment' : 'waived',
         attachments: appointment.attachments || [],
         messages: [],
-        paymentStatus: appointment.paymentStatus,
-        paymentMethod: appointment.paymentMethod,
-        paymentReference: appointment.paymentReference,
-        platformFeePercent: appointment.platformFeePercent,
-        platformFeeYer: appointment.platformFeeYer,
-        facilityNetYer: appointment.facilityNetYer,
       };
 
       if (isSqlConfigured()) {
@@ -1957,7 +1917,6 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
       } else {
         memoryAppointments.unshift(appointment);
       }
-      createdAppointment = appointment;
 
       const typeLabelAr =
         appointment.consultationType === 'remote' ? 'استشارة عن بُعد' : 'حجز موعد';
@@ -1986,37 +1945,8 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
 
       persistStoreToDisk();
       appendAudit?.(actor.name, actor.role, 'healthcare.appointment.book', appointment.bookingCode);
-      res.status(201).json({
-        ok: true,
-        appointment: applyAppointmentOverlay(appointment),
-        walletBalance,
-      });
+      res.status(201).json({ ok: true, appointment: applyAppointmentOverlay(appointment) });
     } catch {
-      if (createdAppointment) {
-        res.status(201).json({
-          ok: true,
-          appointment: applyAppointmentOverlay(createdAppointment),
-        });
-        return;
-      }
-      if (chargedPayment && refundHealthcareAppointmentFee) {
-        try {
-          await refundHealthcareAppointmentFee({
-            userId: actor.id,
-            amountYer: chargedPayment.amountYer,
-            paymentReference: chargedPayment.referenceCode,
-            bookingCode: chargedPayment.bookingCode,
-          });
-        } catch {
-          appendAudit?.(
-            actor.name,
-            actor.role,
-            'healthcare.appointment.payment_refund_failed',
-            chargedPayment.referenceCode,
-            'critical'
-          );
-        }
-      }
       res.status(500).json({ error: 'تعذر تأكيد حجز الموعد حالياً.' });
     }
   });
@@ -2054,39 +1984,36 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         }
       }
 
-      if (nextStatus === 'cancelled' && existing.status === 'completed') {
-        res.status(409).json({ error: 'لا يمكن إلغاء موعد مكتمل من هذا المسار.' });
+      if (existing.status === 'cancelled' || existing.status === 'completed') {
+        if (existing.status !== nextStatus) {
+          res.status(400).json({ error: 'لا يمكن تغيير حالة موعد مكتمل أو ملغي مسبقاً.' });
+          return;
+        }
+      }
+
+      const overlaidExisting = applyAppointmentOverlay(existing);
+      if (
+        nextStatus === 'completed' &&
+        (existing.feeYer || 0) > 0 &&
+        overlaidExisting.paymentStatus !== 'paid' &&
+        existing.status !== 'confirmed'
+      ) {
+        res.status(400).json({
+          error: 'لا يمكن إتمام استشارة مدفوعة قبل تأكيد سداد الرسوم أو اعتماد الموعد من المنشأة.',
+        });
         return;
       }
 
-      let refundedWalletBalance: number | undefined;
-      if (
-        nextStatus === 'cancelled' &&
-        existing.paymentStatus === 'paid_wallet' &&
-        existing.feeYer > 0
-      ) {
-        if (!refundHealthcareAppointmentFee || !existing.paymentReference) {
-          res.status(503).json({ error: 'تعذر تنفيذ استرداد المبلغ حالياً؛ لم يتم إلغاء الموعد.' });
-          return;
-        }
-        const refund = await refundHealthcareAppointmentFee({
-          userId: existing.userId,
-          amountYer: existing.feeYer,
-          paymentReference: existing.paymentReference,
-          bookingCode: existing.bookingCode,
-        });
-        if (!refund.ok) {
-          res.status(503).json({ error: refund.error || 'تعذر استرداد المبلغ؛ لم يتم إلغاء الموعد.' });
-          return;
-        }
-        refundedWalletBalance = refund.newBalance;
+      const updatedAt = new Date().toISOString();
+      if (nextStatus === 'confirmed' && (existing.feeYer || 0) > 0 && overlaidExisting.paymentStatus === 'pending_payment') {
+        const prevMeta = appointmentMetaOverlay[id] || {};
         appointmentMetaOverlay[id] = {
-          ...(appointmentMetaOverlay[id] || {}),
-          paymentStatus: 'refunded',
+          ...prevMeta,
+          paymentStatus: 'paid',
+          paymentConfirmedBy: actor.name,
+          paidAt: updatedAt,
         };
       }
-
-      const updatedAt = new Date().toISOString();
       if (isSqlConfigured()) {
         await sqlDb
           .update(healthcareAppointments)
@@ -2097,6 +2024,7 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         if (memIdx >= 0) {
           memoryAppointments[memIdx] = {
             ...memoryAppointments[memIdx],
+            ...(appointmentMetaOverlay[id] || {}),
             status: nextStatus as AppointmentStatus,
             updatedAt,
           };
@@ -2135,15 +2063,105 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         appointment: applyAppointmentOverlay({
           ...existing,
           status: nextStatus as AppointmentStatus,
-          ...(nextStatus === 'cancelled' && existing.paymentStatus === 'paid_wallet'
-            ? { paymentStatus: 'refunded' as const }
-            : {}),
           updatedAt,
         }),
-        walletBalance: refundedWalletBalance,
       });
     } catch {
       res.status(500).json({ error: 'تعذر تحديث حالة الموعد.' });
+    }
+  });
+
+  app.post('/api/healthcare/appointments/:id/confirm-payment', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+
+    const id = String(req.params.id || '').trim();
+    const rawRef = String((req.body || {}).paymentReference || '').trim().slice(0, 80);
+
+    try {
+      const { appointment: existing, facilityOwnerId } = await loadAppointmentWithOwner(id);
+      if (!existing) {
+        res.status(404).json({ error: 'الموعد غير موجود.' });
+        return;
+      }
+
+      const isAdmin = ADMIN_ROLES.has(actor.role);
+      const isFacilityOwner = Boolean(facilityOwnerId && facilityOwnerId === actor.id);
+      if (!isAdmin && !isFacilityOwner) {
+        res.status(403).json({
+          error: 'تأكيد سداد رسوم الموعد متاح فقط لإدارة المنشأة الطبية أو الإدارة العامة.',
+        });
+        return;
+      }
+
+      if (existing.status === 'cancelled') {
+        res.status(400).json({ error: 'لا يمكن تأكيد الدفع لموعد ملغي.' });
+        return;
+      }
+
+      const overlaid = applyAppointmentOverlay(existing);
+      if (overlaid.paymentStatus === 'paid') {
+        res.json({ ok: true, appointment: overlaid });
+        return;
+      }
+
+      if ((existing.feeYer || 0) > 0 && rawRef.length < 4) {
+        res.status(400).json({ error: 'يرجى إدخال مرجع السداد / رقم السند (4 خانات على الأقل).' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const prevMeta = appointmentMetaOverlay[id] || {};
+      appointmentMetaOverlay[id] = {
+        ...prevMeta,
+        paymentStatus: (existing.feeYer || 0) > 0 ? 'paid' : 'waived',
+        paymentReference: rawRef || prevMeta.paymentReference,
+        paymentConfirmedBy: actor.name,
+        paidAt: now,
+      };
+
+      const nextStatus: AppointmentStatus =
+        existing.status === 'pending' ? 'confirmed' : existing.status;
+
+      if (isSqlConfigured()) {
+        await sqlDb
+          .update(healthcareAppointments)
+          .set({ status: nextStatus, updatedAt: now })
+          .where(eq(healthcareAppointments.id, id));
+      } else {
+        const memIdx = memoryAppointments.findIndex((a) => a.id === id);
+        if (memIdx >= 0) {
+          memoryAppointments[memIdx] = {
+            ...memoryAppointments[memIdx],
+            ...appointmentMetaOverlay[id],
+            status: nextStatus,
+            updatedAt: now,
+          };
+        }
+      }
+
+      persistStoreToDisk();
+      appendAudit?.(actor.name, actor.role, 'healthcare.appointment.confirm_payment', existing.bookingCode);
+      if (existing.userId !== actor.id) {
+        dispatchNotification?.({
+          userId: existing.userId,
+          type: 'healthcare_appointment',
+          title: `تم تأكيد سداد رسوم الموعد (${existing.bookingCode})`,
+          body: `${existing.facilityName} — الموعد مؤكد وجاهز في وقته المحدد.`,
+          section: 'healthcare',
+        });
+      }
+
+      res.json({
+        ok: true,
+        appointment: applyAppointmentOverlay({
+          ...existing,
+          status: nextStatus,
+          updatedAt: now,
+        }),
+      });
+    } catch {
+      res.status(500).json({ error: 'تعذر تأكيد سداد رسوم الموعد.' });
     }
   });
 
@@ -2294,6 +2312,23 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         return;
       }
 
+      if (existing.status === 'cancelled') {
+        res.status(400).json({ error: 'لا يمكن إتمام استشارة لموعد ملغي.' });
+        return;
+      }
+
+      const overlaidExisting = applyAppointmentOverlay(existing);
+      if (
+        (existing.feeYer || 0) > 0 &&
+        overlaidExisting.paymentStatus !== 'paid' &&
+        existing.status !== 'confirmed'
+      ) {
+        res.status(400).json({
+          error: 'لا يمكن إتمام الاستشارة المدفوعة قبل تأكيد سداد الرسوم من المنشأة.',
+        });
+        return;
+      }
+
       const now = new Date().toISOString();
       const prevMeta = appointmentMetaOverlay[id] || {};
       const mergedAttachments = [
@@ -2378,6 +2413,25 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         return;
       }
 
+      if (action !== 'end') {
+        if (existing.status === 'cancelled') {
+          res.status(400).json({ error: 'لا يمكن بدء مكالمة لموعد ملغي.' });
+          return;
+        }
+        const overlaidExisting = applyAppointmentOverlay(existing);
+        if (
+          (existing.feeYer || 0) > 0 &&
+          overlaidExisting.paymentStatus !== 'paid' &&
+          existing.status !== 'confirmed' &&
+          existing.status !== 'completed'
+        ) {
+          res.status(403).json({
+            error: 'لا يمكن بدء الاستشارة المرئية المدفوعة قبل تأكيد الدفع واعتماد الموعد من المنشأة.',
+          });
+          return;
+        }
+      }
+
       const now = new Date().toISOString();
       const nextCallStatus: 'ringing' | 'active' | 'ended' =
         action === 'join' ? 'active' : action === 'end' ? 'ended' : 'ringing';
@@ -2411,10 +2465,8 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         targetIds.delete(actor.id);
         for (const targetUserId of targetIds) {
           dispatchNotification?.({
-            targetUserIds: [targetUserId],
-            actorUserId: actor.id,
-            eventType: 'system_alert',
-            kind: 'healthcare_call',
+            userId: targetUserId,
+            type: 'healthcare_call',
             title: `مكالمة فيديو مباشرة (${existing.bookingCode})`,
             body: `${actor.name} يدعوك للدخول إلى غرفة الاستشارة المرئية المباشرة.`,
             section: targetUserId === existing.doctorUserId ? 'doctor' : 'healthcare',
@@ -2543,10 +2595,8 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
       if (senderRole === 'patient') {
         if (facilityOwnerId && facilityOwnerId !== 'system' && facilityOwnerId !== actor.id) {
           dispatchNotification?.({
-            targetUserIds: [facilityOwnerId],
-            actorUserId: actor.id,
-            eventType: 'chat_message',
-            kind: 'healthcare_message',
+            userId: facilityOwnerId,
+            type: 'healthcare_message',
             title: `رسالة من المريض (${existing.bookingCode})`,
             body: `${existing.patientName}: ${validated.body.slice(0, 110)}`,
             section: 'healthcare',
@@ -2558,10 +2608,8 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
           existing.doctorUserId !== facilityOwnerId
         ) {
           dispatchNotification?.({
-            targetUserIds: [existing.doctorUserId],
-            actorUserId: actor.id,
-            eventType: 'chat_message',
-            kind: 'healthcare_message',
+            userId: existing.doctorUserId,
+            type: 'healthcare_message',
             title: `رسالة/مرفق جديد من المريض (${existing.bookingCode})`,
             body: `${existing.patientName}: ${validated.body.slice(0, 110)}`,
             section: 'doctor',
@@ -2569,10 +2617,8 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         }
       } else if (existing.userId !== actor.id) {
         dispatchNotification?.({
-          targetUserIds: [existing.userId],
-          actorUserId: actor.id,
-          eventType: 'chat_message',
-          kind: 'healthcare_message',
+          userId: existing.userId,
+          type: 'healthcare_message',
           title: `رسالة جديدة من ${message.senderName}`,
           body: `${validated.body.slice(0, 120)}`,
           section: 'healthcare',
@@ -3107,9 +3153,71 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
           ? cleanText(body.adminNote, 300)
           : existing.adminNote;
 
+      let contentEdits: Partial<JobListing> = {};
+      const hasContentEdits =
+        body.title !== undefined ||
+        body.companyName !== undefined ||
+        body.category !== undefined ||
+        body.workType !== undefined ||
+        body.governorate !== undefined ||
+        body.district !== undefined ||
+        body.salaryMinYer !== undefined ||
+        body.salaryMaxYer !== undefined ||
+        body.salaryNegotiable !== undefined ||
+        body.description !== undefined ||
+        body.requirements !== undefined ||
+        body.experienceRequired !== undefined ||
+        body.educationLevel !== undefined ||
+        body.contactPhone !== undefined ||
+        body.contactEmail !== undefined;
+
+      if (hasContentEdits) {
+        const mergedForValidation = {
+          ...existing,
+          ...body,
+          requirements:
+            body.requirements !== undefined
+              ? body.requirements
+              : existing.requirements,
+        };
+        const validated = validateJobInput(mergedForValidation);
+        if (!validated.ok) {
+          res.status(400).json({ error: validated.error });
+          return;
+        }
+        contentEdits = {
+          companyName: validated.data.companyName,
+          companyLogo: validated.data.companyLogo || undefined,
+          title: validated.data.title,
+          category: validated.data.category,
+          workType: validated.data.workType,
+          governorate: validated.data.governorate,
+          district: validated.data.district || undefined,
+          salaryMinYer: validated.data.salaryMinYer,
+          salaryMaxYer: validated.data.salaryMaxYer,
+          salaryNegotiable: validated.data.salaryNegotiable,
+          description: validated.data.description,
+          requirements: validated.data.requirements,
+          experienceRequired: validated.data.experienceRequired || undefined,
+          educationLevel: validated.data.educationLevel || undefined,
+          contactPhone: validated.data.contactPhone || undefined,
+          contactEmail: validated.data.contactEmail || undefined,
+        };
+      }
+
       let expiresAt = existing.expiresAt;
       let deadline = existing.deadline;
       let durationDays = existing.durationDays;
+
+      if (isAdmin && body.durationDays !== undefined) {
+        const nextDur = Math.round(Number(body.durationDays));
+        if (Number.isFinite(nextDur) && nextDur >= 1 && nextDur <= 365) {
+          durationDays = nextDur;
+          const createdMs = Date.parse(existing.createdAt) || Date.now();
+          expiresAt = computeJobExpiryIso(nextDur, createdMs);
+          deadline = expiresAt.slice(0, 10);
+        }
+      }
 
       if (isAdmin && body.extendDays !== undefined) {
         const addDays = Math.round(Number(body.extendDays));
@@ -3130,6 +3238,7 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
       const updatedAt = new Date().toISOString();
       const next: JobListing = {
         ...existing,
+        ...contentEdits,
         status,
         verified,
         featured,
@@ -3147,7 +3256,25 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
       if (isSqlConfigured()) {
         await sqlDb
           .update(jobListings)
-          .set({ status, verified, deadline: deadline || null, updatedAt })
+          .set({
+            companyName: next.companyName,
+            title: next.title,
+            category: next.category,
+            workType: next.workType,
+            governorate: next.governorate,
+            district: next.district || null,
+            salaryMinYer: next.salaryMinYer ?? null,
+            salaryMaxYer: next.salaryMaxYer ?? null,
+            salaryNegotiable: next.salaryNegotiable,
+            description: next.description,
+            requirements: next.requirements,
+            contactPhone: next.contactPhone || null,
+            contactEmail: next.contactEmail || null,
+            status,
+            verified,
+            deadline: deadline || null,
+            updatedAt,
+          })
           .where(eq(jobListings.id, id));
       } else {
         const idx = memoryJobs.findIndex((j) => j.id === id);
@@ -3506,6 +3633,75 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
       res.status(500).json({ error: 'تعذر تحديث حالة المتقدم.' });
     }
   });
+
+  app.delete('/api/jobs/applications/:id', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+
+    const id = String(req.params.id || '').trim();
+    try {
+      await ensureCommunityTablesAndSeed();
+      let existing: JobApplication | null = null;
+      let posterId = '';
+      if (isSqlConfigured()) {
+        const rows = await sqlDb
+          .select()
+          .from(jobApplications)
+          .where(eq(jobApplications.id, id))
+          .limit(1);
+        existing = rows[0] ? mapJobAppRow(rows[0]) : null;
+        if (existing) {
+          const jRows = await sqlDb
+            .select({ posterId: jobListings.posterId })
+            .from(jobListings)
+            .where(eq(jobListings.id, existing.jobId))
+            .limit(1);
+          posterId = jRows[0]?.posterId || '';
+        }
+      } else {
+        existing = memoryJobApps.find((a) => a.id === id) || null;
+        if (existing) {
+          posterId = memoryJobs.find((j) => j.id === existing!.jobId)?.posterId || '';
+        }
+      }
+
+      if (!existing) {
+        res.status(404).json({ error: 'طلب التقديم غير موجود.' });
+        return;
+      }
+
+      const canDelete =
+        ADMIN_ROLES.has(actor.role) ||
+        posterId === actor.id ||
+        existing.applicantUserId === actor.id;
+      if (!canDelete) {
+        res.status(403).json({ error: 'غير مصرح لك بحذف طلب التقديم هذا.' });
+        return;
+      }
+
+      if (isSqlConfigured()) {
+        await sqlDb.delete(jobApplications).where(eq(jobApplications.id, id));
+        await sqlDb
+          .update(jobListings)
+          .set({
+            applicantsCount: sql`GREATEST(0, ${jobListings.applicantsCount} - 1)`,
+            updatedAt: new Date().toISOString(),
+          })
+          .where(eq(jobListings.id, existing.jobId));
+      } else {
+        const idx = memoryJobApps.findIndex((a) => a.id === id);
+        if (idx >= 0) memoryJobApps.splice(idx, 1);
+        const memJob = memoryJobs.find((j) => j.id === existing!.jobId);
+        if (memJob && memJob.applicantsCount > 0) memJob.applicantsCount -= 1;
+      }
+
+      persistStoreToDisk();
+      appendAudit?.(actor.name, actor.role, 'jobs.application.delete', `${existing.fullName} -> ${existing.jobTitle}`);
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'تعذر حذف طلب التقديم.' });
+    }
+  });
 }
 
 export async function upsertMedicalEntityFacilityDraft(params: {
@@ -3658,6 +3854,108 @@ export async function syncMedicalFacilityStatus(
     }
   } catch {
     // Ignore sync errors so account approval never breaks
+  }
+}
+
+export async function getFacilityByOwnerId(ownerId: string): Promise<HealthcareFacility | null> {
+  try {
+    await ensureCommunityTablesAndSeed();
+    if (isSqlConfigured()) {
+      const rows = await sqlDb
+        .select()
+        .from(healthcareFacilities)
+        .where(eq(healthcareFacilities.ownerId, ownerId))
+        .limit(1);
+      return rows[0] ? applyFacilityGeoOverlay(mapFacilityRow(rows[0])) : null;
+    }
+    const found = memoryFacilities.find((f) => f.ownerId === ownerId);
+    return found ? applyFacilityGeoOverlay(found) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function syncMedicalFacilityProfile(
+  ownerId: string,
+  patch: {
+    name?: string;
+    governorate?: string;
+    district?: string;
+    address?: string;
+    phone?: string;
+    workingHours?: string;
+    emergency24h?: boolean;
+    specialties?: string[];
+    verified?: boolean;
+    active?: boolean;
+  }
+): Promise<HealthcareFacility | null> {
+  try {
+    await ensureCommunityTablesAndSeed();
+    const updatedAt = new Date().toISOString();
+    if (isSqlConfigured()) {
+      const rows = await sqlDb
+        .select()
+        .from(healthcareFacilities)
+        .where(eq(healthcareFacilities.ownerId, ownerId))
+        .limit(1);
+      if (!rows[0]) return null;
+      const cur = mapFacilityRow(rows[0]);
+      const next: HealthcareFacility = {
+        ...cur,
+        ...(patch.name ? { name: patch.name } : {}),
+        ...(patch.governorate ? { governorate: patch.governorate } : {}),
+        ...(patch.district ? { district: patch.district } : {}),
+        ...(patch.address ? { address: patch.address } : {}),
+        ...(patch.phone ? { phone: patch.phone } : {}),
+        ...(patch.workingHours ? { workingHours: patch.workingHours } : {}),
+        ...(typeof patch.emergency24h === 'boolean' ? { emergency24h: patch.emergency24h } : {}),
+        ...(patch.specialties && patch.specialties.length > 0 ? { specialties: patch.specialties } : {}),
+        ...(typeof patch.verified === 'boolean' ? { verified: patch.verified } : {}),
+        ...(typeof patch.active === 'boolean' ? { active: patch.active } : {}),
+        updatedAt,
+      };
+      await sqlDb
+        .update(healthcareFacilities)
+        .set({
+          name: next.name,
+          governorate: next.governorate,
+          district: next.district,
+          address: next.address,
+          phone: next.phone,
+          workingHours: next.workingHours,
+          emergency24h: next.emergency24h,
+          specialties: next.specialties,
+          verified: next.verified,
+          active: next.active,
+          updatedAt,
+        })
+        .where(eq(healthcareFacilities.id, cur.id));
+      return applyFacilityGeoOverlay(next);
+    }
+
+    const idx = memoryFacilities.findIndex((f) => f.ownerId === ownerId);
+    if (idx < 0) return null;
+    const cur = memoryFacilities[idx];
+    const next: HealthcareFacility = {
+      ...cur,
+      ...(patch.name ? { name: patch.name } : {}),
+      ...(patch.governorate ? { governorate: patch.governorate } : {}),
+      ...(patch.district ? { district: patch.district } : {}),
+      ...(patch.address ? { address: patch.address } : {}),
+      ...(patch.phone ? { phone: patch.phone } : {}),
+      ...(patch.workingHours ? { workingHours: patch.workingHours } : {}),
+      ...(typeof patch.emergency24h === 'boolean' ? { emergency24h: patch.emergency24h } : {}),
+      ...(patch.specialties && patch.specialties.length > 0 ? { specialties: patch.specialties } : {}),
+      ...(typeof patch.verified === 'boolean' ? { verified: patch.verified } : {}),
+      ...(typeof patch.active === 'boolean' ? { active: patch.active } : {}),
+      updatedAt,
+    };
+    memoryFacilities[idx] = next;
+    persistStoreToDisk();
+    return applyFacilityGeoOverlay(next);
+  } catch {
+    return null;
   }
 }
 

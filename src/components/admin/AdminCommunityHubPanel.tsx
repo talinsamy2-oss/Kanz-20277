@@ -2,13 +2,19 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BadgeCheck,
   Briefcase,
+  Building2,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  CreditCard,
+  Edit3,
   Eye,
   EyeOff,
   FileUser,
   PauseCircle,
   PlayCircle,
+  Plus,
   RefreshCw,
   Save,
   Search,
@@ -17,6 +23,7 @@ import {
   Sparkles,
   Stethoscope,
   Trash2,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { getAuthBearerHeaders } from '../../services/localAppStorage';
@@ -43,35 +50,42 @@ import {
   type JobsSectionConfig,
 } from '../../utils/communityHubEngine';
 import {
+  MEDICAL_ROLES,
   MEDICAL_ROLE_LABELS,
   MEDICAL_SUBSCRIPTION_STATUS_LABELS,
   getMedicalDocRequirements,
+  isMedicalCareProviderRole,
   type MedicalEntityRole,
   type MedicalLegalDocuments,
   type MedicalSubscriptionStatus,
 } from '../../utils/medicalSubscriptionEngine';
 import { formatYER } from '../../utils/commissionEngine';
+import {
+  AdminMedicalEntityModal,
+  type AdminMedicalEntityEditable,
+} from './AdminMedicalEntityModal';
+import { AdminMedicalSubAccountsDrawer } from './AdminMedicalSubAccountsDrawer';
+import { AdminFacilityFormModal } from './AdminFacilityFormModal';
+import { AdminJobFormModal } from './AdminJobFormModal';
 
 type HubSubTab = 'subscriptions' | 'facilities' | 'appointments' | 'jobs' | 'applications';
 
-interface MedicalSubscriptionRow {
-  id: string;
-  name: string;
-  phone: string;
-  role: MedicalEntityRole;
-  governorate: string;
-  district: string;
-  accountStatus: string;
-  medicalEntityName: string;
-  medicalLicenseNumber: string;
-  medicalDirectorName: string;
-  medicalLicenseExpiry: string;
-  medicalSubscriptionStatus: MedicalSubscriptionStatus;
-  medicalVerificationNote: string;
+interface MedicalSubscriptionRow extends AdminMedicalEntityEditable {
+  walletBalance: number;
+  isVerified: boolean;
+  rating: number;
   medicalDocs: MedicalLegalDocuments;
   docCompletion: { attached: number; required: number; complete: boolean };
   linkedStoreId: string | null;
+  linkedStoreName: string | null;
   linkedStoreOpen: boolean;
+  linkedFacilityId: string | null;
+  linkedFacilityName: string | null;
+  linkedFacilityVerified: boolean;
+  linkedFacilityActive: boolean;
+  doctorsCount: number;
+  subAccountsCount: number;
+  staffCount: number;
   createdAt: string;
 }
 
@@ -90,15 +104,16 @@ const JOB_APP_STATUS_OPTIONS: JobApplicationStatus[] = [
 ];
 
 export const AdminCommunityHubPanel: React.FC = () => {
-  const [subTab, setSubTab] = useState<HubSubTab>('facilities');
+  const [subTab, setSubTab] = useState<HubSubTab>('subscriptions');
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [roleFilter, setRoleFilter] = useState<'all' | MedicalEntityRole>('all');
   const [confirmDelete, setConfirmDelete] = useState<{
-    kind: 'facility' | 'job';
+    kind: 'facility' | 'job' | 'application';
     id: string;
   } | null>(null);
 
@@ -119,6 +134,23 @@ export const AdminCommunityHubPanel: React.FC = () => {
     totalApplicants: number;
   } | null>(null);
   const [savingConfig, setSavingConfig] = useState(false);
+  const [showJobsSettings, setShowJobsSettings] = useState(false);
+
+  // Payment confirmation inline input for pending healthcare appointments
+  const [payingApptId, setPayingApptId] = useState<string | null>(null);
+  const [paymentRefInput, setPaymentRefInput] = useState('');
+
+  // Full CRUD modals & drawers
+  const [entityModalOpen, setEntityModalOpen] = useState(false);
+  const [editingEntity, setEditingEntity] = useState<AdminMedicalEntityEditable | null>(null);
+  const [subDrawerOpen, setSubDrawerOpen] = useState(false);
+  const [subDrawerEntityId, setSubDrawerEntityId] = useState<string | null>(null);
+  const [subDrawerFacilityFallback, setSubDrawerFacilityFallback] =
+    useState<HealthcareFacility | null>(null);
+  const [facilityModalOpen, setFacilityModalOpen] = useState(false);
+  const [editingFacility, setEditingFacility] = useState<HealthcareFacility | null>(null);
+  const [jobModalOpen, setJobModalOpen] = useState(false);
+  const [editingJob, setEditingJob] = useState<JobListing | null>(null);
 
   const fetchAll = useCallback(async () => {
     setLoading(true);
@@ -276,12 +308,46 @@ export const AdminCommunityHubPanel: React.FC = () => {
         setErrorMsg(data?.error || 'تعذر تحديث حالة الموعد الطبي.');
         return;
       }
-      setAppointments((prev) =>
-        prev.map((a) => (a.id === appointment.id ? { ...a, status: nextStatus } : a))
+      const updated = data?.appointment || { ...appointment, status: nextStatus };
+      setAppointments((prev) => prev.map((a) => (a.id === appointment.id ? updated : a)));
+      showSuccess(
+        `تم تحديث الموعد ${appointment.bookingCode} إلى «${APPOINTMENT_STATUS_LABELS[nextStatus]}».`
       );
-      showSuccess(`تم تحديث الموعد ${appointment.bookingCode} إلى «${APPOINTMENT_STATUS_LABELS[nextStatus]}».`);
     } catch {
       setErrorMsg('تعذر الاتصال بالخادم لتحديث الموعد.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleConfirmAppointmentPayment = async (appointment: HealthcareAppointment) => {
+    setBusyId(appointment.id);
+    setErrorMsg('');
+    try {
+      const res = await fetch(`/api/healthcare/appointments/${appointment.id}/confirm-payment`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthBearerHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          paymentReference: paymentRefInput.trim() || `ADM-${appointment.bookingCode}`,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setErrorMsg(data?.error || 'تعذر تأكيد سداد رسوم الموعد.');
+        return;
+      }
+      const updated = data?.appointment || {
+        ...appointment,
+        paymentStatus: 'paid',
+        status: appointment.status === 'pending' ? 'confirmed' : appointment.status,
+      };
+      setAppointments((prev) => prev.map((a) => (a.id === appointment.id ? updated : a)));
+      setPayingApptId(null);
+      setPaymentRefInput('');
+      showSuccess(`تم تأكيد سداد رسوم الموعد ${appointment.bookingCode}.`);
+    } catch {
+      setErrorMsg('تعذر الاتصال بالخادم.');
     } finally {
       setBusyId(null);
     }
@@ -401,47 +467,29 @@ export const AdminCommunityHubPanel: React.FC = () => {
     }
   };
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-
-  const filteredFacilities = useMemo(() => {
-    return facilities.filter((f) => {
-      if (statusFilter === 'verified' && !f.verified) return false;
-      if (statusFilter === 'unverified' && f.verified) return false;
-      if (statusFilter === 'inactive' && f.active) return false;
-      if (!normalizedQuery) return true;
-      return (
-        f.name.toLowerCase().includes(normalizedQuery) ||
-        f.governorate.toLowerCase().includes(normalizedQuery) ||
-        f.district.toLowerCase().includes(normalizedQuery) ||
-        f.phone.includes(normalizedQuery)
-      );
-    });
-  }, [facilities, normalizedQuery, statusFilter]);
-
-  const filteredAppointments = useMemo(() => {
-    return appointments.filter((a) => {
-      if (statusFilter !== 'all' && a.status !== statusFilter) return false;
-      if (!normalizedQuery) return true;
-      return (
-        a.patientName.toLowerCase().includes(normalizedQuery) ||
-        a.facilityName.toLowerCase().includes(normalizedQuery) ||
-        a.bookingCode.toLowerCase().includes(normalizedQuery) ||
-        a.patientPhone.includes(normalizedQuery)
-      );
-    });
-  }, [appointments, normalizedQuery, statusFilter]);
-
-  const filteredJobs = useMemo(() => {
-    return jobs.filter((j) => {
-      if (statusFilter !== 'all' && j.status !== statusFilter) return false;
-      if (!normalizedQuery) return true;
-      return (
-        j.title.toLowerCase().includes(normalizedQuery) ||
-        j.companyName.toLowerCase().includes(normalizedQuery) ||
-        j.governorate.toLowerCase().includes(normalizedQuery)
-      );
-    });
-  }, [jobs, normalizedQuery, statusFilter]);
+  const handleDeleteApplication = async (id: string) => {
+    setBusyId(id);
+    setErrorMsg('');
+    try {
+      const res = await fetch(`/api/jobs/applications/${id}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: getAuthBearerHeaders(),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setErrorMsg(data?.error || 'تعذر حذف طلب التوظيف.');
+        return;
+      }
+      setApplications((prev) => prev.filter((a) => a.id !== id));
+      setConfirmDelete(null);
+      showSuccess('تم حذف طلب التوظيف بنجاح.');
+    } catch {
+      setErrorMsg('تعذر الاتصال بالخادم.');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const handleReviewSubscription = async (
     row: MedicalSubscriptionRow,
@@ -485,18 +533,63 @@ export const AdminCommunityHubPanel: React.FC = () => {
     }
   };
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
   const filteredSubscriptions = useMemo(() => {
     return subscriptions.filter((s) => {
+      if (roleFilter !== 'all' && s.role !== roleFilter) return false;
       if (statusFilter !== 'all' && s.medicalSubscriptionStatus !== statusFilter) return false;
       if (!normalizedQuery) return true;
       return (
         s.medicalEntityName.toLowerCase().includes(normalizedQuery) ||
+        s.name.toLowerCase().includes(normalizedQuery) ||
+        (s.username || '').toLowerCase().includes(normalizedQuery) ||
         s.medicalLicenseNumber.toLowerCase().includes(normalizedQuery) ||
         s.medicalDirectorName.toLowerCase().includes(normalizedQuery) ||
         s.phone.includes(normalizedQuery)
       );
     });
-  }, [subscriptions, normalizedQuery, statusFilter]);
+  }, [subscriptions, normalizedQuery, statusFilter, roleFilter]);
+
+  const filteredFacilities = useMemo(() => {
+    return facilities.filter((f) => {
+      if (statusFilter === 'verified' && !f.verified) return false;
+      if (statusFilter === 'unverified' && f.verified) return false;
+      if (statusFilter === 'inactive' && f.active) return false;
+      if (!normalizedQuery) return true;
+      return (
+        f.name.toLowerCase().includes(normalizedQuery) ||
+        f.governorate.toLowerCase().includes(normalizedQuery) ||
+        f.district.toLowerCase().includes(normalizedQuery) ||
+        f.phone.includes(normalizedQuery)
+      );
+    });
+  }, [facilities, normalizedQuery, statusFilter]);
+
+  const filteredAppointments = useMemo(() => {
+    return appointments.filter((a) => {
+      if (statusFilter !== 'all' && a.status !== statusFilter) return false;
+      if (!normalizedQuery) return true;
+      return (
+        a.patientName.toLowerCase().includes(normalizedQuery) ||
+        a.facilityName.toLowerCase().includes(normalizedQuery) ||
+        a.bookingCode.toLowerCase().includes(normalizedQuery) ||
+        a.patientPhone.includes(normalizedQuery)
+      );
+    });
+  }, [appointments, normalizedQuery, statusFilter]);
+
+  const filteredJobs = useMemo(() => {
+    return jobs.filter((j) => {
+      if (statusFilter !== 'all' && j.status !== statusFilter) return false;
+      if (!normalizedQuery) return true;
+      return (
+        j.title.toLowerCase().includes(normalizedQuery) ||
+        j.companyName.toLowerCase().includes(normalizedQuery) ||
+        j.governorate.toLowerCase().includes(normalizedQuery)
+      );
+    });
+  }, [jobs, normalizedQuery, statusFilter]);
 
   const filteredApplications = useMemo(() => {
     return applications.filter((a) => {
@@ -511,6 +604,24 @@ export const AdminCommunityHubPanel: React.FC = () => {
     });
   }, [applications, normalizedQuery, statusFilter]);
 
+  const careOwners = useMemo(
+    () =>
+      subscriptions
+        .filter((s) => isMedicalCareProviderRole(s.role))
+        .map((s) => ({
+          id: s.id,
+          label: `${s.medicalEntityName} (${MEDICAL_ROLE_LABELS[s.role]} · ${s.phone})`,
+        })),
+    [subscriptions]
+  );
+
+  const suggestedCompanyNames = useMemo(() => {
+    const names = new Set<string>();
+    subscriptions.forEach((s) => names.add(s.medicalEntityName));
+    facilities.forEach((f) => names.add(f.name));
+    return Array.from(names);
+  }, [subscriptions, facilities]);
+
   const switchSubTab = (next: HubSubTab) => {
     setSubTab(next);
     setStatusFilter('all');
@@ -520,6 +631,7 @@ export const AdminCommunityHubPanel: React.FC = () => {
 
   const pendingApptCount = appointments.filter((a) => a.status === 'pending').length;
   const submittedAppsCount = applications.filter((a) => a.status === 'submitted').length;
+  const totalSubAccounts = subscriptions.reduce((sum, s) => sum + (s.subAccountsCount || 0), 0);
 
   return (
     <div dir="rtl" className="space-y-5">
@@ -528,26 +640,83 @@ export const AdminCommunityHubPanel: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold text-[#121619]">
-              إدارة المستشفيات والعيادات والوظائف
+              إدارة المستشفيات والقطاع الطبي والوظائف
             </h2>
             <p className="text-xs text-[#6B7280] mt-0.5">
-              توثيق المنشآت الطبية، متابعة حجوزات المواعيد، الإشراف على إعلانات الوظائف وطلبات المتقدمين.
+              تحكم شامل بالحسابات الطبية وتعديلها، إضافة حسابات جديدة، إدارة الأطباء والموظفين الفرعيين، المنشآت، المواعيد والوظائف.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={fetchAll}
-            disabled={loading}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 rounded-xl border border-[#E2DFD7] bg-[#F7F6F2] hover:bg-[#ECE9E0] text-xs font-semibold text-[#121619] cursor-pointer disabled:opacity-60"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            <span>تحديث البيانات</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {subTab === 'subscriptions' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingEntity(null);
+                  setEntityModalOpen(true);
+                }}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-bold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>إضافة حساب / منشأة طبية</span>
+              </button>
+            )}
+            {subTab === 'facilities' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingFacility(null);
+                  setFacilityModalOpen(true);
+                }}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-bold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>إضافة مستشفى / عيادة للدليل</span>
+              </button>
+            )}
+            {subTab === 'jobs' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingJob(null);
+                  setJobModalOpen(true);
+                }}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-bold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>نشر وظيفة جديدة</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={fetchAll}
+              disabled={loading}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 rounded-xl border border-[#E2DFD7] bg-[#F7F6F2] hover:bg-[#ECE9E0] text-xs font-semibold text-[#121619] cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <span>تحديث</span>
+            </button>
+          </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
           <div className="rounded-xl border border-[#E2DFD7] bg-[#F7F6F2] p-3">
-            <div className="text-[11px] text-[#6B7280] font-medium">المنشآت الطبية</div>
+            <div className="text-[11px] text-[#6B7280] font-medium">حسابات القطاع الطبي</div>
+            <div className="text-xl font-bold text-[#121619] mt-0.5 font-mono-num">
+              {subscriptions.length}
+            </div>
+            <div className="text-[11px] text-[#0E7C5B] mt-0.5">
+              {subscriptions.filter((s) => s.medicalSubscriptionStatus === 'approved').length} معتمد
+            </div>
+          </div>
+          <div className="rounded-xl border border-[#E2DFD7] bg-[#F7F6F2] p-3">
+            <div className="text-[11px] text-[#6B7280] font-medium">الحسابات الفرعية</div>
+            <div className="text-xl font-bold text-[#121619] mt-0.5 font-mono-num">
+              {totalSubAccounts}
+            </div>
+            <div className="text-[11px] text-[#4B5563] mt-0.5">أطباء وموظفو المنشآت</div>
+          </div>
+          <div className="rounded-xl border border-[#E2DFD7] bg-[#F7F6F2] p-3">
+            <div className="text-[11px] text-[#6B7280] font-medium">منشآت الدليل الطبي</div>
             <div className="text-xl font-bold text-[#121619] mt-0.5 font-mono-num">
               {facilities.length}
             </div>
@@ -565,21 +734,12 @@ export const AdminCommunityHubPanel: React.FC = () => {
             </div>
           </div>
           <div className="rounded-xl border border-[#E2DFD7] bg-[#F7F6F2] p-3">
-            <div className="text-[11px] text-[#6B7280] font-medium">إعلانات الوظائف</div>
+            <div className="text-[11px] text-[#6B7280] font-medium">الوظائف والطلبات</div>
             <div className="text-xl font-bold text-[#121619] mt-0.5 font-mono-num">
-              {jobs.length}
-            </div>
-            <div className="text-[11px] text-[#0E7C5B] mt-0.5">
-              {jobs.filter((j) => j.status === 'open').length} متاحة للتقديم
-            </div>
-          </div>
-          <div className="rounded-xl border border-[#E2DFD7] bg-[#F7F6F2] p-3">
-            <div className="text-[11px] text-[#6B7280] font-medium">طلبات التوظيف</div>
-            <div className="text-xl font-bold text-[#121619] mt-0.5 font-mono-num">
-              {applications.length}
+              {jobs.length} / {applications.length}
             </div>
             <div className="text-[11px] text-amber-700 mt-0.5">
-              {submittedAppsCount} قيد المراجعة
+              {submittedAppsCount} طلب قيد المراجعة
             </div>
           </div>
         </div>
@@ -587,11 +747,36 @@ export const AdminCommunityHubPanel: React.FC = () => {
         {/* Sub-Tabs */}
         <div className="flex flex-wrap gap-2 pt-1">
           {[
-            { id: 'subscriptions' as HubSubTab, label: 'اشتراكات القطاع الطبي', count: subscriptions.length, icon: <ShieldCheck className="w-4 h-4" /> },
-            { id: 'facilities' as HubSubTab, label: 'المنشآت الطبية', count: facilities.length, icon: <Stethoscope className="w-4 h-4" /> },
-            { id: 'appointments' as HubSubTab, label: 'المواعيد الطبية', count: appointments.length, icon: <CalendarClock className="w-4 h-4" /> },
-            { id: 'jobs' as HubSubTab, label: 'إعلانات الوظائف', count: jobs.length, icon: <Briefcase className="w-4 h-4" /> },
-            { id: 'applications' as HubSubTab, label: 'طلبات التوظيف', count: applications.length, icon: <FileUser className="w-4 h-4" /> },
+            {
+              id: 'subscriptions' as HubSubTab,
+              label: 'الحسابات الطبية والفرعية',
+              count: subscriptions.length,
+              icon: <Building2 className="w-4 h-4" />,
+            },
+            {
+              id: 'facilities' as HubSubTab,
+              label: 'دليل المستشفيات والعيادات',
+              count: facilities.length,
+              icon: <Stethoscope className="w-4 h-4" />,
+            },
+            {
+              id: 'appointments' as HubSubTab,
+              label: 'المواعيد والاستشارات',
+              count: appointments.length,
+              icon: <CalendarClock className="w-4 h-4" />,
+            },
+            {
+              id: 'jobs' as HubSubTab,
+              label: 'إعلانات الوظائف',
+              count: jobs.length,
+              icon: <Briefcase className="w-4 h-4" />,
+            },
+            {
+              id: 'applications' as HubSubTab,
+              label: 'طلبات التوظيف',
+              count: applications.length,
+              icon: <FileUser className="w-4 h-4" />,
+            },
           ].map((item) => {
             const active = subTab === item.id;
             return (
@@ -641,56 +826,93 @@ export const AdminCommunityHubPanel: React.FC = () => {
       )}
 
       {/* Search & Status Filter */}
-      <div className="bg-white border border-[#E2DFD7] rounded-2xl p-3.5 flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[#6B7280] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="بحث بالاسم، المحافظة، الرقم أو الرمز..."
-            className="w-full pr-9 pl-3 py-2 min-h-[42px] text-xs bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl"
-          />
+      <div className="bg-white border border-[#E2DFD7] rounded-2xl p-3.5 space-y-3">
+        <div className="flex flex-col sm:flex-row gap-3">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[#6B7280] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="بحث بالاسم، المسؤول، اسم المستخدم، المحافظة، الرقم أو الرمز..."
+              className="w-full pr-9 pl-3 py-2 min-h-[42px] text-xs bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl"
+            />
+          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="تصفية حسب الحالة"
+            className="min-h-[42px] px-3 py-2 text-xs font-medium bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl sm:w-52"
+          >
+            <option value="all">كل الحالات</option>
+            {subTab === 'subscriptions' && (
+              <>
+                <option value="under_review">قيد المراجعة القانونية</option>
+                <option value="approved">معتمد ومفعّل</option>
+                <option value="rejected">مرفوض / موقوف</option>
+                <option value="pending_docs">بانتظار استكمال الوثائق</option>
+              </>
+            )}
+            {subTab === 'facilities' && (
+              <>
+                <option value="verified">موثقة فقط</option>
+                <option value="unverified">غير موثقة</option>
+                <option value="inactive">مخفية / غير نشطة</option>
+              </>
+            )}
+            {subTab === 'appointments' &&
+              APPOINTMENT_STATUS_OPTIONS.map((st) => (
+                <option key={st} value={st}>
+                  {APPOINTMENT_STATUS_LABELS[st]}
+                </option>
+              ))}
+            {subTab === 'jobs' &&
+              (['open', 'paused', 'closed'] as JobStatus[]).map((st) => (
+                <option key={st} value={st}>
+                  {JOB_STATUS_LABELS[st]}
+                </option>
+              ))}
+            {subTab === 'applications' &&
+              JOB_APP_STATUS_OPTIONS.map((st) => (
+                <option key={st} value={st}>
+                  {JOB_APP_STATUS_LABELS[st]}
+                </option>
+              ))}
+          </select>
         </div>
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          aria-label="تصفية حسب الحالة"
-          className="min-h-[42px] px-3 py-2 text-xs font-medium bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl sm:w-52"
-        >
-          <option value="all">كل الحالات</option>
-          {subTab === 'subscriptions' && (
-            <>
-              <option value="under_review">قيد المراجعة القانونية</option>
-              <option value="approved">معتمد ومفعّل</option>
-              <option value="rejected">مرفوض</option>
-            </>
-          )}
-          {subTab === 'facilities' && (
-            <>
-              <option value="verified">موثقة فقط</option>
-              <option value="unverified">غير موثقة</option>
-              <option value="inactive">مخفية / غير نشطة</option>
-            </>
-          )}
-          {subTab === 'appointments' &&
-            APPOINTMENT_STATUS_OPTIONS.map((st) => (
-              <option key={st} value={st}>
-                {APPOINTMENT_STATUS_LABELS[st]}
-              </option>
-            ))}
-          {subTab === 'jobs' && (['open', 'paused', 'closed'] as JobStatus[]).map((st) => (
-            <option key={st} value={st}>
-              {JOB_STATUS_LABELS[st]}
-            </option>
-          ))}
-          {subTab === 'applications' &&
-            JOB_APP_STATUS_OPTIONS.map((st) => (
-              <option key={st} value={st}>
-                {JOB_APP_STATUS_LABELS[st]}
-              </option>
-            ))}
-        </select>
+
+        {subTab === 'subscriptions' && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#F0EDE6]">
+            <button
+              type="button"
+              onClick={() => setRoleFilter('all')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                roleFilter === 'all'
+                  ? 'bg-[#121619] text-white'
+                  : 'bg-[#F7F6F2] text-[#374151] hover:bg-[#ECE9E0]'
+              }`}
+            >
+              جميع التخصصات ({subscriptions.length})
+            </button>
+            {MEDICAL_ROLES.map((r) => {
+              const count = subscriptions.filter((s) => s.role === r).length;
+              return (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRoleFilter(r)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    roleFilter === r
+                      ? 'bg-[#0E7C5B] text-white'
+                      : 'bg-[#F7F6F2] text-[#374151] hover:bg-[#ECE9E0]'
+                  }`}
+                >
+                  {MEDICAL_ROLE_LABELS[r]} ({count})
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Loading Skeleton */}
@@ -700,23 +922,35 @@ export const AdminCommunityHubPanel: React.FC = () => {
         </div>
       ) : (
         <>
-          {/* SUB-TAB 0: MEDICAL SUBSCRIPTIONS & LEGAL DOC REVIEW */}
+          {/* SUB-TAB 0: MEDICAL ACCOUNTS, SUBSCRIPTIONS & SUB-ACCOUNTS */}
           {subTab === 'subscriptions' && (
             <div className="space-y-3">
               {filteredSubscriptions.length === 0 ? (
-                <div className="bg-white border border-[#E2DFD7] rounded-2xl p-8 text-center text-xs text-[#6B7280]">
-                  لا توجد اشتراكات مستشفيات أو عيادات أو صيدليات أو تجار جملة طبية حالياً.
+                <div className="bg-white border border-[#E2DFD7] rounded-2xl p-8 text-center text-xs text-[#6B7280] space-y-3">
+                  <p>لا توجد حسابات مطابقة لخيارات البحث.</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingEntity(null);
+                      setEntityModalOpen(true);
+                    }}
+                    className="min-h-[38px] px-4 rounded-xl bg-[#0E7C5B] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>إضافة حساب طبي جديد</span>
+                  </button>
                 </div>
               ) : (
                 filteredSubscriptions.map((sub) => {
                   const isBusy = busyId === sub.id;
                   const expanded = expandedSubId === sub.id;
+                  const isCare = isMedicalCareProviderRole(sub.role);
                   return (
                     <div
                       key={sub.id}
                       className="bg-white border border-[#E2DFD7] rounded-2xl p-4 space-y-3"
                     >
-                      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
                         <div className="space-y-1.5 min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-bold text-sm text-[#121619]">
@@ -736,87 +970,181 @@ export const AdminCommunityHubPanel: React.FC = () => {
                             >
                               {MEDICAL_SUBSCRIPTION_STATUS_LABELS[sub.medicalSubscriptionStatus]}
                             </span>
+                            {sub.accountStatus === 'suspended' && (
+                              <span className="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-red-100 text-red-800">
+                                الحساب موقوف
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs text-[#6B7280] flex flex-wrap gap-x-3 gap-y-1">
-                            <span>ترخيص: <strong className="font-mono-num text-[#121619]">{sub.medicalLicenseNumber || '—'}</strong></span>
-                            <span>المسؤول: {sub.medicalDirectorName || '—'}</span>
-                            <span>{sub.governorate} — {sub.district}</span>
-                            <span className="font-mono-num">{sub.phone}</span>
-                            <span>الوثائق: {sub.docCompletion.attached}/{sub.docCompletion.required}</span>
+                            <span>
+                              المفوّض: <strong className="text-[#121619]">{sub.name}</strong>
+                            </span>
+                            <span className="font-mono-num text-[#121619]">{sub.phone}</span>
+                            {sub.username && (
+                              <span className="font-mono-num text-[#0B6449]">@{sub.username}</span>
+                            )}
+                            <span>
+                              {sub.governorate} — {sub.district}
+                            </span>
+                            <span>
+                              ترخيص:{' '}
+                              <strong className="font-mono-num text-[#121619]">
+                                {sub.medicalLicenseNumber || '—'}
+                              </strong>
+                            </span>
+                            <span>المدير: {sub.medicalDirectorName || '—'}</span>
+                            <span>
+                              الوثائق: {sub.docCompletion?.attached ?? 0}/{sub.docCompletion?.required ?? 4}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[#4B5563] flex flex-wrap gap-x-3 gap-y-1">
+                            {isCare ? (
+                              <>
+                                <span>
+                                  المنشأة بالدليل:{' '}
+                                  <strong className="text-[#121619]">
+                                    {sub.linkedFacilityName || 'غير مرتبطة بعد'}
+                                  </strong>
+                                </span>
+                                <span>
+                                  الأطباء المسجلون:{' '}
+                                  <strong className="font-mono-num text-[#0B6449]">
+                                    {sub.doctorsCount}
+                                  </strong>
+                                </span>
+                              </>
+                            ) : (
+                              <span>
+                                المتجر المرتبط:{' '}
+                                <strong className="text-[#121619]">
+                                  {sub.linkedStoreName || 'غير مرتبط بعد'}
+                                </strong>{' '}
+                                ({sub.linkedStoreOpen ? 'مفتوح' : 'مغلق'})
+                              </span>
+                            )}
+                            <span>
+                              الموظفون الفرعيون:{' '}
+                              <strong className="font-mono-num text-[#121619]">
+                                {sub.staffCount}
+                              </strong>
+                            </span>
+                            <span>
+                              الرصيد:{' '}
+                              <strong className="font-mono-num text-[#121619]">
+                                {formatYER(sub.walletBalance || 0)}
+                              </strong>
+                            </span>
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSubDrawerEntityId(sub.id);
+                              setSubDrawerFacilityFallback(null);
+                              setSubDrawerOpen(true);
+                            }}
+                            className="min-h-[38px] px-3 rounded-xl text-xs font-bold bg-[#121619] hover:bg-[#272D33] text-white inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Users className="w-3.5 h-3.5" />
+                            <span>
+                              الحسابات الفرعية ({sub.doctorsCount + sub.staffCount})
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingEntity(sub);
+                              setEntityModalOpen(true);
+                            }}
+                            className="min-h-[38px] px-3 rounded-xl text-xs font-semibold border border-[#E2DFD7] bg-white hover:bg-[#F7F6F2] text-[#121619] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>تعديل الحساب</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => setExpandedSubId(expanded ? null : sub.id)}
                             className="min-h-[38px] px-3 rounded-xl text-xs font-semibold border border-[#E2DFD7] bg-[#F7F6F2] text-[#121619] cursor-pointer"
                           >
-                            {expanded ? 'إخفاء الوثائق' : 'فحص الوثائق'}
+                            {expanded ? 'إخفاء الوثائق' : 'الوثائق'}
                           </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleReviewSubscription(sub, 'approve')}
-                            className="min-h-[38px] px-3 rounded-xl text-xs font-semibold bg-[#0E7C5B] hover:bg-[#0B6449] text-white cursor-pointer disabled:opacity-60"
-                          >
-                            اعتماد وتفعيل
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleReviewSubscription(sub, 'reject')}
-                            className="min-h-[38px] px-3 rounded-xl text-xs font-semibold border border-red-200 text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-60"
-                          >
-                            رفض / إيقاف
-                          </button>
+                          {sub.medicalSubscriptionStatus !== 'approved' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleReviewSubscription(sub, 'approve')}
+                              className="min-h-[38px] px-3 rounded-xl text-xs font-semibold bg-[#0E7C5B] hover:bg-[#0B6449] text-white cursor-pointer disabled:opacity-60"
+                            >
+                              اعتماد
+                            </button>
+                          )}
+                          {sub.medicalSubscriptionStatus !== 'rejected' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleReviewSubscription(sub, 'reject')}
+                              className="min-h-[38px] px-3 rounded-xl text-xs font-semibold border border-red-200 text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-60"
+                            >
+                              إيقاف
+                            </button>
+                          )}
                         </div>
                       </div>
 
                       {expanded && (
-                        <div className="pt-3 border-t border-[#E2DFD7] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                          {getMedicalDocRequirements(sub.role).map((req) => {
-                            const ref = sub.medicalDocs?.[req.key];
-                            const isPdf = Boolean(ref?.startsWith('data:application/pdf'));
-                            return (
-                              <div
-                                key={req.key}
-                                className="p-2.5 rounded-xl border border-[#E2DFD7] bg-[#F7F6F2] space-y-1.5"
-                              >
-                                <div className="text-[11px] font-bold text-[#121619]">
-                                  {req.label}
-                                </div>
-                                {ref ? (
-                                  isPdf ? (
-                                    <a
-                                      href={ref}
-                                      download={`${req.key}.pdf`}
-                                      className="block p-3 rounded-lg bg-white border border-[#D1CEC5] text-center text-[11px] font-semibold text-[#0B6449] hover:underline"
-                                    >
-                                      تحميل ملف PDF للمعاينة
-                                    </a>
-                                  ) : /^https?:\/\//i.test(ref) || /^data:image\//i.test(ref) ? (
-                                    <a href={ref} target="_blank" rel="noopener noreferrer">
-                                      <img
-                                        src={ref}
-                                        alt={req.label}
-                                        referrerPolicy="no-referrer"
-                                        className="w-full h-28 object-cover rounded-lg border border-[#D1CEC5]"
-                                      />
-                                    </a>
-                                  ) : (
-                                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-center text-[11px] font-semibold text-amber-800">
-                                      رابط مرفق غير صالح
-                                    </div>
-                                  )
-                                ) : (
-                                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-center text-[11px] font-semibold text-red-700">
-                                    غير مرفقة
+                        <div className="pt-3 border-t border-[#E2DFD7] space-y-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                            {getMedicalDocRequirements(sub.role).map((req) => {
+                              const ref = sub.medicalDocs?.[req.key];
+                              const isPdf = Boolean(ref?.startsWith('data:application/pdf'));
+                              return (
+                                <div
+                                  key={req.key}
+                                  className="p-2.5 rounded-xl border border-[#E2DFD7] bg-[#F7F6F2] space-y-1.5"
+                                >
+                                  <div className="text-[11px] font-bold text-[#121619]">
+                                    {req.label}
                                   </div>
-                                )}
-                              </div>
-                            );
-                          })}
+                                  {ref ? (
+                                    isPdf ? (
+                                      <a
+                                        href={ref}
+                                        download={`${req.key}.pdf`}
+                                        className="block p-3 rounded-lg bg-white border border-[#D1CEC5] text-center text-[11px] font-semibold text-[#0B6449] hover:underline"
+                                      >
+                                        تحميل ملف PDF للمعاينة
+                                      </a>
+                                    ) : /^https?:\/\//i.test(ref) || /^data:image\//i.test(ref) ? (
+                                      <a href={ref} target="_blank" rel="noopener noreferrer">
+                                        <img
+                                          src={ref}
+                                          alt={req.label}
+                                          referrerPolicy="no-referrer"
+                                          className="w-full h-28 object-cover rounded-lg border border-[#D1CEC5]"
+                                        />
+                                      </a>
+                                    ) : (
+                                      <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-center text-[11px] font-semibold text-amber-800">
+                                        رابط مرفق غير صالح
+                                      </div>
+                                    )
+                                  ) : (
+                                    <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-center text-[11px] font-semibold text-red-700">
+                                      غير مرفقة
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                          {sub.medicalVerificationNote && (
+                            <div className="text-[11px] text-[#4B5563] bg-[#F7F6F2] rounded-xl px-3 py-2 border border-[#E2DFD7]">
+                              <strong>ملاحظة المراجعة:</strong> {sub.medicalVerificationNote}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -830,14 +1158,28 @@ export const AdminCommunityHubPanel: React.FC = () => {
           {subTab === 'facilities' && (
             <div className="space-y-3">
               {filteredFacilities.length === 0 ? (
-                <div className="bg-white border border-[#E2DFD7] rounded-2xl p-8 text-center text-xs text-[#6B7280]">
-                  لا توجد منشآت طبية مطابقة لخيارات البحث.
+                <div className="bg-white border border-[#E2DFD7] rounded-2xl p-8 text-center text-xs text-[#6B7280] space-y-3">
+                  <p>لا توجد منشآت طبية مطابقة لخيارات البحث.</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingFacility(null);
+                      setFacilityModalOpen(true);
+                    }}
+                    className="min-h-[38px] px-4 rounded-xl bg-[#0E7C5B] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>إضافة مستشفى / عيادة</span>
+                  </button>
                 </div>
               ) : (
                 filteredFacilities.map((facility) => {
                   const isBusy = busyId === facility.id;
                   const confirmingDelete =
                     confirmDelete?.kind === 'facility' && confirmDelete.id === facility.id;
+                  const linkedSub = subscriptions.find(
+                    (s) => s.id === facility.ownerId || s.linkedFacilityId === facility.id
+                  );
                   return (
                     <div
                       key={facility.id}
@@ -857,6 +1199,11 @@ export const AdminCommunityHubPanel: React.FC = () => {
                               موثق
                             </span>
                           )}
+                          {facility.remoteConsultationEnabled && (
+                            <span className="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-sky-50 text-sky-800 border border-sky-200">
+                              عن بُعد متاح
+                            </span>
+                          )}
                           {!facility.active && (
                             <span className="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-red-50 text-red-700 border border-red-200">
                               مخفي عن الزوار
@@ -864,13 +1211,56 @@ export const AdminCommunityHubPanel: React.FC = () => {
                           )}
                         </div>
                         <div className="text-xs text-[#6B7280] flex flex-wrap gap-x-3 gap-y-1">
-                          <span>{facility.governorate} — {facility.district}</span>
+                          <span>
+                            {facility.governorate} — {facility.district}
+                          </span>
                           <span className="font-mono-num">{facility.phone}</span>
                           <span>الكشفية: {formatYER(facility.consultationFeeYer)}</span>
+                          <span>
+                            الأطباء:{' '}
+                            <strong className="font-mono-num text-[#121619]">
+                              {(facility.doctors || []).length}
+                            </strong>
+                          </span>
+                          {linkedSub && (
+                            <span>
+                              الحساب المالك:{' '}
+                              <strong className="text-[#0B6449]">{linkedSub.medicalEntityName}</strong>
+                            </span>
+                          )}
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (linkedSub) {
+                              setSubDrawerEntityId(linkedSub.id);
+                              setSubDrawerFacilityFallback(null);
+                            } else {
+                              setSubDrawerEntityId(null);
+                              setSubDrawerFacilityFallback(facility);
+                            }
+                            setSubDrawerOpen(true);
+                          }}
+                          className="min-h-[38px] px-3 rounded-xl text-xs font-bold bg-[#121619] hover:bg-[#272D33] text-white inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          <span>الأطباء والحسابات</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setEditingFacility(facility);
+                            setFacilityModalOpen(true);
+                          }}
+                          className="min-h-[38px] px-3 rounded-xl text-xs font-semibold border border-[#E2DFD7] bg-white hover:bg-[#F7F6F2] text-[#121619] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>تعديل</span>
+                        </button>
                         <button
                           type="button"
                           disabled={isBusy}
@@ -884,7 +1274,7 @@ export const AdminCommunityHubPanel: React.FC = () => {
                           }`}
                         >
                           <BadgeCheck className="w-3.5 h-3.5" />
-                          <span>{facility.verified ? 'إلغاء التوثيق' : 'توثيق المنشأة'}</span>
+                          <span>{facility.verified ? 'إلغاء التوثيق' : 'توثيق'}</span>
                         </button>
                         <button
                           type="button"
@@ -954,62 +1344,117 @@ export const AdminCommunityHubPanel: React.FC = () => {
               ) : (
                 filteredAppointments.map((appt) => {
                   const isBusy = busyId === appt.id;
+                  const needsPaymentConfirm =
+                    (appt.feeYer || 0) > 0 &&
+                    appt.paymentStatus !== 'paid' &&
+                    appt.status !== 'cancelled';
                   return (
                     <div
                       key={appt.id}
-                      className="bg-white border border-[#E2DFD7] rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                      className="bg-white border border-[#E2DFD7] rounded-2xl p-4 space-y-2.5"
                     >
-                      <div className="space-y-1.5 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded-lg bg-[#121619] text-white">
-                            {appt.bookingCode}
-                          </span>
-                          <span className="font-bold text-sm text-[#121619]">
-                            {appt.patientName}
-                          </span>
-                          <span className="text-xs text-[#6B7280] font-mono-num">
-                            {appt.patientPhone}
-                          </span>
+                      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded-lg bg-[#121619] text-white">
+                              {appt.bookingCode}
+                            </span>
+                            <span className="font-bold text-sm text-[#121619]">
+                              {appt.patientName}
+                            </span>
+                            <span className="text-xs text-[#6B7280] font-mono-num">
+                              {appt.patientPhone}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-[#F7F6F2] text-[#374151] border border-[#E2DFD7]">
+                              {appt.consultationType === 'remote' ? 'استشارة عن بُعد' : 'حضوري بالعيادة'}
+                            </span>
+                            {(appt.feeYer || 0) > 0 && (
+                              <span
+                                className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold ${
+                                  appt.paymentStatus === 'paid'
+                                    ? 'bg-[#0E7C5B]/10 text-[#0B6449]'
+                                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                }`}
+                              >
+                                {appt.paymentStatus === 'paid' ? 'مدفوعة' : 'بانتظار السداد'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[#4B5563] flex flex-wrap gap-x-3 gap-y-1">
+                            <span>{appt.facilityName}</span>
+                            {appt.doctorName && <span>الطبيب: {appt.doctorName}</span>}
+                            <span>التخصص: {appt.specialty}</span>
+                            <span>
+                              {appt.appointmentDate} · {APPOINTMENT_SLOT_LABELS[appt.timeSlot]}
+                            </span>
+                            <span>الرسوم: {formatYER(appt.feeYer)}</span>
+                          </div>
+                          {appt.notes && (
+                            <p className="text-[11px] text-[#6B7280] bg-[#F7F6F2] rounded-lg px-2.5 py-1.5">
+                              ملاحظات: {appt.notes}
+                            </p>
+                          )}
                         </div>
-                        <div className="text-xs text-[#4B5563] flex flex-wrap gap-x-3 gap-y-1">
-                          <span>{appt.facilityName}</span>
-                          <span>التخصص: {appt.specialty}</span>
-                          <span>الخدمة: {appt.serviceName}</span>
-                          <span>
-                            {appt.appointmentDate} · {APPOINTMENT_SLOT_LABELS[appt.timeSlot]}
-                          </span>
-                          <span>الرسوم: {formatYER(appt.feeYer)}</span>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {needsPaymentConfirm && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setPayingApptId(payingApptId === appt.id ? null : appt.id);
+                                setPaymentRefInput(appt.paymentReference || '');
+                              }}
+                              className="min-h-[40px] px-3 rounded-xl text-xs font-semibold border border-[#0E7C5B]/30 bg-[#0E7C5B]/10 text-[#0B6449] inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <CreditCard className="w-3.5 h-3.5" />
+                              <span>تأكيد السداد</span>
+                            </button>
+                          )}
+                          <label htmlFor={`appt-status-${appt.id}`} className="sr-only">
+                            حالة الموعد
+                          </label>
+                          <select
+                            id={`appt-status-${appt.id}`}
+                            disabled={isBusy}
+                            value={appt.status}
+                            onChange={(e) =>
+                              handleUpdateAppointmentStatus(
+                                appt,
+                                e.target.value as AppointmentStatus
+                              )
+                            }
+                            className="min-h-[40px] px-3 rounded-xl text-xs font-semibold border border-[#E2DFD7] bg-[#F7F6F2] text-[#121619] cursor-pointer disabled:opacity-60"
+                          >
+                            {APPOINTMENT_STATUS_OPTIONS.map((st) => (
+                              <option key={st} value={st}>
+                                {APPOINTMENT_STATUS_LABELS[st]}
+                              </option>
+                            ))}
+                          </select>
                         </div>
-                        {appt.notes && (
-                          <p className="text-[11px] text-[#6B7280] bg-[#F7F6F2] rounded-lg px-2.5 py-1.5">
-                            ملاحظات: {appt.notes}
-                          </p>
-                        )}
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <label htmlFor={`appt-status-${appt.id}`} className="sr-only">
-                          حالة الموعد
-                        </label>
-                        <select
-                          id={`appt-status-${appt.id}`}
-                          disabled={isBusy}
-                          value={appt.status}
-                          onChange={(e) =>
-                            handleUpdateAppointmentStatus(
-                              appt,
-                              e.target.value as AppointmentStatus
-                            )
-                          }
-                          className="min-h-[40px] px-3 rounded-xl text-xs font-semibold border border-[#E2DFD7] bg-[#F7F6F2] text-[#121619] cursor-pointer disabled:opacity-60"
-                        >
-                          {APPOINTMENT_STATUS_OPTIONS.map((st) => (
-                            <option key={st} value={st}>
-                              {APPOINTMENT_STATUS_LABELS[st]}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      {payingApptId === appt.id && (
+                        <div className="pt-2.5 border-t border-[#F0EDE6] flex flex-wrap items-center gap-2 text-xs">
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={paymentRefInput}
+                            onChange={(e) => setPaymentRefInput(e.target.value)}
+                            placeholder="رقم الحوالة / سند القبض (4 خانات فأكثر)"
+                            className="flex-1 min-w-[200px] min-h-[38px] px-3 rounded-xl border border-[#D1CEC5] font-mono-num"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleConfirmAppointmentPayment(appt)}
+                            className="min-h-[38px] px-4 rounded-xl bg-[#0E7C5B] text-white font-bold cursor-pointer disabled:opacity-60"
+                          >
+                            اعتماد السداد وتأكيد الموعد
+                          </button>
+                        </div>
+                      )}
                     </div>
                   );
                 })
@@ -1025,23 +1470,33 @@ export const AdminCommunityHubPanel: React.FC = () => {
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
                   <div className="rounded-xl bg-white border border-[#E2DFD7] p-3">
                     <div className="text-[#6B7280]">إجمالي الإعلانات</div>
-                    <div className="text-lg font-extrabold text-[#121619] font-mono-num">{jobsStats.total}</div>
+                    <div className="text-lg font-extrabold text-[#121619] font-mono-num">
+                      {jobsStats.total}
+                    </div>
                   </div>
                   <div className="rounded-xl bg-white border border-[#E2DFD7] p-3">
                     <div className="text-[#6B7280]">نشطة حالياً</div>
-                    <div className="text-lg font-extrabold text-[#0E7C5B] font-mono-num">{jobsStats.active}</div>
+                    <div className="text-lg font-extrabold text-[#0E7C5B] font-mono-num">
+                      {jobsStats.active}
+                    </div>
                   </div>
                   <div className="rounded-xl bg-white border border-[#E2DFD7] p-3">
                     <div className="text-[#6B7280]">بانتظار المراجعة</div>
-                    <div className="text-lg font-extrabold text-amber-700 font-mono-num">{jobsStats.pendingReview}</div>
+                    <div className="text-lg font-extrabold text-amber-700 font-mono-num">
+                      {jobsStats.pendingReview}
+                    </div>
                   </div>
                   <div className="rounded-xl bg-white border border-[#E2DFD7] p-3">
                     <div className="text-[#6B7280]">منتهية</div>
-                    <div className="text-lg font-extrabold text-rose-700 font-mono-num">{jobsStats.expired}</div>
+                    <div className="text-lg font-extrabold text-rose-700 font-mono-num">
+                      {jobsStats.expired}
+                    </div>
                   </div>
                   <div className="rounded-xl bg-white border border-[#E2DFD7] p-3">
                     <div className="text-[#6B7280]">إعلانات مميزة</div>
-                    <div className="text-lg font-extrabold text-[#B45309] font-mono-num">{jobsStats.featured}</div>
+                    <div className="text-lg font-extrabold text-[#B45309] font-mono-num">
+                      {jobsStats.featured}
+                    </div>
                   </div>
                   <div className="rounded-xl bg-[#121619] text-white border border-[#272D33] p-3">
                     <div className="text-[#CBD5E1]">إيرادات النشر</div>
@@ -1052,178 +1507,228 @@ export const AdminCommunityHubPanel: React.FC = () => {
                 </div>
               )}
 
-              {/* Jobs Section Settings Form */}
-              <form
-                onSubmit={handleSaveJobsConfig}
-                className="bg-white border border-[#E2DFD7] rounded-2xl p-4 space-y-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F0EDE6] pb-2.5">
-                  <div className="flex items-center gap-2 text-sm font-extrabold text-[#121619]">
+              {/* Collapsible Jobs Settings Form */}
+              <div className="bg-white border border-[#E2DFD7] rounded-2xl overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowJobsSettings((p) => !p)}
+                  className="w-full px-4 py-3 flex items-center justify-between text-xs font-extrabold text-[#121619] hover:bg-[#F7F6F2] cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
                     <Settings2 className="w-4 h-4 text-[#0E7C5B]" />
                     <span>إعدادات قسم الوظائف (الرسوم، مدة العرض، والموافقة)</span>
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={savingConfig}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
+                  </span>
+                  {showJobsSettings ? (
+                    <ChevronUp className="w-4 h-4 text-[#6B7280]" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-[#6B7280]" />
+                  )}
+                </button>
+
+                {showJobsSettings && (
+                  <form
+                    onSubmit={handleSaveJobsConfig}
+                    className="p-4 pt-2 border-t border-[#F0EDE6] space-y-3"
                   >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>{savingConfig ? 'جاري الحفظ...' : 'حفظ الإعدادات'}</span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-                  <div>
-                    <label className="block font-bold mb-1 text-[#374151]">رسوم نشر الوظيفة (ر.ي)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={jobsConfig.postingFeeYer}
-                      onChange={(e) =>
-                        setJobsConfig((prev) => ({
-                          ...prev,
-                          postingFeeYer: Math.max(0, Number(e.target.value || 0)),
-                        }))
-                      }
-                      className="w-full min-h-[40px] px-3 rounded-lg border border-[#D1CEC5] font-mono-num"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold mb-1 text-[#374151]">رسوم التمييز بالأعلى (ر.ي)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={jobsConfig.featuredFeeYer}
-                      onChange={(e) =>
-                        setJobsConfig((prev) => ({
-                          ...prev,
-                          featuredFeeYer: Math.max(0, Number(e.target.value || 0)),
-                        }))
-                      }
-                      className="w-full min-h-[40px] px-3 rounded-lg border border-[#D1CEC5] font-mono-num"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold mb-1 text-[#374151]">المدة الافتراضية (أيام)</label>
-                    <select
-                      value={jobsConfig.defaultDurationDays}
-                      onChange={(e) =>
-                        setJobsConfig((prev) => ({
-                          ...prev,
-                          defaultDurationDays: Number(e.target.value),
-                        }))
-                      }
-                      className="w-full min-h-[40px] px-3 rounded-lg border border-[#D1CEC5] bg-white font-bold"
-                    >
-                      {jobsConfig.allowedDurationsDays.map((d) => (
-                        <option key={d} value={d}>
-                          {d} يوم
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-bold mb-1 text-[#374151]">المدد المسموحة للمعلنين</label>
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {[7, 14, 30, 60, 90].map((d) => {
-                        const checked = jobsConfig.allowedDurationsDays.includes(d);
-                        return (
-                          <label
-                            key={d}
-                            className={`px-2 py-1 rounded-md border text-[11px] font-bold cursor-pointer ${
-                              checked
-                                ? 'bg-[#121619] text-white border-[#121619]'
-                                : 'bg-[#F7F6F2] text-[#374151] border-[#D1CEC5]'
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
-                              className="sr-only"
-                              checked={checked}
-                              onChange={() => {
-                                setJobsConfig((prev) => {
-                                  const nextAllowed = checked
-                                    ? prev.allowedDurationsDays.filter((x) => x !== d)
-                                    : [...prev.allowedDurationsDays, d].sort((a, b) => a - b);
-                                  if (nextAllowed.length === 0) return prev;
-                                  return {
-                                    ...prev,
-                                    allowedDurationsDays: nextAllowed,
-                                    defaultDurationDays: nextAllowed.includes(prev.defaultDurationDays)
-                                      ? prev.defaultDurationDays
-                                      : nextAllowed[0],
-                                  };
-                                });
-                              }}
-                            />
-                            {d}ي
-                          </label>
-                        );
-                      })}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                      <div>
+                        <label className="block font-bold mb-1 text-[#374151]">
+                          رسوم نشر الوظيفة (ر.ي)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={jobsConfig.postingFeeYer}
+                          onChange={(e) =>
+                            setJobsConfig((prev) => ({
+                              ...prev,
+                              postingFeeYer: Math.max(0, Number(e.target.value || 0)),
+                            }))
+                          }
+                          className="w-full min-h-[40px] px-3 rounded-lg border border-[#D1CEC5] font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold mb-1 text-[#374151]">
+                          رسوم التمييز بالأعلى (ر.ي)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={jobsConfig.featuredFeeYer}
+                          onChange={(e) =>
+                            setJobsConfig((prev) => ({
+                              ...prev,
+                              featuredFeeYer: Math.max(0, Number(e.target.value || 0)),
+                            }))
+                          }
+                          className="w-full min-h-[40px] px-3 rounded-lg border border-[#D1CEC5] font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold mb-1 text-[#374151]">
+                          المدة الافتراضية (أيام)
+                        </label>
+                        <select
+                          value={jobsConfig.defaultDurationDays}
+                          onChange={(e) =>
+                            setJobsConfig((prev) => ({
+                              ...prev,
+                              defaultDurationDays: Number(e.target.value),
+                            }))
+                          }
+                          className="w-full min-h-[40px] px-3 rounded-lg border border-[#D1CEC5] bg-white font-bold"
+                        >
+                          {jobsConfig.allowedDurationsDays.map((d) => (
+                            <option key={d} value={d}>
+                              {d} يوم
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-bold mb-1 text-[#374151]">
+                          المدد المسموحة للمعلنين
+                        </label>
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {[7, 14, 30, 60, 90].map((d) => {
+                            const checked = jobsConfig.allowedDurationsDays.includes(d);
+                            return (
+                              <label
+                                key={d}
+                                className={`px-2 py-1 rounded-md border text-[11px] font-bold cursor-pointer ${
+                                  checked
+                                    ? 'bg-[#121619] text-white border-[#121619]'
+                                    : 'bg-[#F7F6F2] text-[#374151] border-[#D1CEC5]'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="sr-only"
+                                  checked={checked}
+                                  onChange={() => {
+                                    setJobsConfig((prev) => {
+                                      const nextAllowed = checked
+                                        ? prev.allowedDurationsDays.filter((x) => x !== d)
+                                        : [...prev.allowedDurationsDays, d].sort((a, b) => a - b);
+                                      if (nextAllowed.length === 0) return prev;
+                                      return {
+                                        ...prev,
+                                        allowedDurationsDays: nextAllowed,
+                                        defaultDurationDays: nextAllowed.includes(
+                                          prev.defaultDurationDays
+                                        )
+                                          ? prev.defaultDurationDays
+                                          : nextAllowed[0],
+                                      };
+                                    });
+                                  }}
+                                />
+                                {d}ي
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
 
-                <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-semibold text-[#121619]">
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={jobsConfig.enabled}
-                      onChange={(e) => setJobsConfig((p) => ({ ...p, enabled: e.target.checked }))}
-                      className="w-4 h-4 accent-[#0E7C5B]"
-                    />
-                    <span>تفعيل نشر الوظائف</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={jobsConfig.requireAdminApproval}
-                      onChange={(e) =>
-                        setJobsConfig((p) => ({ ...p, requireAdminApproval: e.target.checked }))
-                      }
-                      className="w-4 h-4 accent-[#0E7C5B]"
-                    />
-                    <span>يتطلب موافقة الإدارة قبل النشر</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={jobsConfig.allowWalletPayment}
-                      onChange={(e) =>
-                        setJobsConfig((p) => ({ ...p, allowWalletPayment: e.target.checked }))
-                      }
-                      className="w-4 h-4 accent-[#0E7C5B]"
-                    />
-                    <span>السماح بالدفع من المحفظة</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={jobsConfig.allowManualTransferRef}
-                      onChange={(e) =>
-                        setJobsConfig((p) => ({ ...p, allowManualTransferRef: e.target.checked }))
-                      }
-                      className="w-4 h-4 accent-[#0E7C5B]"
-                    />
-                    <span>السماح بالسداد عبر رقم حوالة</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={jobsConfig.allowFreeForAdmins}
-                      onChange={(e) =>
-                        setJobsConfig((p) => ({ ...p, allowFreeForAdmins: e.target.checked }))
-                      }
-                      className="w-4 h-4 accent-[#0E7C5B]"
-                    />
-                    <span>إعفاء حساب الإدارة من الرسوم</span>
-                  </label>
-                </div>
-              </form>
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-[#121619]">
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={jobsConfig.enabled}
+                            onChange={(e) =>
+                              setJobsConfig((p) => ({ ...p, enabled: e.target.checked }))
+                            }
+                            className="w-4 h-4 accent-[#0E7C5B]"
+                          />
+                          <span>تفعيل نشر الوظائف</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={jobsConfig.requireAdminApproval}
+                            onChange={(e) =>
+                              setJobsConfig((p) => ({
+                                ...p,
+                                requireAdminApproval: e.target.checked,
+                              }))
+                            }
+                            className="w-4 h-4 accent-[#0E7C5B]"
+                          />
+                          <span>يتطلب موافقة الإدارة</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={jobsConfig.allowWalletPayment}
+                            onChange={(e) =>
+                              setJobsConfig((p) => ({
+                                ...p,
+                                allowWalletPayment: e.target.checked,
+                              }))
+                            }
+                            className="w-4 h-4 accent-[#0E7C5B]"
+                          />
+                          <span>الدفع من المحفظة</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={jobsConfig.allowManualTransferRef}
+                            onChange={(e) =>
+                              setJobsConfig((p) => ({
+                                ...p,
+                                allowManualTransferRef: e.target.checked,
+                              }))
+                            }
+                            className="w-4 h-4 accent-[#0E7C5B]"
+                          />
+                          <span>السداد برقم حوالة</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={jobsConfig.allowFreeForAdmins}
+                            onChange={(e) =>
+                              setJobsConfig((p) => ({
+                                ...p,
+                                allowFreeForAdmins: e.target.checked,
+                              }))
+                            }
+                            className="w-4 h-4 accent-[#0E7C5B]"
+                          />
+                          <span>إعفاء الإدارة من الرسوم</span>
+                        </label>
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={savingConfig}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>{savingConfig ? 'جاري الحفظ...' : 'حفظ الإعدادات'}</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
 
               {filteredJobs.length === 0 ? (
-                <div className="bg-white border border-[#E2DFD7] rounded-2xl p-8 text-center text-xs text-[#6B7280]">
-                  لا توجد إعلانات وظائف مطابقة لخيارات البحث.
+                <div className="bg-white border border-[#E2DFD7] rounded-2xl p-8 text-center text-xs text-[#6B7280] space-y-3">
+                  <p>لا توجد إعلانات وظائف مطابقة لخيارات البحث.</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingJob(null);
+                      setJobModalOpen(true);
+                    }}
+                    className="min-h-[38px] px-4 rounded-xl bg-[#0E7C5B] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>نشر وظيفة جديدة</span>
+                  </button>
                 </div>
               ) : (
                 filteredJobs.map((job) => {
@@ -1309,6 +1814,18 @@ export const AdminCommunityHubPanel: React.FC = () => {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setEditingJob(job);
+                            setJobModalOpen(true);
+                          }}
+                          className="min-h-[36px] px-2.5 rounded-xl text-xs font-semibold border border-[#E2DFD7] bg-white hover:bg-[#F7F6F2] text-[#121619] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>تعديل</span>
+                        </button>
                         {job.approvalStatus === 'pending_review' && (
                           <>
                             <button
@@ -1400,16 +1917,6 @@ export const AdminCommunityHubPanel: React.FC = () => {
                             <span>فتح</span>
                           </button>
                         )}
-                        {job.status !== 'closed' && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleUpdateJob(job, { status: 'closed' })}
-                            className="min-h-[36px] px-2.5 rounded-xl text-xs font-semibold border border-[#E2DFD7] bg-white hover:bg-[#F7F6F2] text-[#374151] cursor-pointer disabled:opacity-60"
-                          >
-                            إغلاق
-                          </button>
-                        )}
                         {confirmingDelete ? (
                           <div className="inline-flex items-center gap-1.5">
                             <button
@@ -1458,6 +1965,8 @@ export const AdminCommunityHubPanel: React.FC = () => {
               ) : (
                 filteredApplications.map((app) => {
                   const isBusy = busyId === app.id;
+                  const confirmingDelete =
+                    confirmDelete?.kind === 'application' && confirmDelete.id === app.id;
                   return (
                     <div
                       key={app.id}
@@ -1483,7 +1992,7 @@ export const AdminCommunityHubPanel: React.FC = () => {
                         )}
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <label htmlFor={`app-status-${app.id}`} className="sr-only">
                           حالة طلب التوظيف
                         </label>
@@ -1505,6 +2014,37 @@ export const AdminCommunityHubPanel: React.FC = () => {
                             </option>
                           ))}
                         </select>
+
+                        {confirmingDelete ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleDeleteApplication(app.id)}
+                              className="min-h-[38px] px-3 rounded-xl text-xs font-semibold bg-red-600 text-white hover:bg-red-700 cursor-pointer disabled:opacity-60"
+                            >
+                              تأكيد الحذف
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDelete(null)}
+                              className="min-h-[38px] px-2.5 rounded-xl text-xs font-semibold border border-[#E2DFD7] text-[#6B7280] cursor-pointer"
+                            >
+                              إلغاء
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setConfirmDelete({ kind: 'application', id: app.id })}
+                            aria-label={`حذف طلب ${app.fullName}`}
+                            className="min-h-[38px] px-3 rounded-xl text-xs font-semibold border border-red-200 text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-60 inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>حذف</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -1514,6 +2054,54 @@ export const AdminCommunityHubPanel: React.FC = () => {
           )}
         </>
       )}
+
+      {/* MODALS & DRAWERS */}
+      <AdminMedicalEntityModal
+        open={entityModalOpen}
+        editingEntity={editingEntity}
+        onClose={() => setEntityModalOpen(false)}
+        onSaved={(msg) => {
+          showSuccess(msg);
+          void fetchAll();
+        }}
+      />
+
+      <AdminMedicalSubAccountsDrawer
+        open={subDrawerOpen}
+        entityUserId={subDrawerEntityId}
+        facilityFallback={subDrawerFacilityFallback}
+        onClose={() => {
+          setSubDrawerOpen(false);
+          setSubDrawerEntityId(null);
+          setSubDrawerFacilityFallback(null);
+        }}
+        onChanged={() => {
+          void fetchAll();
+        }}
+      />
+
+      <AdminFacilityFormModal
+        open={facilityModalOpen}
+        editingFacility={editingFacility}
+        careOwners={careOwners}
+        onClose={() => setFacilityModalOpen(false)}
+        onSaved={(msg) => {
+          showSuccess(msg);
+          void fetchAll();
+        }}
+      />
+
+      <AdminJobFormModal
+        open={jobModalOpen}
+        editingJob={editingJob}
+        suggestedCompanyNames={suggestedCompanyNames}
+        defaultDurationDays={jobsConfig.defaultDurationDays}
+        onClose={() => setJobModalOpen(false)}
+        onSaved={(msg) => {
+          showSuccess(msg);
+          void fetchAll();
+        }}
+      />
     </div>
   );
 };

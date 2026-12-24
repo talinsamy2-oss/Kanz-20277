@@ -1,5 +1,3 @@
-import type { PermissionKey, PlatformUser, StoreMember } from '../types/platform';
-
 export type MedicalEntityRole =
   | 'hospital'
   | 'clinic'
@@ -123,12 +121,18 @@ export function isMedicalRole(role: string | undefined | null): role is MedicalE
   );
 }
 
+/**
+ * Care providers that offer clinical appointments, doctors, consultations, and medical facility booking.
+ */
 export function isMedicalCareProviderRole(
   role: string | undefined | null
 ): role is 'hospital' | 'clinic' {
   return role === 'hospital' || role === 'clinic';
 }
 
+/**
+ * Commercial medical sellers focused on product catalogs, retail/wholesale selling, and ERP inventory (no appointments/consultations).
+ */
 export function isMedicalCommerceRole(
   role: string | undefined | null
 ): role is 'pharmacy' | 'medical_wholesaler' {
@@ -429,6 +433,8 @@ export function validateWholesaleOrderInput(raw: {
   };
 }
 
+import type { PermissionKey, PlatformUser, StoreMember } from '../types/platform';
+
 export type MedicalSubAccountPresetKey =
   | 'hospital_coordinator'
   | 'medical_records'
@@ -528,7 +534,7 @@ export function resolveSafeMedicalSubPermissions(
   presetKey?: unknown
 ): PermissionKey[] {
   const allowedSet = SAFE_MEDICAL_SUB_PERMISSIONS_BY_ROLE[entityRole];
-  const preset = MEDICAL_SUB_ACCOUNT_PRESETS.find((item) => item.key === presetKey);
+  const preset = MEDICAL_SUB_ACCOUNT_PRESETS.find((p) => p.key === presetKey);
   const rawList = Array.isArray(requested) && requested.length > 0
     ? requested
     : preset
@@ -538,8 +544,7 @@ export function resolveSafeMedicalSubPermissions(
         : (['merchant_portal', 'business_erp', 'view_storefront'] as PermissionKey[]);
 
   const filtered = rawList.filter(
-    (permission): permission is PermissionKey =>
-      typeof permission === 'string' && allowedSet.has(permission as PermissionKey)
+    (p): p is PermissionKey => typeof p === 'string' && allowedSet.has(p as PermissionKey)
   );
   return filtered.length > 0
     ? Array.from(new Set(filtered))
@@ -589,3 +594,4 @@ export function buildMedicalSubAccountSummary(
     createdAt: user.createdAt,
   };
 }
+

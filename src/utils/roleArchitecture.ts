@@ -145,7 +145,7 @@ export const PERMISSION_DESCRIPTIONS: Record<PermissionKey, string> = {
   business_erp: 'نقطة البيع السريعة، الجرد، طلبات التوريد، والمستندات المالية',
   manage_merchant_categories: 'تخصيص أقسام رئيسية وفرعية لمتجر التاجر',
   craftsman_portal: 'استلام عروض الصيانة والأعمال الهندسية وإدارة المواعيد',
-  medical_portal: 'إدارة العيادة/المستشفى/الصيدلية، المواعيد، وطلبات الجملة الدوائية',
+  medical_portal: 'إدارة المواعيد والأطباء (للمستشفيات والعيادات) أو التوريد بالجملة (للصيدليات والمستودعات)',
   doctor_portal: 'استقبال مواعيد المرضى وإتمام المعاينة والاستشارة عن بعد والردود والملفات',
   admin_dashboard: 'الدخول إلى مركز العمليات ولوحة التحكم الإدارية',
   approve_accounts: 'مراجعة الوثائق القانونية وتفعيل أو إيقاف الحسابات',
@@ -477,10 +477,10 @@ export const ROLE_CATALOG: Record<UserRole, RoleDefinition> = {
     id: 'pharmacy',
     labelAr: 'صيدلية مرخصة',
     shortLabelAr: 'صيدلية',
-    workspaceLabelAr: 'بوابة الصيدلية',
+    workspaceLabelAr: 'بوابة الصيدلية والمبيعات',
     category: 'medical',
     descriptionAr:
-      'ربط مزدوج بالسوق العام كمتجر مرخص وبوابة الأعمال مع طلبات الشراء من تجار الجملة الطبية.',
+      'عرض المنتجات والأدوية والبيع المباشر عبر المتجر وبوابة الأعمال (ERP) وطلب التوريد بالجملة دون حجز مواعيد أو معاينة.',
     homeSection: 'medical',
     registrationAllowed: true,
     requiresLegalDocs: true,
@@ -492,9 +492,9 @@ export const ROLE_CATALOG: Record<UserRole, RoleDefinition> = {
       'رقم الترخيص الرسمي',
     ],
     tasksAr: [
-      'عرض المستحضرات المتاحة بالسوق العام وإدارة الطلبات',
-      'إرسال طلبات التوريد الدوائية (B2B) لتجار الجملة',
-      'نشر وظائف صيادلة ومساعدين ومتابعة الحجوزات',
+      'عرض الأدوية والمستحضرات في المتجر وإدارة المبيعات والطلبات',
+      'إدارة المخزون والفواتير عبر بوابة الأعمال وإرسال طلبات التوريد (B2B) لتجار الجملة',
+      'نشر وظائف صيادلة ومساعدين وإدارة ملف الصيدلية التجاري',
     ],
   },
   medical_wholesaler: {
@@ -504,7 +504,7 @@ export const ROLE_CATALOG: Record<UserRole, RoleDefinition> = {
     workspaceLabelAr: 'بوابة الجملة الطبية',
     category: 'medical',
     descriptionAr:
-      'استقبال طلبات التوريد من المستشفيات والعيادات والصيدليات وتسعيرها مع ربط بوابة الأعمال.',
+      'عرض كتالوج الأدوية والمستلزمات وبيعها بالجملة للمستشفيات والعيادات والصيدليات مع ربط بوابة الأعمال (بدون حجز أو معاينة).',
     homeSection: 'medical',
     registrationAllowed: true,
     requiresLegalDocs: true,
@@ -516,8 +516,8 @@ export const ROLE_CATALOG: Record<UserRole, RoleDefinition> = {
       'رقم الترخيص الرسمي',
     ],
     tasksAr: [
-      'استلام وتسعير طلبات توريد المستشفيات والصيدليات (B2B)',
-      'إدارة كتالوج الجملة والتسليم اللوجستي عبر بوابة الأعمال',
+      'عرض منتجات الجملة واستلام وتسعير طلبات التوريد (B2B) للمستشفيات والصيدليات',
+      'إدارة المبيعات والمخزون والتسليم اللوجستي عبر بوابة الأعمال',
       'اعتماد فواتير الجملة ونشر وظائف المندوبين والمخازن',
     ],
   },
@@ -1009,13 +1009,38 @@ export function getUserTaskSummary(
   const tasks: string[] = [];
 
   if (perms.has('admin_dashboard')) {
-    tasks.push('الإشراف العام وإدارة الصلاحيات والمالية والأمان عبر لوحة التحكم');
+    if (user.role === 'admin') {
+      tasks.push('الإشراف العام وإدارة الصلاحيات والمالية والأمان عبر لوحة التحكم');
+    } else {
+      tasks.push('العمل على التبويبات الإدارية المفعّلة في صلاحيات حسابك فقط');
+    }
   }
   if (perms.has('approve_accounts')) {
     tasks.push('مراجعة الوثائق القانونية واعتماد أو تجميد حسابات المستخدمين');
   }
+  if (user.role !== 'admin') {
+    if (perms.has('manage_finance_wallets')) {
+      tasks.push('مطابقة الحوالات البنكية وإدارة التسويات والمحافظ المالية');
+    }
+    if (perms.has('manage_catalog')) {
+      tasks.push('إدارة ومراقبة المتاجر والمنتجات والأقسام والمنشآت المعتمدة');
+    }
+    if (perms.has('manage_moderation')) {
+      tasks.push('مراجعة البلاغات وحماية المحتوى وضبط الإعلانات المخالفة');
+    }
+    if (perms.has('manage_staff_rbac')) {
+      tasks.push('إدارة حسابات الموظفين وتوزيع الصلاحيات للأدوار');
+    }
+    if (perms.has('manage_security')) {
+      tasks.push('مراجعة سجل المراقبة الأمنية وحالات النزاع الحساسة');
+    }
+  }
   if (perms.has('medical_portal')) {
-    tasks.push('إدارة المنشأة الطبية والمواعيد والأطباء وطلبات التوريد الدوائي (B2B)');
+    if (user.role === 'pharmacy' || user.role === 'medical_wholesaler') {
+      tasks.push('عرض منتجات الأدوية والمستلزمات وإدارة طلبات البيع والتوريد بالجملة (B2B)');
+    } else {
+      tasks.push('إدارة المنشأة الطبية والمواعيد والأطباء وطلبات التوريد الدوائي (B2B)');
+    }
   }
   if (perms.has('doctor_portal')) {
     tasks.push('استقبال مواعيد المرضى وإجراء الاستشارات المرئية وإتمام المعاينة');

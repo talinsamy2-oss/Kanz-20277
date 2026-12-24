@@ -6,9 +6,11 @@ import {
   type AppUpdateStatus,
   type AppVersionSnapshot,
 } from '../utils/appUpdateHelper';
+import { parseRetryAfterMs } from '../utils/syncHelper';
 import { KANZ_APK_VERSION } from '../utils/apkHelper';
 
-const POLL_INTERVAL_MS = 30_000;
+const POLL_INTERVAL_MS = 60_000;
+const MIN_VERSION_CHECK_COOLDOWN_MS = 20_000;
 export const APP_UPDATE_EVENT = 'kanz:app-update-available';
 
 const AUTO_UPDATE_BUILD_KEY = 'kanz_auto_update_build';
@@ -80,42 +82,84 @@ export function canSafelyAutoReloadNow(targetBuildId?: string | null): boolean {
   });
 }
 
-export async function fetchServerVersion(): Promise<AppVersionSnapshot | null> {
-  try {
-    const res = await fetch('/api/sync/version', { cache: 'no-store' });
-    if (res.ok) {
-      const data = (await res.json()) as {
-        revision?: number;
-        buildId?: string;
-        appVersion?: string;
-      };
-      if (typeof data.buildId === 'string' && data.buildId.trim()) {
-        return {
-          revision: typeof data.revision === 'number' ? data.revision : null,
-          buildId: data.buildId.trim(),
-          appVersion: typeof data.appVersion === 'string' ? data.appVersion : null,
+let inFlightVersionFetch: Promise<AppVersionSnapshot | null> | null = null;
+let lastVersionSnapshot: AppVersionSnapshot | null = null;
+let lastVersionFetchedAtMs = 0;
+let versionRateLimitedUntilMs = 0;
+
+export async function fetchServerVersion(force = false): Promise<AppVersionSnapshot | null> {
+  const now = Date.now();
+  if (now < versionRateLimitedUntilMs) {
+    return lastVersionSnapshot;
+  }
+  if (!force && lastVersionSnapshot && now - lastVersionFetchedAtMs < MIN_VERSION_CHECK_COOLDOWN_MS) {
+    return lastVersionSnapshot;
+  }
+  if (inFlightVersionFetch) {
+    return inFlightVersionFetch;
+  }
+
+  inFlightVersionFetch = (async () => {
+    try {
+      const res = await fetch('/api/sync/version', { cache: 'no-store' });
+      if (res.status === 429) {
+        versionRateLimitedUntilMs =
+          Date.now() + parseRetryAfterMs(res.headers.get('Retry-After'), 30_000);
+        return lastVersionSnapshot;
+      }
+      if (res.ok) {
+        const data = (await res.json()) as {
+          revision?: number;
+          buildId?: string;
+          appVersion?: string;
         };
+        if (typeof data.buildId === 'string' && data.buildId.trim()) {
+          const snap: AppVersionSnapshot = {
+            revision: typeof data.revision === 'number' ? data.revision : null,
+            buildId: data.buildId.trim(),
+            appVersion: typeof data.appVersion === 'string' ? data.appVersion : null,
+          };
+          lastVersionSnapshot = snap;
+          lastVersionFetchedAtMs = Date.now();
+          return snap;
+        }
+      }
+    } catch {
+      // Fallback to static build-meta.json in production builds only
+    }
+    if (import.meta.env.PROD) {
+      try {
+        const metaRes = await fetch(`/build-meta.json?t=${Date.now()}`, { cache: 'no-store' });
+        if (metaRes.status === 429) {
+          versionRateLimitedUntilMs =
+            Date.now() + parseRetryAfterMs(metaRes.headers.get('Retry-After'), 30_000);
+          return lastVersionSnapshot;
+        }
+        if (metaRes.ok) {
+          const meta = (await metaRes.json()) as { buildId?: string };
+          if (typeof meta.buildId === 'string' && meta.buildId.trim()) {
+            const snap: AppVersionSnapshot = {
+              revision: null,
+              buildId: meta.buildId.trim(),
+              appVersion: KANZ_APK_VERSION,
+            };
+            lastVersionSnapshot = snap;
+            lastVersionFetchedAtMs = Date.now();
+            return snap;
+          }
+        }
+      } catch {
+        // Ignore offline fallback errors
       }
     }
-  } catch {
-    // Fallback to static build-meta.json
-  }
+    return lastVersionSnapshot;
+  })();
+
   try {
-    const metaRes = await fetch(`/build-meta.json?t=${Date.now()}`, { cache: 'no-store' });
-    if (metaRes.ok) {
-      const meta = (await metaRes.json()) as { buildId?: string };
-      if (typeof meta.buildId === 'string' && meta.buildId.trim()) {
-        return {
-          revision: null,
-          buildId: meta.buildId.trim(),
-          appVersion: KANZ_APK_VERSION,
-        };
-      }
-    }
-  } catch {
-    // Ignore offline fallback errors
+    return await inFlightVersionFetch;
+  } finally {
+    inFlightVersionFetch = null;
   }
-  return null;
 }
 
 export async function triggerAppUpdateCheck(): Promise<TriggerUpdateCheckResult> {
@@ -217,6 +261,76 @@ export async function applyAppUpdate(targetBuildId?: string | null): Promise<voi
   window.location.reload();
 }
 
+const updateStatusSubscribers = new Set<(next: AppUpdateStatus) => void>();
+let sharedIntervalId: number | null = null;
+let sharedListenersAttached = false;
+let sharedLastCheckMs = 0;
+
+async function runSharedUpdateCheck(force = false): Promise<AppUpdateStatus> {
+  if (typeof window !== 'undefined' && 'serviceWorker' in navigator && import.meta.env.PROD) {
+    const reg =
+      window.__waslaSwRegistration ||
+      (await navigator.serviceWorker.getRegistration().catch(() => undefined));
+    if (reg && navigator.onLine) {
+      await reg.update().catch(() => {});
+    }
+  }
+
+  const swReady =
+    typeof window !== 'undefined' &&
+    Boolean(window.__waslaSwUpdateReady || window.__waslaSwRegistration?.waiting);
+
+  const latest = await fetchServerVersion(force);
+  if (!cachedBootVersion && latest) {
+    cachedBootVersion = latest;
+  }
+
+  const next = evaluateAppUpdateAvailability({
+    booted: cachedBootVersion || {},
+    latest: latest || {},
+    swUpdateReady: swReady,
+  });
+
+  for (const listener of updateStatusSubscribers) {
+    listener(next);
+  }
+  return next;
+}
+
+function handleSharedCheckEvent() {
+  if (typeof document !== 'undefined' && document.hidden) return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  const now = Date.now();
+  if (now - sharedLastCheckMs < MIN_VERSION_CHECK_COOLDOWN_MS) return;
+  sharedLastCheckMs = now;
+  void runSharedUpdateCheck(false);
+}
+
+function attachSharedUpdateListeners() {
+  if (typeof window === 'undefined' || sharedListenersAttached) return;
+  sharedListenersAttached = true;
+  window.addEventListener('online', handleSharedCheckEvent);
+  window.addEventListener('focus', handleSharedCheckEvent);
+  document.addEventListener('visibilitychange', handleSharedCheckEvent);
+  sharedIntervalId = window.setInterval(() => {
+    handleSharedCheckEvent();
+  }, POLL_INTERVAL_MS);
+}
+
+function detachSharedUpdateListenersIfUnused() {
+  if (typeof window === 'undefined' || updateStatusSubscribers.size > 0 || !sharedListenersAttached) {
+    return;
+  }
+  sharedListenersAttached = false;
+  if (sharedIntervalId !== null) {
+    window.clearInterval(sharedIntervalId);
+    sharedIntervalId = null;
+  }
+  window.removeEventListener('online', handleSharedCheckEvent);
+  window.removeEventListener('focus', handleSharedCheckEvent);
+  document.removeEventListener('visibilitychange', handleSharedCheckEvent);
+}
+
 export function useAppUpdate() {
   const [status, setStatus] = useState<AppUpdateStatus>({
     updateAvailable: false,
@@ -228,49 +342,46 @@ export function useAppUpdate() {
   const [checking, setChecking] = useState(false);
   const [upToDateChecked, setUpToDateChecked] = useState(false);
 
-  const checkNow = useCallback(async () => {
-    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      const reg =
-        window.__waslaSwRegistration ||
-        (await navigator.serviceWorker.getRegistration().catch(() => undefined));
-      if (reg && navigator.onLine) {
-        await reg.update().catch(() => {});
-      }
-    }
-
-    const swReady =
-      typeof window !== 'undefined' &&
-      Boolean(window.__waslaSwUpdateReady || window.__waslaSwRegistration?.waiting);
-
-    const latest = await fetchServerVersion();
-    if (!cachedBootVersion && latest) {
-      cachedBootVersion = latest;
-    }
-
-    const next = evaluateAppUpdateAvailability({
-      booted: cachedBootVersion || {},
-      latest: latest || {},
-      swUpdateReady: swReady,
-    });
-
-    setStatus((prev) => {
-      if (
-        prev.updateAvailable === next.updateAvailable &&
-        prev.reason === next.reason &&
-        prev.latestVersion === next.latestVersion &&
-        prev.latestBuildId === next.latestBuildId
-      ) {
-        return prev;
-      }
-      return next;
-    });
-    return next;
+  const checkNow = useCallback(async (force = false) => {
+    sharedLastCheckMs = Date.now();
+    return runSharedUpdateCheck(force);
   }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    void checkNow();
+    const subscriber = (next: AppUpdateStatus) => {
+      setStatus((prev) => {
+        if (
+          prev.updateAvailable === next.updateAvailable &&
+          prev.reason === next.reason &&
+          prev.latestVersion === next.latestVersion &&
+          prev.latestBuildId === next.latestBuildId
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    };
+
+    updateStatusSubscribers.add(subscriber);
+    attachSharedUpdateListeners();
+
+    const now = Date.now();
+    if (now - sharedLastCheckMs >= MIN_VERSION_CHECK_COOLDOWN_MS) {
+      sharedLastCheckMs = now;
+      void runSharedUpdateCheck(false);
+    } else if (lastVersionSnapshot) {
+      subscriber(
+        evaluateAppUpdateAvailability({
+          booted: cachedBootVersion || {},
+          latest: lastVersionSnapshot,
+          swUpdateReady: Boolean(
+            window.__waslaSwUpdateReady || window.__waslaSwRegistration?.waiting
+          ),
+        })
+      );
+    }
 
     const handleUpdateEvent = (evt: Event) => {
       const detail = (evt as CustomEvent<{
@@ -288,37 +399,14 @@ export function useAppUpdate() {
       }));
     };
 
-    const handleVisibility = () => {
-      if (!document.hidden && navigator.onLine) {
-        void checkNow();
-      }
-    };
-
-    const handleOnline = () => {
-      void checkNow();
-    };
-
-    const intervalId = window.setInterval(() => {
-      if (navigator.onLine) {
-        void checkNow();
-      }
-    }, POLL_INTERVAL_MS);
-
     window.addEventListener(APP_UPDATE_EVENT, handleUpdateEvent);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleOnline);
-    window.addEventListener('pageshow', handleOnline);
-    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
-      window.clearInterval(intervalId);
+      updateStatusSubscribers.delete(subscriber);
+      detachSharedUpdateListenersIfUnused();
       window.removeEventListener(APP_UPDATE_EVENT, handleUpdateEvent);
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleOnline);
-      window.removeEventListener('pageshow', handleOnline);
-      document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [checkNow]);
+  }, []);
 
   const applyUpdate = useCallback(async () => {
     setApplying(true);

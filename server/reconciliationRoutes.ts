@@ -154,7 +154,7 @@ export function registerReconciliationRoutes(deps: ReconciliationRouteDeps): voi
     res.status(201).json({ batch: record });
   });
 
-  // Update batch status
+  // Update batch status (enforces valid state transitions and locks paid batches)
   app.patch('/api/admin/reconciliation/batches/:id', async (req, res) => {
     const actor = enforcePermission(req, res, 'manage_finance_wallets');
     if (!actor) return;
@@ -165,14 +165,47 @@ export function registerReconciliationRoutes(deps: ReconciliationRouteDeps): voi
       return;
     }
     const status = statusRaw as SettlementBatchRecord['status'];
+    const allowedTransitions: Record<
+      SettlementBatchRecord['status'],
+      SettlementBatchRecord['status'][]
+    > = {
+      draft: ['draft', 'approved', 'discrepancy'],
+      approved: ['approved', 'paid', 'discrepancy'],
+      discrepancy: ['discrepancy', 'draft', 'approved'],
+      paid: ['paid'],
+    };
     const now = new Date().toISOString();
 
     if (isSqlConfigured()) {
       try {
-        await sqlDb
+        const [existing] = await sqlDb
+          .select()
+          .from(settlementBatches)
+          .where(eq(settlementBatches.id, id))
+          .limit(1);
+        if (!existing) {
+          res.status(404).json({ error: 'دفعة التسوية غير موجودة.' });
+          return;
+        }
+        const currentStatus = existing.status as SettlementBatchRecord['status'];
+        if (!allowedTransitions[currentStatus]?.includes(status)) {
+          res.status(409).json({
+            error:
+              currentStatus === 'paid'
+                ? 'لا يمكن تعديل دفعة تسوية مدفوعة ومقفلة مالياً.'
+                : `لا يمكن نقل دفعة التسوية من (${currentStatus}) إلى (${status}).`,
+          });
+          return;
+        }
+        const updated = await sqlDb
           .update(settlementBatches)
           .set({ status, updatedAt: now })
-          .where(eq(settlementBatches.id, id));
+          .where(eq(settlementBatches.id, id))
+          .returning();
+        if (updated.length === 0) {
+          res.status(404).json({ error: 'دفعة التسوية غير موجودة.' });
+          return;
+        }
         appendAudit(actor.name, actor.role, `تحديث حالة دفعة تسوية إلى ${status}`, id, 'info');
         res.json({ ok: true, id, status });
         return;
@@ -186,12 +219,22 @@ export function registerReconciliationRoutes(deps: ReconciliationRouteDeps): voi
       res.status(404).json({ error: 'دفعة التسوية غير موجودة.' });
       return;
     }
+    if (!allowedTransitions[found.status]?.includes(status)) {
+      res.status(409).json({
+        error:
+          found.status === 'paid'
+            ? 'لا يمكن تعديل دفعة تسوية مدفوعة ومقفلة مالياً.'
+            : `لا يمكن نقل دفعة التسوية من (${found.status}) إلى (${status}).`,
+      });
+      return;
+    }
     found.status = status;
     found.updatedAt = now;
+    appendAudit(actor.name, actor.role, `تحديث حالة دفعة تسوية إلى ${status}`, id, 'info');
     res.json({ ok: true, id, status });
   });
 
-  // Server-side idempotency endpoint for offline queue replay
+  // Server-side idempotency endpoint for offline queue replay (scoped to actor.id)
   app.post('/api/offline/replay', async (req, res) => {
     const actor = requireActiveActor(req, res);
     if (!actor) return;
@@ -199,7 +242,7 @@ export function registerReconciliationRoutes(deps: ReconciliationRouteDeps): voi
     const operationId = String(req.body?.operationId || req.header('X-Idempotency-Key') || '').trim();
     const actionType = String(req.body?.type || 'UNKNOWN').trim().slice(0, 64);
     const endpoint = String(req.body?.endpoint || '').trim().slice(0, 160);
-    if (!operationId || operationId.length < 4) {
+    if (!operationId || operationId.length < 4 || operationId.length > 128) {
       res.status(400).json({ error: 'معرّف العملية (operationId) مطلوب لمنع التكرار.' });
       return;
     }
@@ -212,6 +255,12 @@ export function registerReconciliationRoutes(deps: ReconciliationRouteDeps): voi
           .where(eq(offlineOperations.operationId, operationId))
           .limit(1);
         if (existing) {
+          if (existing.userId !== actor.id) {
+            res.status(409).json({
+              error: 'معرّف العملية مستخدم مسبقاً لحساب آخر؛ يرجى توليد معرّف فريد.',
+            });
+            return;
+          }
           res.json({
             duplicate: true,
             operationId,
@@ -240,15 +289,32 @@ export function registerReconciliationRoutes(deps: ReconciliationRouteDeps): voi
 
     const mem = memoryOfflineOps.get(operationId);
     if (mem) {
-      res.json({ duplicate: true, operationId, ...mem });
+      if ((mem as { userId?: string }).userId && (mem as { userId?: string }).userId !== actor.id) {
+        res.status(409).json({
+          error: 'معرّف العملية مستخدم مسبقاً لحساب آخر؛ يرجى توليد معرّف فريد.',
+        });
+        return;
+      }
+      res.json({
+        duplicate: true,
+        operationId,
+        status: mem.status,
+        summary: mem.responseSummary,
+      });
       return;
     }
     const record = {
+      userId: actor.id,
       status: 'applied',
       responseSummary: { acceptedAt: new Date().toISOString(), actionType, endpoint },
       createdAt: new Date().toISOString(),
     };
-    memoryOfflineOps.set(operationId, record);
-    res.status(201).json({ duplicate: false, operationId, ...record });
+    memoryOfflineOps.set(operationId, record as typeof memoryOfflineOps extends Map<string, infer V> ? V : never);
+    res.status(201).json({
+      duplicate: false,
+      operationId,
+      status: record.status,
+      summary: record.responseSummary,
+    });
   });
 }

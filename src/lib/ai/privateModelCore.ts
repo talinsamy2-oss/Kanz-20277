@@ -2,6 +2,7 @@ import type {
   AiActionSuggestion,
   AiMatchedItem,
 } from '../../utils/kanzAiHelpers';
+import { getAuthBearerHeaders } from '../../services/localAppStorage';
 
 export type AiInterfaceDomain =
   | 'storefront'
@@ -491,22 +492,7 @@ export function sanitizePrivateAiConfigUpdate(
 }
 
 export function readAiClientAuthHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (typeof window !== 'undefined') {
-    const token =
-      localStorage.getItem('kanz_session_token') ||
-      localStorage.getItem('wasla_session_token') ||
-      localStorage.getItem('wasla_auth_token') ||
-      sessionStorage.getItem('kanz_session_token') ||
-      sessionStorage.getItem('wasla_session_token') ||
-      '';
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-  }
-  return headers;
+  return getAuthBearerHeaders({ 'Content-Type': 'application/json' });
 }
 
 export function mapScreenToAiInterfaceDomain(

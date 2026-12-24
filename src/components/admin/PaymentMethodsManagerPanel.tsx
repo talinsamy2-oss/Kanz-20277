@@ -455,8 +455,8 @@ export const PaymentMethodsManagerPanel: React.FC<
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
-            <div className="col-span-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="sm:col-span-2">
               <label className="block text-[11px] font-bold text-[#121619] mb-1">
                 الرمز الإنجليزي (Code)
               </label>

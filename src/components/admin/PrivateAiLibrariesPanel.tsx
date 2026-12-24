@@ -43,7 +43,7 @@ const DOMAIN_ARABIC_LABELS: Record<AiInterfaceDomain | 'all', string> = {
   merchant_catalog: 'كتالوج التاجر والجملة',
   craftsman_services: 'أصحاب المهن والخدمات',
   business_erp: 'كنز أعمال والفواتير والباركود',
-  media_studio: 'الاستوديو الإبداعي للصور والفيديو',
+  media_studio: 'وسائط المنتجات وبحث قوقل ويوتيوب',
   admin_ops: 'الإدارة والعمليات والصوت',
 };
 
@@ -99,8 +99,8 @@ const QUICK_TEST_PROMPTS: Array<{
     domain: 'all',
   },
   {
-    label: 'توليد بوستر وفيديو محلي',
-    prompt: 'كيف أولد بوستر PNG أو فيديو إعلاني MP4 مجاناً في الاستوديو؟',
+    label: 'بحث صور قوقل وفيديو يوتيوب',
+    prompt: 'كيف أضيف صورة منتج أو فيديو من يوتيوب أو الكاميرا أو المعرض عند إضافة صنف؟',
     domain: 'media_studio',
   },
 ];

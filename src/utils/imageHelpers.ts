@@ -99,6 +99,14 @@ export function isValidVideoPayload(value: unknown): value is string {
   }
 }
 
+export {
+  extractSocialVideoEmbedUrl,
+  isSupportedSocialVideoUrl,
+  parseSocialVideoUrl,
+  type ParsedSocialVideo,
+  type SocialVideoPlatform,
+} from './mediaSearchHelpers';
+
 export function extractYouTubeEmbedUrl(url: string | undefined | null): string | null {
   if (!url) return null;
   const trimmed = url.trim();
@@ -125,4 +133,3 @@ export function extractYouTubeEmbedUrl(url: string | undefined | null): string |
   }
   return null;
 }
-

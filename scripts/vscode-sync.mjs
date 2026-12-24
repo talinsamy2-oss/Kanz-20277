@@ -3,14 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const DEFAULT_REMOTE_URL = 'https://github.com/talinsamy2-oss/Kanz-20277.git';
+export const DEFAULT_REMOTE_URL = 'https://github.com/talinsamy2-oss/Kanz-202.git';
 export const DEFAULT_BRANCH = 'main';
 
 const BLOCKED_PATH_PREFIXES = [
   'data/',
   'dist/',
   'dev-dist/',
-  '.build-check/',
   'node_modules/',
   '.aistudio/',
   '.gmp_cache/',
@@ -146,7 +145,7 @@ function runGit(args, cwd, allowFail = false) {
   }
   return {
     status: res.status ?? 1,
-    stdout: redactSecrets(res.stdout || '').trimEnd(),
+    stdout: redactSecrets(res.stdout || '').trim(),
     stderr: redactSecrets(res.stderr || '').trim(),
   };
 }

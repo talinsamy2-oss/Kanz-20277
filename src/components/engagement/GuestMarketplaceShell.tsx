@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Briefcase,
@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns3,
+  HelpCircle,
   LayoutGrid,
   LogIn,
   MapPin,
@@ -32,17 +33,39 @@ import { trackEngagementEvent } from '../../utils/engagementClient';
 import {
   DEFAULT_CATEGORY_FALLBACK_IMAGE,
   getMainCategories,
+  getSubCategories,
+  matchesCategorySelection,
   resolveCategoryLiveImage,
 } from '../../utils/categoryEngine';
+import { sanitizeSafeMediaUrl } from '../../utils/siteContentEngine';
 import { BentoEngagementHub } from './BentoEngagementHub';
 import { GuestAuthSheet } from './GuestAuthModal';
 import { AppManualUpdateControl, AppUpdateButton } from '../PWAInstallButton';
-import { HealthcareView } from '../HealthcareView';
-import { JobsView } from '../JobsView';
+import type { NearbyPlaceItem } from '../maps/NearbyDiscoveryMapModal';
+import { ProductDetailModal } from '../storefront/ProductDetailModal';
 import {
-  NearbyDiscoveryMapModal,
-  type NearbyPlaceItem,
-} from '../maps/NearbyDiscoveryMapModal';
+  formatVariantCountLabel,
+  getProductDisplayPriceRange,
+} from '../../utils/productVariants';
+
+const LazyGuestHealthcareView = lazy(() =>
+  import('../HealthcareView').then((m) => ({ default: m.HealthcareView }))
+);
+const LazyGuestJobsView = lazy(() =>
+  import('../JobsView').then((m) => ({ default: m.JobsView }))
+);
+const LazyGuestNearbyMapModal = lazy(() =>
+  import('../maps/NearbyDiscoveryMapModal').then((m) => ({ default: m.NearbyDiscoveryMapModal }))
+);
+const LazyGuestRoleGuideDrawer = lazy(() =>
+  import('../guide/RoleGuideDrawer').then((m) => ({ default: m.RoleGuideDrawer }))
+);
+import { ContextualGuideStrip } from '../guide/ContextualGuideStrip';
+import {
+  buildDismissedTipsStorageKey,
+  type GuideTabId,
+} from '../../utils/roleGuideEngine';
+import type { PlatformSectionId } from '../../types/platform';
 import type { HealthcareFacility } from '../../utils/communityHubEngine';
 import { buildGoogleMapsDirectionsUrl } from '../../utils/geoLocationEngine';
 import {
@@ -107,7 +130,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
     return 'storefront';
   });
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
+  const [selectedSubCategoryId, setSelectedSubCategoryId] = useState<string>('all');
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
   const [gridColumns, setGridColumns] = useState<3 | 4>(() => getPreferredGridColumns(4));
   const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(null);
@@ -117,6 +141,59 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
   const [carouselPaused, setCarouselPaused] = useState(false);
   const [nearbyMapOpen, setNearbyMapOpen] = useState(false);
   const [nearbyFacilities, setNearbyFacilities] = useState<HealthcareFacility[]>([]);
+  const [roleGuideOpen, setRoleGuideOpen] = useState(false);
+  const [roleGuideTab, setRoleGuideTab] = useState<GuideTabId>('current');
+  const [dismissedGuideSections, setDismissedGuideSections] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem(buildDismissedTipsStorageKey());
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const openGuestGuide = (tab: GuideTabId = 'current') => {
+    setRoleGuideTab(tab);
+    setRoleGuideOpen(true);
+  };
+
+  const dismissCurrentGuideStrip = () => {
+    setDismissedGuideSections((prev) => {
+      if (prev.includes(section)) return prev;
+      const next = [...prev, section];
+      try {
+        window.localStorage.setItem(buildDismissedTipsStorageKey(), JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const restoreGuestGuideStrips = () => {
+    setDismissedGuideSections([]);
+    try {
+      window.localStorage.removeItem(buildDismissedTipsStorageKey());
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '?' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      setRoleGuideTab('current');
+      setRoleGuideOpen(true);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const handleOpenNearbyMap = () => {
     setNearbyMapOpen(true);
@@ -180,12 +257,41 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
     [catalog.categories]
   );
 
-  // Preserve the user's top auto-scrolling categories carousel behavior without clipping initial load
+  const activeSubCategories = useMemo(
+    () => getSubCategories(catalog.categories || [], selectedCategoryId, { activeOnly: true }),
+    [catalog.categories, selectedCategoryId]
+  );
+
+  const selectedCategoryObj = useMemo(
+    () => categories.find((c) => c.id === selectedCategoryId) || null,
+    [categories, selectedCategoryId]
+  );
+
   useEffect(() => {
-    if (carouselRef.current) {
-      carouselRef.current.scrollLeft = 0;
+    if (
+      selectedSubCategoryId !== 'all' &&
+      !activeSubCategories.some((sc) => sc.id === selectedSubCategoryId)
+    ) {
+      setSelectedSubCategoryId('all');
     }
-    if (section !== 'storefront' || carouselPaused || categories.length === 0) return;
+  }, [activeSubCategories, selectedSubCategoryId]);
+
+  const hasActiveGuestFilter =
+    selectedCategoryId !== 'all' ||
+    selectedSubCategoryId !== 'all' ||
+    selectedStoreId !== null ||
+    Boolean(searchQuery.trim());
+
+  // Preserve the user's top auto-scrolling categories carousel behavior without clipping or fighting active filters
+  useEffect(() => {
+    if (section !== 'storefront' || carouselPaused || hasActiveGuestFilter || categories.length === 0) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
     let intervalId: number | undefined;
     const startDelay = window.setTimeout(() => {
       intervalId = window.setInterval(() => {
@@ -202,7 +308,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
       window.clearTimeout(startDelay);
       if (intervalId !== undefined) window.clearInterval(intervalId);
     };
-  }, [section, carouselPaused, categories.length]);
+  }, [section, carouselPaused, hasActiveGuestFilter, categories.length]);
 
   const stores = catalog.stores || [];
   const products = catalog.products || [];
@@ -215,8 +321,16 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
 
   const filteredStores = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const allCats = catalog.categories || [];
     return stores.filter((s) => {
-      if (selectedCategory && s.category !== selectedCategory && s.categoryId !== selectedCategory) {
+      if (
+        !matchesCategorySelection(
+          s,
+          allCats,
+          selectedCategoryId,
+          selectedSubCategoryId
+        )
+      ) {
         return false;
       }
       if (!q) return true;
@@ -227,15 +341,24 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
         (s.tagline || s.description || '').toLowerCase().includes(q)
       );
     });
-  }, [stores, searchQuery, selectedCategory]);
+  }, [stores, catalog.categories, searchQuery, selectedCategoryId, selectedSubCategoryId]);
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const allCats = catalog.categories || [];
     return products.filter((p) => {
       if (selectedStoreId && p.storeId !== selectedStoreId) {
         return false;
       }
-      if (selectedCategory && p.category !== selectedCategory && p.categoryId !== selectedCategory) {
+      if (
+        !matchesCategorySelection(
+          p,
+          allCats,
+          selectedCategoryId,
+          selectedSubCategoryId,
+          storeById.get(p.storeId)
+        )
+      ) {
         return false;
       }
       if (!q) return true;
@@ -247,7 +370,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
         (store?.name || '').toLowerCase().includes(q)
       );
     });
-  }, [products, searchQuery, selectedCategory, selectedStoreId, storeById]);
+  }, [products, catalog.categories, searchQuery, selectedCategoryId, selectedSubCategoryId, selectedStoreId, storeById]);
 
   const activeFilterStore = selectedStoreId ? storeById.get(selectedStoreId) || null : null;
 
@@ -345,7 +468,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             type="button"
             onClick={() => {
               setSection('storefront');
-              setSelectedCategory(null);
+              setSelectedCategoryId('all');
+              setSelectedSubCategoryId('all');
               setSelectedStoreId(null);
               setSearchQuery('');
             }}
@@ -415,6 +539,17 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="guest-open-role-guide-btn"
+              onClick={() => openGuestGuide('current')}
+              title="دليل التصفح والأقسام (اضغط ?)"
+              aria-label="دليل التصفح"
+              className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 hover:bg-stone-50 dark:hover:bg-stone-800 text-stone-700 dark:text-stone-200 px-3 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-700"
+            >
+              <HelpCircle className="w-4 h-4 text-[#0E7C5B] shrink-0" />
+              <span className="hidden sm:inline">دليل التصفح</span>
+            </button>
             <AppUpdateButton compactMobile />
             <button
               type="button"
@@ -428,6 +563,28 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
           </div>
         </div>
       </header>
+
+      <ContextualGuideStrip
+        activeSection={section}
+        currentUser={null}
+        hasBusinessAccess={false}
+        isDismissed={dismissedGuideSections.includes(section)}
+        onDismiss={dismissCurrentGuideStrip}
+        onOpenGuide={openGuestGuide}
+        onNavigateSection={(target: PlatformSectionId) => {
+          if (
+            target === 'storefront' ||
+            target === 'haraj' ||
+            target === 'real_estate' ||
+            target === 'healthcare' ||
+            target === 'jobs'
+          ) {
+            setSection(target);
+          } else {
+            openAuthPrompt();
+          }
+        }}
+      />
 
       <main className="max-w-[1520px] mx-auto px-3.5 sm:px-6 pt-4 space-y-5">
         {/* Search Row + External Reset Sort Control (Marketplace sections only) */}
@@ -461,13 +618,14 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
               </button>
             )}
           </form>
-          {(Boolean(searchQuery.trim()) || Boolean(selectedCategory) || Boolean(selectedStoreId)) && (
+          {(Boolean(searchQuery.trim()) || selectedCategoryId !== 'all' || selectedSubCategoryId !== 'all' || Boolean(selectedStoreId)) && (
             <button
               type="button"
               data-testid="guest-reset-filters-btn"
               onClick={() => {
                 setSearchQuery('');
-                setSelectedCategory(null);
+                setSelectedCategoryId('all');
+                setSelectedSubCategoryId('all');
                 setSelectedStoreId(null);
               }}
               aria-label="إعادة ضبط الفرز"
@@ -522,15 +680,18 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             <div
               ref={carouselRef}
               dir="rtl"
-              className="flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overscroll-x-contain scroll-px-1 snap-x snap-mandatory pb-1 no-scrollbar"
+              className="flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overscroll-x-contain scroll-px-1 snap-x snap-mandatory py-1 px-0.5 no-scrollbar"
             >
               <button
                 type="button"
-                onClick={() => setSelectedCategory(null)}
-                aria-pressed={selectedCategory === null}
-                className={`group w-[112px] sm:w-[136px] lg:w-[148px] shrink-0 snap-start rounded-xl overflow-hidden border transition-all flex flex-col items-stretch text-center cursor-pointer ${
-                  selectedCategory === null
-                    ? 'border-amber-700 ring-1 ring-amber-700 bg-amber-50/70 dark:bg-amber-950/30'
+                onClick={() => {
+                  setSelectedCategoryId('all');
+                  setSelectedSubCategoryId('all');
+                }}
+                aria-pressed={selectedCategoryId === 'all'}
+                className={`group w-[112px] sm:w-[136px] lg:w-[148px] shrink-0 snap-start rounded-xl overflow-hidden border-2 transition-all flex flex-col items-stretch text-center cursor-pointer ${
+                  selectedCategoryId === 'all'
+                    ? 'border-amber-700 bg-amber-50/80 dark:bg-amber-950/30 shadow-xs'
                     : 'border-stone-200/90 dark:border-stone-800 bg-white dark:bg-stone-900 hover:border-amber-600/50'
                 }`}
               >
@@ -540,12 +701,19 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                     alt=""
                     className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
                     loading="eager"
+                    onError={(e) => {
+                      const target = e.currentTarget;
+                      if (!target.dataset.fbApplied) {
+                        target.dataset.fbApplied = '1';
+                        target.src = DEFAULT_CATEGORY_FALLBACK_IMAGE;
+                      }
+                    }}
                   />
                 </div>
                 <div className="flex-1 min-h-[46px] px-2 py-2 flex items-center justify-center">
                   <span
                     className={`text-[12px] sm:text-[13px] font-bold leading-[1.35] line-clamp-2 ${
-                      selectedCategory === null
+                      selectedCategoryId === 'all'
                         ? 'text-amber-900 dark:text-amber-300'
                         : 'text-stone-900 dark:text-stone-100'
                     }`}
@@ -555,7 +723,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                 </div>
               </button>
               {categories.map((cat) => {
-                const active = selectedCategory === cat.name || selectedCategory === cat.id;
+                const active = selectedCategoryId === cat.id;
                 const formattedName = formatCategoryLabel(cat.name);
                 const liveImg =
                   resolveCategoryLiveImage(
@@ -568,14 +736,16 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                   <button
                     key={cat.id}
                     type="button"
+                    data-testid={`guest-carousel-cat-${cat.id}`}
                     aria-pressed={active}
                     onClick={() => {
-                      setSelectedCategory(active ? null : cat.name);
+                      setSelectedCategoryId(active ? 'all' : cat.id);
+                      setSelectedSubCategoryId('all');
                       trackEngagementEvent('category_view', { categoryId: cat.id });
                     }}
-                    className={`group w-[112px] sm:w-[136px] lg:w-[148px] shrink-0 snap-start rounded-xl overflow-hidden border transition-all flex flex-col items-stretch text-center cursor-pointer ${
+                    className={`group w-[112px] sm:w-[136px] lg:w-[148px] shrink-0 snap-start rounded-xl overflow-hidden border-2 transition-all flex flex-col items-stretch text-center cursor-pointer ${
                       active
-                        ? 'border-amber-700 ring-1 ring-amber-700 bg-amber-50/70 dark:bg-amber-950/30'
+                        ? 'border-amber-700 bg-amber-50/80 dark:bg-amber-950/30 shadow-xs'
                         : 'border-stone-200/90 dark:border-stone-800 bg-white dark:bg-stone-900 hover:border-amber-600/50'
                     }`}
                   >
@@ -588,7 +758,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                         loading="eager"
                         onError={(e) => {
                           const target = e.currentTarget;
-                          if (target.src !== DEFAULT_CATEGORY_FALLBACK_IMAGE) {
+                          if (!target.dataset.fbApplied) {
+                            target.dataset.fbApplied = '1';
                             target.src = DEFAULT_CATEGORY_FALLBACK_IMAGE;
                           }
                         }}
@@ -609,6 +780,43 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                 );
               })}
             </div>
+
+            {selectedCategoryId !== 'all' && activeSubCategories.length > 0 && (
+              <div className="mt-3 pt-3 border-t border-stone-200 dark:border-stone-800">
+                <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSubCategoryId('all')}
+                    aria-pressed={selectedSubCategoryId === 'all'}
+                    className={`min-h-[38px] px-3.5 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      selectedSubCategoryId === 'all'
+                        ? 'bg-amber-700 text-white border-amber-700'
+                        : 'bg-stone-50 dark:bg-stone-800 text-stone-700 dark:text-stone-200 border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-700'
+                    }`}
+                  >
+                    كل تصنيفات {formatCategoryLabel(selectedCategoryObj?.name) || 'القسم'}
+                  </button>
+                  {activeSubCategories.map((subCategory) => {
+                    const isSubActive = selectedSubCategoryId === subCategory.id;
+                    return (
+                      <button
+                        key={subCategory.id}
+                        type="button"
+                        onClick={() => setSelectedSubCategoryId(subCategory.id)}
+                        aria-pressed={isSubActive}
+                        className={`min-h-[38px] px-3.5 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                          isSubActive
+                            ? 'bg-amber-700 text-white border-amber-700'
+                            : 'bg-stone-50 dark:bg-stone-800 text-stone-700 dark:text-stone-200 border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-700'
+                        }`}
+                      >
+                        {formatCategoryLabel(subCategory.name)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </section>
         )}
 
@@ -654,8 +862,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base sm:text-lg font-bold text-stone-900 dark:text-stone-100">
-                    {selectedCategory
-                      ? `متاجر قسم: ${formatCategoryLabel(selectedCategory)}`
+                    {selectedCategoryObj
+                      ? `متاجر قسم: ${formatCategoryLabel(selectedCategoryObj.name)}`
                       : 'المتاجر والخدمات المعتمدة'}
                   </h2>
                   <p className="text-xs text-stone-500 tabular-nums mt-0.5">
@@ -738,7 +946,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                     return (
                       <article
                         key={store.id}
-                        className={`group rounded-2xl border bg-white dark:bg-stone-900 overflow-hidden flex flex-col transition-all duration-150 hover:-translate-y-0.5 ${
+                        className={`cv-auto group rounded-2xl border bg-white dark:bg-stone-900 overflow-hidden flex flex-col transition-all duration-150 hover:-translate-y-0.5 ${
                           isActiveStore
                             ? 'border-amber-600 ring-1 ring-amber-600/30'
                             : 'border-stone-200/80 dark:border-stone-800 hover:border-amber-600/50'
@@ -755,12 +963,18 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                           className="relative aspect-[4/3] w-full bg-stone-100 dark:bg-stone-800 overflow-hidden text-right cursor-pointer"
                         >
                           <img
-                            src={store.image || FALLBACK_IMG}
+                            src={sanitizeSafeMediaUrl(store.image, FALLBACK_IMG)}
                             alt={formatStoreName(store.name)}
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                             onError={(e) => {
-                              (e.currentTarget as HTMLImageElement).src = FALLBACK_IMG;
+                              const img = e.currentTarget;
+                              if (!img.dataset.fbApplied) {
+                                img.dataset.fbApplied = '1';
+                                img.src = FALLBACK_IMG;
+                              }
                             }}
                           />
                           <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/70 to-transparent pointer-events-none" />
@@ -843,8 +1057,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                   <h2 className="text-base sm:text-lg font-bold text-stone-900 dark:text-stone-100">
                     {activeFilterStore
                       ? `منتجات: ${formatStoreName(activeFilterStore.name)}`
-                      : selectedCategory
-                        ? `منتجات قسم: ${formatCategoryLabel(selectedCategory)}`
+                      : selectedCategoryObj
+                        ? `منتجات قسم: ${formatCategoryLabel(selectedCategoryObj.name)}`
                         : 'أحدث منتجات السوق'}
                   </h2>
                   {activeFilterStore && (
@@ -886,40 +1100,72 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                 >
                   {filteredProducts.map((product) => {
                     const store = storeById.get(product.storeId);
+                    const hasVariants = Boolean(product.variants && product.variants.length > 0);
+                    const priceRange = getProductDisplayPriceRange(product);
                     return (
                       <article
                         key={product.id}
-                        className="rounded-2xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden flex flex-col hover:-translate-y-0.5 transition-transform duration-150"
+                        className="group cv-auto rounded-2xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden flex flex-col hover:-translate-y-0.5 transition-transform duration-150"
                       >
-                        <img
-                          src={product.image || FALLBACK_IMG}
-                          alt={product.title}
-                          referrerPolicy="no-referrer"
+                        <div
                           onClick={() => setSelectedProduct(product)}
-                          className="aspect-[4/3] w-full object-cover bg-stone-100 dark:bg-stone-800 cursor-pointer"
-                          onError={(e) => {
-                            (e.currentTarget as HTMLImageElement).src = FALLBACK_IMG;
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setSelectedProduct(product);
+                            }
                           }}
-                        />
+                          aria-label={`عرض تفاصيل ${product.title}`}
+                          className="relative aspect-[4/3] w-full bg-white dark:bg-stone-950 border-b border-stone-100 dark:border-stone-800 p-1.5 overflow-hidden cursor-pointer flex items-center justify-center"
+                        >
+                          <img
+                            src={sanitizeSafeMediaUrl(product.image, FALLBACK_IMG)}
+                            alt={product.title}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-105"
+                            onError={(e) => {
+                              const img = e.currentTarget;
+                              if (!img.dataset.fbApplied) {
+                                img.dataset.fbApplied = '1';
+                                img.src = FALLBACK_IMG;
+                              }
+                            }}
+                          />
+                          {hasVariants && (
+                            <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-white/95 dark:bg-stone-900/95 text-[#0E7C5B] dark:text-emerald-400 text-[10px] font-extrabold shadow-xs backdrop-blur-xs">
+                              {formatVariantCountLabel(product.variants)}
+                            </span>
+                          )}
+                        </div>
                         <div className="p-2.5 sm:p-3.5 flex flex-col flex-1 justify-between gap-2">
                           <div className="space-y-0.5">
                             <div className="text-[11px] text-stone-500 truncate">
                               {store ? formatStoreName(store.name) : 'متجر كنز'} · {formatCategoryLabel(product.category)}
                             </div>
-                            <h3 className="text-[13px] sm:text-sm font-bold text-stone-900 dark:text-stone-100 line-clamp-2 sm:line-clamp-1 leading-snug">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedProduct(product)}
+                              className="text-right w-full text-[13px] sm:text-sm font-bold text-stone-900 dark:text-stone-100 hover:text-amber-700 dark:hover:text-amber-400 line-clamp-2 sm:line-clamp-1 leading-snug cursor-pointer"
+                            >
                               {product.title}
-                            </h3>
+                            </button>
                           </div>
                           <div className="flex flex-col min-[460px]:flex-row min-[460px]:items-center min-[460px]:justify-between gap-1.5 pt-2 border-t border-stone-100 dark:border-stone-800">
                             <span className="text-[13px] sm:text-sm font-bold tabular-nums whitespace-nowrap">
-                              {formatYer(product.price)}
+                              {hasVariants && priceRange.hasRange
+                                ? `من ${formatYer(priceRange.min)}`
+                                : formatYer(hasVariants ? priceRange.min : product.price)}
                             </span>
                             <button
                               type="button"
                               onClick={() => setSelectedProduct(product)}
                               className="w-full min-[460px]:w-auto min-h-[36px] px-2.5 sm:px-3 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-amber-700 hover:text-white text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
                             >
-                              اطلب الآن
+                              {hasVariants ? 'الأحجام والأسعار' : 'التفاصيل والطلب'}
                             </button>
                           </div>
                         </div>
@@ -1032,15 +1278,21 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                 {filteredHaraj.map((item) => (
                   <article
                     key={item.id}
-                    className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden flex flex-col hover:border-[#0E7C5B]/50 transition-colors"
+                    className="cv-auto rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden flex flex-col hover:border-[#0E7C5B]/50 transition-colors"
                   >
                     <img
-                      src={item.images?.[0] || FALLBACK_IMG}
+                      src={sanitizeSafeMediaUrl(item.images?.[0], FALLBACK_IMG)}
                       alt={item.title}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="aspect-[4/3] w-full object-cover bg-stone-100"
                       onError={(e) => {
-                        (e.currentTarget as HTMLImageElement).src = FALLBACK_IMG;
+                        const img = e.currentTarget;
+                        if (!img.dataset.fbApplied) {
+                          img.dataset.fbApplied = '1';
+                          img.src = FALLBACK_IMG;
+                        }
                       }}
                     />
                     <div className="p-4 flex flex-col flex-1 justify-between gap-2.5">
@@ -1164,15 +1416,21 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                   return (
                     <article
                       key={ad.id}
-                      className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden flex flex-col hover:border-[#0E7C5B]/50 transition-colors"
+                      className="cv-auto rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden flex flex-col hover:border-[#0E7C5B]/50 transition-colors"
                     >
                       <img
-                        src={ad.images?.[0] || FALLBACK_IMG}
+                        src={sanitizeSafeMediaUrl(ad.images?.[0], FALLBACK_IMG)}
                         alt={ad.title}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="aspect-[4/3] w-full object-cover bg-stone-100"
                         onError={(e) => {
-                          (e.currentTarget as HTMLImageElement).src = FALLBACK_IMG;
+                          const img = e.currentTarget;
+                          if (!img.dataset.fbApplied) {
+                            img.dataset.fbApplied = '1';
+                            img.src = FALLBACK_IMG;
+                          }
                         }}
                       />
                       <div className="p-4 flex flex-col flex-1 justify-between gap-2.5">
@@ -1211,22 +1469,26 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
         )}
         {section === 'healthcare' && (
           <div className="-mx-3.5 sm:-mx-6 -mt-4">
-            <HealthcareView
-              currentUser={null}
-              governorates={resolvedGovernorates}
-              mapsApiKey={mapsApiKey}
-              onOpenAuth={() => openAuthPrompt('checkout', 'تسجيل الدخول لحجز موعد أو إضافة منشأة طبية')}
-            />
+            <Suspense fallback={<div className="py-16 text-center text-sm text-stone-500">جاري تحميل بوابة المستشفيات والعيادات...</div>}>
+              <LazyGuestHealthcareView
+                currentUser={null}
+                governorates={resolvedGovernorates}
+                mapsApiKey={mapsApiKey}
+                onOpenAuth={() => openAuthPrompt('checkout', 'تسجيل الدخول لحجز موعد أو إضافة منشأة طبية')}
+              />
+            </Suspense>
           </div>
         )}
 
         {section === 'jobs' && (
           <div className="-mx-3.5 sm:-mx-6 -mt-4">
-            <JobsView
-              currentUser={null}
-              governorates={resolvedGovernorates}
-              onOpenAuth={() => openAuthPrompt('checkout', 'تسجيل الدخول للتقديم على الوظيفة أو نشر إعلان')}
-            />
+            <Suspense fallback={<div className="py-16 text-center text-sm text-stone-500">جاري تحميل بوابة الوظائف...</div>}>
+              <LazyGuestJobsView
+                currentUser={null}
+                governorates={resolvedGovernorates}
+                onOpenAuth={() => openAuthPrompt('checkout', 'تسجيل الدخول للتقديم على الوظيفة أو نشر إعلان')}
+              />
+            </Suspense>
           </div>
         )}
 
@@ -1300,65 +1562,32 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
         </button>
       </nav>
 
-      {/* Guest Product Quick View Modal */}
+      {/* Guest Advanced Product Details Modal */}
       {selectedProduct && (
-        <div
-          className="fixed inset-0 z-[150] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setSelectedProduct(null)}
-        >
-          <div
-            className="w-full max-w-lg max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="relative aspect-[16/10] max-h-[42dvh] w-full bg-stone-100 shrink-0">
-              <img
-                src={selectedProduct.image || FALLBACK_IMG}
-                alt={selectedProduct.title}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src = FALLBACK_IMG;
-                }}
-              />
-              <button
-                type="button"
-                aria-label="إغلاق المعاينة"
-                onClick={() => setSelectedProduct(null)}
-                className="absolute top-3 left-3 min-w-[44px] min-h-[44px] rounded-full bg-black/50 text-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="p-4 sm:p-5 space-y-3 overflow-y-auto flex-1 min-h-0 overscroll-contain kanz-safe-bottom">
-              <div className="text-xs text-stone-500">
-                {formatStoreName(storeById.get(selectedProduct.storeId)?.name || 'متجر كنز')} · {formatCategoryLabel(selectedProduct.category)}
-              </div>
-              <h3 className="text-lg font-bold">{selectedProduct.title}</h3>
-              <p className="text-sm text-stone-600 dark:text-stone-400 leading-relaxed">
-                {selectedProduct.description || 'منتج متوفر للطلب عبر كنز اليمن مع ضمان التوصيل الآمن.'}
-              </p>
-              <div className="flex items-center justify-between pt-2">
-                <span className="text-xl font-extrabold text-amber-800 dark:text-amber-400 tabular-nums">
-                  {formatYer(selectedProduct.price)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const p = selectedProduct;
-                    setSelectedProduct(null);
-                    openAuthPrompt('checkout', `إتمام طلب "${p.title}"`);
-                  }}
-                  className="min-h-[46px] inline-flex items-center gap-2 px-5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold cursor-pointer"
-                >
-                  <ShoppingBag className="w-4 h-4" />
-                  <span>سجّل لإتمام الطلب</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <ProductDetailModal
+          isGuest
+          product={selectedProduct}
+          allProducts={products}
+          onSwitchProduct={(nextProd) => setSelectedProduct(nextProd)}
+          store={storeById.get(selectedProduct.storeId)}
+          categories={categories}
+          formatPrice={formatYer}
+          ctaColor="#B45309"
+          onOpenStore={(sid) => {
+            setSelectedProduct(null);
+            setSelectedStoreId(sid);
+            document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
+          }}
+          onCheckoutWithProduct={(variant) => {
+            const p = selectedProduct;
+            setSelectedProduct(null);
+            openAuthPrompt(
+              'checkout',
+              variant ? `إتمام طلب "${p.title}" (${variant.label})` : `إتمام طلب "${p.title}"`
+            );
+          }}
+          onClose={() => setSelectedProduct(null)}
+        />
       )}
 
       {/* On-Demand Sign-In Sheet */}
@@ -1376,25 +1605,58 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
         AuthGatewayComponent={AuthGatewayComponent}
       />
 
-      <NearbyDiscoveryMapModal
-        isOpen={nearbyMapOpen}
-        onClose={() => setNearbyMapOpen(false)}
-        apiKey={mapsApiKey}
-        defaultFilter="all"
-        items={nearbyDiscoveryItems}
-        onSelectItem={(item) => {
-          setNearbyMapOpen(false);
-          if (item.type === 'healthcare' || item.type === 'pharmacy') {
-            setSection('healthcare');
-          } else {
-            setSection('storefront');
-            setSelectedStoreId(item.id);
-            setTimeout(() => {
-              document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
-            }, 80);
-          }
-        }}
-      />
+      {nearbyMapOpen && (
+        <Suspense fallback={null}>
+          <LazyGuestNearbyMapModal
+            isOpen={nearbyMapOpen}
+            onClose={() => setNearbyMapOpen(false)}
+            apiKey={mapsApiKey}
+            defaultFilter="all"
+            items={nearbyDiscoveryItems}
+            onSelectItem={(item) => {
+              setNearbyMapOpen(false);
+              if (item.type === 'healthcare' || item.type === 'pharmacy') {
+                setSection('healthcare');
+              } else {
+                setSection('storefront');
+                setSelectedStoreId(item.id);
+                setTimeout(() => {
+                  document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
+                }, 80);
+              }
+            }}
+          />
+        </Suspense>
+      )}
+
+      {roleGuideOpen && (
+        <Suspense fallback={null}>
+          <LazyGuestRoleGuideDrawer
+            isOpen={roleGuideOpen}
+            onClose={() => setRoleGuideOpen(false)}
+            activeSection={section}
+            initialTab={roleGuideTab}
+            currentUser={null}
+            hasBusinessAccess={false}
+            dismissedStripsCount={dismissedGuideSections.length}
+            onRestoreDismissedStrips={restoreGuestGuideStrips}
+            onNavigateSection={(target: PlatformSectionId) => {
+              if (
+                target === 'storefront' ||
+                target === 'haraj' ||
+                target === 'real_estate' ||
+                target === 'healthcare' ||
+                target === 'jobs'
+              ) {
+                setSection(target);
+              } else {
+                openAuthPrompt();
+              }
+            }}
+            onRequestAuth={(reason) => openAuthPrompt('save_search', reason)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

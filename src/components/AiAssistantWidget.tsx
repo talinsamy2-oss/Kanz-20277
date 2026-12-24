@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { getAuthSessionToken } from '../services/localAppStorage';
 import {
   ArrowLeft,
   Bot,
@@ -55,16 +56,7 @@ interface AiAssistantWidgetProps {
 }
 
 function getSessionToken(): string {
-  if (typeof window === 'undefined') return '';
-  try {
-    return (
-      window.localStorage.getItem('kanz_session_token') ||
-      window.localStorage.getItem('wasla_session_token') ||
-      ''
-    ).trim();
-  } catch {
-    return '';
-  }
+  return (getAuthSessionToken() || '').trim();
 }
 
 const SAMPLE_PROMPTS: { mode: AiAssistantMode; label: string; text: string }[] = [

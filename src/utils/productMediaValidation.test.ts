@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  extractSocialVideoEmbedUrl,
   extractYouTubeEmbedUrl,
+  isSupportedSocialVideoUrl,
   isValidImagePayload,
   isValidVideoPayload,
 } from './imageHelpers';
@@ -36,3 +38,17 @@ test('YouTube embed extraction supports watch, shorts, and youtu.be HTTPS URLs',
     null
   );
 });
+
+test('Social video helpers support YouTube, TikTok, Instagram, Facebook, X, Snapchat, and reject unsafe URLs', () => {
+  assert.equal(isSupportedSocialVideoUrl('https://www.tiktok.com/@shop/video/7345678901234567890'), true);
+  assert.equal(isSupportedSocialVideoUrl('https://www.instagram.com/reel/C8xAbCd1234/'), true);
+  assert.equal(isSupportedSocialVideoUrl('https://www.facebook.com/watch/?v=1234567890'), true);
+  assert.equal(isSupportedSocialVideoUrl('https://x.com/store/status/1823456789012345678'), true);
+  assert.equal(isSupportedSocialVideoUrl('https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEniNoMPw'), true);
+  assert.equal(isSupportedSocialVideoUrl('javascript:alert(1)'), false);
+  assert.equal(
+    extractSocialVideoEmbedUrl('https://www.tiktok.com/@shop/video/7345678901234567890'),
+    'https://www.tiktok.com/embed/v2/7345678901234567890'
+  );
+});
+

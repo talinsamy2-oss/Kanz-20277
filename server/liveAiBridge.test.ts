@@ -6,32 +6,11 @@ import os from 'os';
 import path from 'path';
 import { WebSocket } from 'ws';
 import { createPlatformApp } from './app';
-import { LIVE_TOOL_DECLARATIONS } from './liveAiBridge';
 
 function createTempDbPath() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanz-live-ai-test-'));
   return { dir, dbFilePath: path.join(dir, 'platform-db.json') };
 }
-
-test('Gemini can prepare purchases and bookings but cannot execute final confirmations', () => {
-  const toolNames = new Set(LIVE_TOOL_DECLARATIONS.map((tool) => tool.name));
-
-  for (const draftTool of [
-    'prepare_purchase_draft',
-    'prepare_craft_draft',
-    'prepare_transport_draft',
-  ]) {
-    assert.equal(toolNames.has(draftTool), true, `${draftTool} should remain available`);
-  }
-
-  for (const confirmationTool of [
-    'confirm_purchase',
-    'confirm_craft_booking',
-    'confirm_transport_booking',
-  ]) {
-    assert.equal(toolNames.has(confirmationTool), false, `${confirmationTool} must require UI confirmation`);
-  }
-});
 
 async function startTestServer() {
   const { dir, dbFilePath } = createTempDbPath();
@@ -73,7 +52,7 @@ async function startTestServer() {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   };
 
-  return { baseUrl, wsBaseUrl, token, customer, db, sessionManager, cleanup };
+  return { baseUrl, wsBaseUrl, token, customer, db, cleanup };
 }
 
 test('Live AI Bridge enforces authentication on HTTP and WebSocket /ws/ai-live', async () => {
@@ -128,89 +107,6 @@ test('Live AI Bridge enforces authentication on HTTP and WebSocket /ws/ai-live',
     });
     assert.equal(firstMsg.type, 'session_info');
     assert.equal(firstMsg.model, 'gemini-4-live');
-  } finally {
-    await ctx.cleanup();
-  }
-});
-
-test('finance permission receives all account and transaction data without exposing unrelated orders', async () => {
-  const ctx = await startTestServer();
-  try {
-    const financeStaff = {
-      ...ctx.customer,
-      id: 'usr-finance-ledger-test',
-      name: 'موظف دفتر المالية',
-      phone: '777000123',
-      role: 'customer' as const,
-      permissions: ['manage_finance_wallets' as const],
-      tokenVersion: 1,
-      walletBalance: 0,
-    };
-    ctx.db.users.push(financeStaff);
-    ctx.db.transactions.unshift({
-      id: 'tx-finance-ledger-only-test',
-      actorUserId: financeStaff.id,
-      fromUser: financeStaff.name,
-      toUser: 'منصة كنز اليمن',
-      walletProvider: 'jaib',
-      referenceCode: 'FINANCE-LEDGER-ONLY',
-      amount: 25,
-      txType: 'order_commission',
-      status: 'verified',
-      createdAt: new Date().toISOString(),
-    });
-    const financeToken = ctx.sessionManager.createSession(financeStaff.id, 1).token;
-    const res = await fetch(`${ctx.baseUrl}/api/state?sections=admin`, {
-      headers: { Authorization: `Bearer ${financeToken}` },
-    });
-    assert.equal(res.status, 200);
-    const state = (await res.json()) as {
-      users: Array<{ id: string }>;
-      transactions: Array<{ id: string }>;
-      orders: Array<{ customerId: string }>;
-    };
-
-    assert.equal(state.users.length, ctx.db.users.length);
-    assert.equal(state.transactions.length, ctx.db.transactions.length);
-    assert.equal(state.orders.length, 0);
-
-    const accountsRes = await fetch(`${ctx.baseUrl}/api/admin/finance/accounts`, {
-      headers: { Authorization: `Bearer ${financeToken}` },
-    });
-    assert.equal(accountsRes.status, 200);
-    const accountsBody = (await accountsRes.json()) as {
-      accounts: Array<{ userId: string }>;
-      totalAccounts: number;
-      totalTransactions: number;
-    };
-    assert.equal(accountsBody.totalAccounts, ctx.db.users.length);
-    assert.equal(accountsBody.accounts.length, ctx.db.users.length);
-    assert.equal(accountsBody.totalTransactions, ctx.db.transactions.length);
-
-    const statementRes = await fetch(
-      `${ctx.baseUrl}/api/admin/finance/accounts/${encodeURIComponent(financeStaff.id)}/transactions`,
-      { headers: { Authorization: `Bearer ${financeToken}` } }
-    );
-    assert.equal(statementRes.status, 200);
-    const statementBody = (await statementRes.json()) as {
-      transactions: Array<{ id: string }>;
-    };
-    assert.ok(statementBody.transactions.some((tx) => tx.id === 'tx-finance-ledger-only-test'));
-
-    const deniedAccountsRes = await fetch(`${ctx.baseUrl}/api/admin/finance/accounts`, {
-      headers: { Authorization: `Bearer ${ctx.token}` },
-    });
-    assert.equal(deniedAccountsRes.status, 403);
-
-    const customerRes = await fetch(`${ctx.baseUrl}/api/state?sections=admin`, {
-      headers: { Authorization: `Bearer ${ctx.token}` },
-    });
-    const customerState = (await customerRes.json()) as {
-      users: Array<{ id: string }>;
-      transactions: Array<{ id: string }>;
-    };
-    assert.equal(customerState.users.length, 1);
-    assert.ok(customerState.transactions.length < ctx.db.transactions.length);
   } finally {
     await ctx.cleanup();
   }

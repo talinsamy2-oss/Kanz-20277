@@ -74,6 +74,7 @@ import {
 } from './utils/roleArchitecture';
 import { clearSavedLogin } from './utils/authPersistence';
 import {
+  parseRetryAfterMs,
   preserveStableReference,
   shouldSyncForRevision,
 } from './utils/syncHelper';
@@ -135,11 +136,17 @@ import {
   LazyRealEstateView,
   LazyHealthcareView,
   LazyJobsView,
+  LazyRoleGuideDrawer,
   LazyStoreNotificationPrefsModal,
   LazyStorefrontView,
   LazyWaslaBusinessView,
   preloadSectionBundle,
 } from './utils/sectionLoader';
+import { ContextualGuideStrip } from './components/guide/ContextualGuideStrip';
+import {
+  buildDismissedTipsStorageKey,
+  type GuideTabId,
+} from './utils/roleGuideEngine';
 import {
   buildScopedStateQuery,
   clearCachedUserBootstrap,
@@ -152,20 +159,10 @@ import {
   writeCachedUserBootstrap,
   type ClientStateScope,
 } from './services/platformDataClient';
+import { setAuthSessionToken } from './services/localAppStorage';
 
 function syncSessionTokenStorage(token: string | null) {
-  if (typeof window === 'undefined') return;
-  try {
-    if (token) {
-      window.localStorage.setItem('kanz_session_token', token);
-      window.localStorage.setItem('wasla_session_token', token);
-    } else {
-      window.localStorage.removeItem('kanz_session_token');
-      window.localStorage.removeItem('wasla_session_token');
-    }
-  } catch {
-    // ignore storage limits
-  }
+  setAuthSessionToken(token);
 }
 
 const SectionLoadingFallback = () => (
@@ -214,7 +211,6 @@ interface PlatformState {
 const DEFAULT_PUBLIC_CONFIG: CommissionConfig = {
   merchantCommissionPercent: 8,
   craftsmanCommissionPercent: 10,
-  healthcareCommissionPercent: 10,
   driverDeliveryCommissionPercent: 15,
   directTransportCommissionPercent: 12,
   harajEscrowCommissionPercent: 3,
@@ -375,6 +371,55 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [storeNotificationsOpen, setStoreNotificationsOpen] = useState(false);
   const [enhancementsModalOpen, setEnhancementsModalOpen] = useState(false);
+  const [roleGuideOpen, setRoleGuideOpen] = useState(false);
+  const [roleGuideTab, setRoleGuideTab] = useState<GuideTabId>('current');
+  const [dismissedGuideSections, setDismissedGuideSections] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem(buildDismissedTipsStorageKey());
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const handleOpenRoleGuide = useCallback((tab: GuideTabId = 'current') => {
+    setRoleGuideTab(tab);
+    setRoleGuideOpen(true);
+  }, []);
+  const handleDismissGuideStrip = useCallback((sectionId: AppSection) => {
+    setDismissedGuideSections((prev) => {
+      if (prev.includes(sectionId)) return prev;
+      const next = [...prev, sectionId];
+      try {
+        window.localStorage.setItem(buildDismissedTipsStorageKey(), JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+  const handleRestoreGuideStrips = useCallback(() => {
+    setDismissedGuideSections([]);
+    try {
+      window.localStorage.removeItem(buildDismissedTipsStorageKey());
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '?' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      setRoleGuideTab('current');
+      setRoleGuideOpen(true);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   const [companionOpenRequest, setCompanionOpenRequest] = useState<{
     mode: 'chat' | 'live';
     token: number;
@@ -389,6 +434,8 @@ export default function App() {
   const appliedDeepLinkRef = useRef(false);
   const loadedScopeRevisionRef = useRef<Map<string, number>>(new Map());
   const etagByRequestKeyRef = useRef<Map<string, string>>(new Map());
+  const rateLimitedUntilRef = useRef<number>(0);
+  const inFlightStateScopeRef = useRef<Map<string, Promise<void>>>(new Map());
   const hasStaticGeoCachedRef = useRef<boolean>(Boolean(readCachedStaticGeo()));
   const activeSectionRef = useRef<AppSection>(activeSection);
   activeSectionRef.current = activeSection;
@@ -549,156 +596,177 @@ export default function App() {
       forceScopes?: ClientStateScope[];
       bypassIfSameRevision?: boolean;
     }) => {
-      try {
-        const targetSec = opts?.targetSection || activeSectionRef.current;
-        const scopes =
-          opts?.forceScopes ||
-          resolveScopesForUiView(targetSec, easyModeRef.current);
-        const scopeKey = scopes.slice().sort().join(',');
-        if (
-          opts?.bypassIfSameRevision &&
-          lastSyncRevisionRef.current !== null &&
-          loadedScopeRevisionRef.current.get(scopeKey) ===
-            lastSyncRevisionRef.current
-        ) {
-          return;
-        }
-
-        const omitStatic = hasStaticGeoCachedRef.current;
-        const url = buildScopedStateQuery({
-          scopes,
-          lite: liteModeRef.current,
-          omitStatic,
-        });
-        const headers = authHeaders(undefined, opts?.tokenOverride);
-        const cachedEtag = etagByRequestKeyRef.current.get(url);
-        if (cachedEtag) {
-          headers.set('If-None-Match', cachedEtag);
-        }
-
-        let res: Response | null = null;
-        let fetchErr: unknown = null;
-        for (let attempt = 0; attempt < 3; attempt++) {
-          try {
-            res = await fetch(url, {
-              credentials: 'include',
-              headers,
-            });
-            break;
-          } catch (e) {
-            fetchErr = e;
-            if (attempt < 2) {
-              await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
-            }
-          }
-        }
-        if (!res) {
-          if (fetchErr) throw fetchErr;
-          return;
-        }
-
-        if (res.status === 401) {
-          sessionTokenRef.current = null;
-          syncSessionTokenStorage(null);
-          setCurrentUser(null);
-          return;
-        }
-        if (res.status === 304) {
-          if (lastSyncRevisionRef.current !== null) {
-            loadedScopeRevisionRef.current.set(
-              scopeKey,
-              lastSyncRevisionRef.current
-            );
-          }
-          setLastSyncedAt(
-            new Date().toLocaleTimeString('en-GB', {
-              hour: '2-digit',
-              minute: '2-digit',
-              second: '2-digit',
-            })
-          );
-          return;
-        }
-        if (res.ok) {
-          const responseEtag = res.headers.get('ETag');
-          if (responseEtag) {
-            etagByRequestKeyRef.current.set(url, responseEtag);
-          }
-          const data = (await res.json()) as Partial<PlatformState> & {
-            revision?: number;
-            scoped?: boolean;
-          };
-          if (typeof data.revision === 'number') {
-            lastSyncRevisionRef.current = data.revision;
-            loadedScopeRevisionRef.current.set(scopeKey, data.revision);
-          }
-          if (
-            Array.isArray(data.governorates) &&
-            data.governorates.length > 0
-          ) {
-            writeCachedStaticGeo({
-              governorates: data.governorates,
-              categories: data.categories,
-            });
-            hasStaticGeoCachedRef.current = true;
-          }
-
-          setState((prev) =>
-            mergeScopedPlatformState(
-              prev,
-              data as Record<string, any>,
-              scopes,
-              preserveStableReference
-            )
-          );
-
-          setLastSyncedAt(
-            new Date().toLocaleTimeString('en-GB', {
-              hour: '2-digit',
-              minute: '2-digit',
-              second: '2-digit',
-            })
-          );
-          const ordersList = Array.isArray(data.orders) ? data.orders : [];
-          if (initialTrackCode && ordersList.length > 0) {
-            const matched = ordersList.find(
-              (o) =>
-                o.trackingCode.toLowerCase() === initialTrackCode.toLowerCase()
-            );
-            if (matched) setSelectedOrderId(matched.id);
-          } else if (ordersList.length > 0) {
-            setSelectedOrderId((prev) =>
-              prev && ordersList.some((o) => o.id === prev)
-                ? prev
-                : ordersList[0]?.id || null
-            );
-          }
-          setCurrentUser((prev) => {
-            if (!prev) return prev;
-            const fresh = Array.isArray(data.users)
-              ? data.users.find((u) => u.id === prev.id)
-              : undefined;
-            if (fresh) {
-              writeCachedUserBootstrap(fresh.id, data as Record<string, unknown>);
-              return preserveStableReference(prev, fresh);
-            }
-            return prev;
-          });
-        }
-      } catch (err) {
-        if (
-          err instanceof TypeError &&
-          (err.message.includes('fetch') ||
-            err.message.includes('Failed to fetch') ||
-            err.message.includes('network'))
-        ) {
-          console.warn('Network unavailable while fetching platform state, preserving local cache state.');
-        } else {
-          console.error('Failed to load platform state:', err);
-        }
-      } finally {
-        setLoading(false);
+      if (Date.now() < rateLimitedUntilRef.current) {
+        return;
       }
+      const targetSec = opts?.targetSection || activeSectionRef.current;
+      const scopes =
+        opts?.forceScopes ||
+        resolveScopesForUiView(targetSec, easyModeRef.current);
+      const scopeKey = scopes.slice().sort().join(',');
+      if (
+        opts?.bypassIfSameRevision &&
+        lastSyncRevisionRef.current !== null &&
+        loadedScopeRevisionRef.current.get(scopeKey) ===
+          lastSyncRevisionRef.current
+      ) {
+        return;
+      }
+
+      const inFlightKey = `${scopeKey}:${opts?.tokenOverride || ''}`;
+      const existingInFlight = inFlightStateScopeRef.current.get(inFlightKey);
+      if (existingInFlight) {
+        await existingInFlight;
+        return;
+      }
+
+      const task = (async () => {
+        try {
+          const omitStatic = hasStaticGeoCachedRef.current;
+          const url = buildScopedStateQuery({
+            scopes,
+            lite: liteModeRef.current,
+            omitStatic,
+          });
+          const headers = authHeaders(undefined, opts?.tokenOverride);
+          const cachedEtag = etagByRequestKeyRef.current.get(url);
+          if (cachedEtag) {
+            headers.set('If-None-Match', cachedEtag);
+          }
+
+          let res: Response | null = null;
+          let fetchErr: unknown = null;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              res = await fetch(url, {
+                credentials: 'include',
+                headers,
+              });
+              break;
+            } catch (e) {
+              fetchErr = e;
+              if (attempt < 2) {
+                await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+              }
+            }
+          }
+          if (!res) {
+            if (fetchErr) throw fetchErr;
+            return;
+          }
+
+          if (res.status === 429) {
+            rateLimitedUntilRef.current =
+              Date.now() + parseRetryAfterMs(res.headers.get('Retry-After'));
+            return;
+          }
+          if (res.status === 401) {
+            sessionTokenRef.current = null;
+            syncSessionTokenStorage(null);
+            setCurrentUser(null);
+            return;
+          }
+          if (res.status === 304) {
+            if (lastSyncRevisionRef.current !== null) {
+              loadedScopeRevisionRef.current.set(
+                scopeKey,
+                lastSyncRevisionRef.current
+              );
+            }
+            setLastSyncedAt(
+              new Date().toLocaleTimeString('en-GB', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              })
+            );
+            return;
+          }
+          if (res.ok) {
+            const responseEtag = res.headers.get('ETag');
+            if (responseEtag) {
+              etagByRequestKeyRef.current.set(url, responseEtag);
+            }
+            const data = (await res.json()) as Partial<PlatformState> & {
+              revision?: number;
+              scoped?: boolean;
+            };
+            if (typeof data.revision === 'number') {
+              lastSyncRevisionRef.current = data.revision;
+              loadedScopeRevisionRef.current.set(scopeKey, data.revision);
+            }
+            if (
+              Array.isArray(data.governorates) &&
+              data.governorates.length > 0
+            ) {
+              writeCachedStaticGeo({
+                governorates: data.governorates,
+                categories: data.categories,
+              });
+              hasStaticGeoCachedRef.current = true;
+            }
+
+            setState((prev) =>
+              mergeScopedPlatformState(
+                prev,
+                data as Record<string, any>,
+                scopes,
+                preserveStableReference
+              )
+            );
+
+            setLastSyncedAt(
+              new Date().toLocaleTimeString('en-GB', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              })
+            );
+            const ordersList = Array.isArray(data.orders) ? data.orders : [];
+            if (initialTrackCode && ordersList.length > 0) {
+              const matched = ordersList.find(
+                (o) =>
+                  o.trackingCode.toLowerCase() === initialTrackCode.toLowerCase()
+              );
+              if (matched) setSelectedOrderId(matched.id);
+            } else if (ordersList.length > 0) {
+              setSelectedOrderId((prev) =>
+                prev && ordersList.some((o) => o.id === prev)
+                  ? prev
+                  : ordersList[0]?.id || null
+              );
+            }
+            setCurrentUser((prev) => {
+              if (!prev) return prev;
+              const fresh = Array.isArray(data.users)
+                ? data.users.find((u) => u.id === prev.id)
+                : undefined;
+              if (fresh) {
+                writeCachedUserBootstrap(fresh.id, data as Record<string, unknown>);
+                return preserveStableReference(prev, fresh);
+              }
+              return prev;
+            });
+          }
+        } catch (err) {
+          if (
+            err instanceof TypeError &&
+            (err.message.includes('fetch') ||
+              err.message.includes('Failed to fetch') ||
+              err.message.includes('network'))
+          ) {
+            console.warn('Network unavailable while fetching platform state, preserving local cache state.');
+          } else {
+            console.error('Failed to load platform state:', err);
+          }
+        } finally {
+          inFlightStateScopeRef.current.delete(inFlightKey);
+          setLoading(false);
+        }
+      })();
+
+      inFlightStateScopeRef.current.set(inFlightKey, task);
+      await task;
     },
     [authHeaders, initialTrackCode]
   );
@@ -845,11 +913,19 @@ export default function App() {
       }
     },
     onSync: async (reason) => {
+      if (Date.now() < rateLimitedUntilRef.current) {
+        return;
+      }
       if (reason !== 'sse' && lastSyncRevisionRef.current !== null) {
         try {
           const verRes = await fetch('/api/sync/version', {
             cache: 'no-store',
           });
+          if (verRes.status === 429) {
+            rateLimitedUntilRef.current =
+              Date.now() + parseRetryAfterMs(verRes.headers.get('Retry-After'));
+            return;
+          }
           if (verRes.ok) {
             const verData = (await verRes.json()) as { revision?: number };
             if (
@@ -898,11 +974,13 @@ export default function App() {
         setActiveSection(
           initialTrackCode && canAccessSection(user, 'tracking')
             ? 'tracking'
-            : defaultSectionForUser(user)
+            : initialSectionParam && canAccessSection(user, initialSectionParam)
+              ? initialSectionParam
+              : defaultSectionForUser(user)
         );
       }
     });
-  }, [initialTrackCode, refreshCurrentSession]);
+  }, [initialTrackCode, initialSectionParam, refreshCurrentSession]);
 
   // Fetch section-specific data whenever navigating to an unloaded section or toggling lite/easy mode
   useEffect(() => {
@@ -1042,6 +1120,8 @@ export default function App() {
       qty: number;
       unitPrice: number;
       offerId?: string;
+      variantId?: string;
+      variantLabel?: string;
     }[];
     paymentMethod: WalletProvider;
     paymentReference?: string;
@@ -2627,6 +2707,7 @@ export default function App() {
           unreadNotificationsCount={
             (state.notifications || []).filter((n) => !n.read).length
           }
+          onOpenRoleGuide={handleOpenRoleGuide}
           liteMode={liteMode}
           onToggleLiteMode={() => setLiteMode((v) => !v)}
           easyMode={easyMode}
@@ -2703,7 +2784,17 @@ export default function App() {
             </div>
           </div>
         ) : (
-          <Suspense fallback={<SectionLoadingFallback />}>
+          <>
+            <ContextualGuideStrip
+              activeSection={activeSection}
+              currentUser={currentUser}
+              hasBusinessAccess={hasBusinessAccess}
+              isDismissed={dismissedGuideSections.includes(activeSection)}
+              onDismiss={() => handleDismissGuideStrip(activeSection)}
+              onOpenGuide={handleOpenRoleGuide}
+              onNavigateSection={setActiveSection}
+            />
+            <Suspense fallback={<SectionLoadingFallback />}>
             {activeSection === 'storefront' && (
               <LazyStorefrontView
                 categories={state.categories}
@@ -2841,10 +2932,6 @@ export default function App() {
                 currentUser={currentUser}
                 governorates={state.governorates}
                 mapsApiKey={mapsApiKey}
-                healthcareCommissionPercent={
-                  state.config.healthcareCommissionPercent ?? state.config.craftsmanCommissionPercent
-                }
-                onStateMutated={refreshState}
                 onOpenAuth={() => setAuthModalOpen(true)}
               />
             )}
@@ -3091,7 +3178,8 @@ export default function App() {
                 onNavigateSection={setActiveSection}
               />
             )}
-          </Suspense>
+            </Suspense>
+          </>
         )}
         <SiteFooter config={state.config} onNavigateSection={setActiveSection} />
       </main>
@@ -3281,6 +3369,23 @@ export default function App() {
               setEnhancementsModalOpen(false);
               setActiveSection('storefront');
             }}
+          />
+        </Suspense>
+      )}
+
+      {roleGuideOpen && (
+        <Suspense fallback={null}>
+          <LazyRoleGuideDrawer
+            isOpen={roleGuideOpen}
+            onClose={() => setRoleGuideOpen(false)}
+            activeSection={activeSection}
+            initialTab={roleGuideTab}
+            currentUser={currentUser}
+            hasBusinessAccess={hasBusinessAccess}
+            onNavigateSection={setActiveSection}
+            onRequestAuth={() => setAuthModalOpen(true)}
+            dismissedStripsCount={dismissedGuideSections.length}
+            onRestoreDismissedStrips={handleRestoreGuideStrips}
           />
         </Suspense>
       )}

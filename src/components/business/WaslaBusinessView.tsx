@@ -8,7 +8,6 @@ import {
   ClipboardCheck,
   FilePlus2,
   FileText,
-  Film,
   LayoutDashboard,
   Package,
   Printer,
@@ -50,11 +49,6 @@ import type {
 const LazyDocumentExportModal = lazy(() =>
   import('./DocumentExportModal').then((m) => ({
     default: m.DocumentExportModal,
-  }))
-);
-const LazyProductAiMediaStudioModal = lazy(() =>
-  import('../media/ProductAiMediaStudioModal').then((m) => ({
-    default: m.ProductAiMediaStudioModal,
   }))
 );
 const LazyPosSalePanel = lazy(() =>
@@ -191,7 +185,6 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
   const [successToast, setSuccessToast] = useState('');
   const [errorToast, setErrorToast] = useState('');
   const [exportSpec, setExportSpec] = useState<PdfDocumentSpec | null>(null);
-  const [creativeStudioOpen, setCreativeStudioOpen] = useState(false);
 
   const apiRequest = useCallback(
     async <T = unknown,>(url: string, options: RequestInit = {}): Promise<T> => {
@@ -890,14 +883,6 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
                   <span>إضافة عرض</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setCreativeStudioOpen(true)}
-                className="min-h-[54px] p-3 bg-[#FEF3C7]/45 text-[#121619] border border-[#D4A459] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#FEF3C7]/75 cursor-pointer"
-              >
-                <Film className="w-4 h-4 shrink-0 text-[#B4741E]" />
-                <span>الاستوديو الإبداعي (فيديو وصور)</span>
-              </button>
               {(canPerm('manage_store_settings') ||
                 canPerm('manage_store_staff') ||
                 canPerm('manage_store_accounting')) && (
@@ -1273,20 +1258,6 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
           <LazyDocumentExportModal
             spec={exportSpec}
             onClose={() => setExportSpec(null)}
-          />
-        </Suspense>
-      )}
-      {workspace && creativeStudioOpen && (
-        <Suspense fallback={null}>
-          <LazyProductAiMediaStudioModal
-            isOpen={creativeStudioOpen}
-            initialMode="video"
-            subjectType="blog_post"
-            editableContent
-            availableProducts={workspace.products}
-            itemTitle={workspace.store.name}
-            itemCategory={workspace.store.category}
-            onClose={() => setCreativeStudioOpen(false)}
           />
         </Suspense>
       )}

@@ -16,7 +16,7 @@ import {
   Eye,
   Compass,
 } from 'lucide-react';
-import type { TodayPickConfig } from '../../types/platform';
+import type { ProductVariant, TodayPickConfig } from '../../types/platform';
 import type {
   EngagementFeedResponse,
   EngagementStoryItem,
@@ -32,6 +32,11 @@ import {
 } from '../../utils/engagementEngine';
 import { notifySystem } from '../../utils/systemNotifications';
 import { formatCategoryLabel, formatStoreName } from '../../utils/arabicTextHelper';
+import {
+  formatVariantCountLabel,
+  getProductDisplayPriceRange,
+} from '../../utils/productVariants';
+import { sanitizeSafeMediaUrl } from '../../utils/siteContentEngine';
 
 export interface BentoProductLite {
   id: string;
@@ -41,6 +46,7 @@ export interface BentoProductLite {
   price: number;
   image: string;
   unitLabel?: string;
+  variants?: ProductVariant[];
 }
 
 export interface BentoStoreLite {
@@ -122,7 +128,7 @@ const FALLBACK_STORY_IMG = '/src/assets/images/store_mocha_coffee_1794956799801.
 
 const defaultFormatPrice = (n: number) => `${Math.round(n).toLocaleString('en-US')} ر.ي`;
 
-export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
+export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(({
   isGuest,
   authToken,
   products,
@@ -567,8 +573,8 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
         className="rounded-2xl border border-stone-200/80 dark:border-stone-800 bg-white/95 dark:bg-stone-900/90 p-3 sm:p-3.5"
         data-testid="stories-strip"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 mb-3">
-          <div className="min-w-0">
+        <div className="flex items-start sm:items-center justify-between gap-2.5 sm:gap-3 mb-3 flex-wrap">
+          <div className="min-w-0 flex-1 basis-[190px]">
             <h2 className="text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100">
               القصص الحية والمقاطع القصيرة
             </h2>
@@ -576,7 +582,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
               لقطات يومية من المتاجر والمهن وحراج كنز · اضغط للتصفح السريع
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -643,14 +649,20 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
                       : 'bg-gradient-to-tr from-amber-700 via-amber-500 to-emerald-600'
                   }`}
                 >
-                  <span className="block w-full h-full rounded-full overflow-hidden bg-stone-100 dark:bg-stone-800 border-2 border-white dark:border-stone-900">
+                  <span className="block w-full h-full rounded-full overflow-hidden bg-white dark:bg-stone-800 border-2 border-white dark:border-stone-900">
                     <img
-                      src={story.mediaUrl || FALLBACK_STORY_IMG}
+                      src={sanitizeSafeMediaUrl(story.mediaUrl, FALLBACK_STORY_IMG)}
                       alt={story.authorName}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                       onError={(e) => {
-                        (e.currentTarget as HTMLImageElement).src = FALLBACK_STORY_IMG;
+                        const img = e.currentTarget;
+                        if (!img.dataset.fbApplied) {
+                          img.dataset.fbApplied = '1';
+                          img.src = FALLBACK_STORY_IMG;
+                        }
                       }}
                     />
                   </span>
@@ -677,17 +689,23 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
         {/* Primary Focal Anchor (7 cols desktop) */}
         <div className="lg:col-span-7 relative overflow-hidden rounded-2xl border border-stone-200/80 dark:border-stone-800 min-h-[215px] sm:min-h-[245px] flex flex-col justify-end">
           <img
-            src={showcaseImage}
+            src={sanitizeSafeMediaUrl(showcaseImage, heroImage)}
             alt={showcaseTitle}
+            fetchPriority="high"
+            decoding="async"
             referrerPolicy="no-referrer"
             className="absolute inset-0 w-full h-full object-cover"
             onError={(e) => {
-              (e.currentTarget as HTMLImageElement).src = heroImage;
+              const img = e.currentTarget;
+              if (!img.dataset.fbApplied) {
+                img.dataset.fbApplied = '1';
+                img.src = heroImage;
+              }
             }}
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0B1014]/95 via-[#0B1014]/70 to-[#0B1014]/25 sm:bg-gradient-to-l sm:from-[#0B1014]/90 sm:via-[#0B1014]/65 sm:to-[#0B1014]/20" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#090D10]/96 via-[#090D10]/78 to-[#090D10]/32 sm:bg-gradient-to-l sm:from-[#090D10]/95 sm:via-[#090D10]/78 sm:to-[#090D10]/28" />
           <div className="relative z-10 p-5 sm:p-6 text-white space-y-2.5">
-            <div className="text-xs font-semibold text-amber-300 flex flex-wrap items-center gap-x-2 gap-y-1 drop-shadow-sm">
+            <div className="text-xs font-semibold text-amber-300 flex flex-wrap items-center gap-x-2 gap-y-1">
               <span>{showcaseBadge}</span>
               <span aria-hidden="true">·</span>
               <span>{featuredStore?.governorate || 'اليمن'}</span>
@@ -769,12 +787,18 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
             {primaryDeal ? (
               <div className="flex items-center gap-3">
                 <img
-                  src={primaryDeal.image || FALLBACK_STORY_IMG}
+                  src={sanitizeSafeMediaUrl(primaryDeal.image, FALLBACK_STORY_IMG)}
                   alt={primaryDeal.title}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="w-16 h-16 rounded-xl object-cover shrink-0 bg-stone-100"
                   onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).src = FALLBACK_STORY_IMG;
+                    const img = e.currentTarget;
+                    if (!img.dataset.fbApplied) {
+                      img.dataset.fbApplied = '1';
+                      img.src = FALLBACK_STORY_IMG;
+                    }
                   }}
                 />
                 <div className="min-w-0 flex-1 space-y-1.5">
@@ -939,22 +963,41 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
             {displayedProducts.map((product) => {
               const store = storeById.get(product.storeId);
               const isFav = favoriteIds.has(`product:${product.id}`);
+              const hasVariants = Boolean(product.variants && product.variants.length > 0);
+              const priceRange = hasVariants
+                ? getProductDisplayPriceRange({
+                    price: product.price,
+                    variants: product.variants,
+                    inStock: true,
+                  })
+                : null;
               return (
                 <article
                   key={product.id}
                   className="group rounded-2xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden transition-transform duration-150 hover:-translate-y-0.5 flex flex-col"
                 >
-                  <div className="relative aspect-[4/3] bg-stone-100 dark:bg-stone-800 overflow-hidden">
+                  <div className="relative aspect-[4/3] bg-white dark:bg-stone-950 border-b border-stone-100 dark:border-stone-800 p-1.5 overflow-hidden flex items-center justify-center">
                     <img
-                      src={product.image || FALLBACK_STORY_IMG}
+                      src={sanitizeSafeMediaUrl(product.image, FALLBACK_STORY_IMG)}
                       alt={product.title}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       onClick={() => handleOpenProduct(product)}
-                      className="w-full h-full object-cover cursor-pointer transition-transform duration-300 group-hover:scale-[1.03]"
+                      className="w-full h-full object-contain cursor-pointer transition-transform duration-300 group-hover:scale-[1.03]"
                       onError={(e) => {
-                        (e.currentTarget as HTMLImageElement).src = FALLBACK_STORY_IMG;
+                        const img = e.currentTarget;
+                        if (!img.dataset.fbApplied) {
+                          img.dataset.fbApplied = '1';
+                          img.src = FALLBACK_STORY_IMG;
+                        }
                       }}
                     />
+                    {hasVariants && (
+                      <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-white/95 dark:bg-stone-900/95 text-[#0E7C5B] dark:text-emerald-400 text-[10px] font-extrabold shadow-xs backdrop-blur-xs pointer-events-none">
+                        {formatVariantCountLabel(product.variants)}
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleToggleFavorite(product)}
@@ -983,14 +1026,18 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
                     </div>
                     <div className="flex flex-col min-[460px]:flex-row min-[460px]:items-center min-[460px]:justify-between gap-1 pt-2 border-t border-stone-100 dark:border-stone-800">
                       <span className="text-[13px] sm:text-sm font-bold text-stone-900 dark:text-stone-100 tabular-nums whitespace-nowrap">
-                        {formatPrice(product.price)}
+                        {priceRange
+                          ? priceRange.hasRange
+                            ? `من ${formatPrice(priceRange.min)}`
+                            : formatPrice(priceRange.min)
+                          : formatPrice(product.price)}
                       </span>
                       <button
                         type="button"
                         onClick={() => handleOpenProduct(product)}
                         className="self-start min-[460px]:self-auto text-[11px] sm:text-xs font-semibold text-amber-800 dark:text-amber-400 hover:underline cursor-pointer whitespace-nowrap"
                       >
-                        التفاصيل ←
+                        {hasVariants ? 'الأحجام والتفاصيل ←' : 'التفاصيل ←'}
                       </button>
                     </div>
                   </div>
@@ -1016,12 +1063,16 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <img
-              src={activeStory.mediaUrl || FALLBACK_STORY_IMG}
+              src={sanitizeSafeMediaUrl(activeStory.mediaUrl, FALLBACK_STORY_IMG)}
               alt={activeStory.caption}
               referrerPolicy="no-referrer"
               className="absolute inset-0 w-full h-full object-cover"
               onError={(e) => {
-                (e.currentTarget as HTMLImageElement).src = FALLBACK_STORY_IMG;
+                const img = e.currentTarget;
+                if (!img.dataset.fbApplied) {
+                  img.dataset.fbApplied = '1';
+                  img.src = FALLBACK_STORY_IMG;
+                }
               }}
             />
             <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-transparent to-black/85" />
@@ -1049,8 +1100,16 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-9 h-9 rounded-full overflow-hidden border border-white/40 shrink-0 bg-stone-800">
                     <img
-                      src={activeStory.authorAvatar || activeStory.mediaUrl || FALLBACK_STORY_IMG}
+                      src={sanitizeSafeMediaUrl(activeStory.authorAvatar || activeStory.mediaUrl, FALLBACK_STORY_IMG)}
                       alt={activeStory.authorName}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (!img.dataset.fbApplied) {
+                          img.dataset.fbApplied = '1';
+                          img.src = FALLBACK_STORY_IMG;
+                        }
+                      }}
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -1372,4 +1431,4 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = ({
       )}
     </section>
   );
-};
+});

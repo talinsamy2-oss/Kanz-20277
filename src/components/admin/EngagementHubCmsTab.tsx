@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { getAuthBearerHeaders } from '../../services/localAppStorage';
 import {
   Eye,
   EyeOff,
@@ -124,15 +125,8 @@ export const EngagementHubCmsTab: React.FC<EngagementHubCmsTabProps> = ({
     Array<{ id: string; name: string; governorate?: string }>
   >([]);
 
-  const getAuthHeader = () => {
-    const token =
-      window.sessionStorage.getItem('kanz_session_token') ||
-      window.localStorage.getItem('kanz_session_token') ||
-      window.localStorage.getItem('wasla_session_token');
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    return headers;
-  };
+  const getAuthHeader = () =>
+    getAuthBearerHeaders({ 'Content-Type': 'application/json' });
 
   const loadStories = async () => {
     setLoadingStories(true);

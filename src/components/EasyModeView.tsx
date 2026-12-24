@@ -1247,6 +1247,13 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                           alt={product.title}
                           loading="lazy"
                           referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const img = e.currentTarget;
+                            if (!img.dataset.fbApplied) {
+                              img.dataset.fbApplied = '1';
+                              img.src = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
+                            }
+                          }}
                           className="w-full h-full object-cover"
                         />
                       ) : (
@@ -1745,6 +1752,13 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                             alt={item.title}
                             loading="lazy"
                             referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              const img = e.currentTarget;
+                              if (!img.dataset.fbApplied) {
+                                img.dataset.fbApplied = '1';
+                                img.src = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
+                              }
+                            }}
                             className="w-full h-full object-cover"
                           />
                         ) : (
@@ -1857,7 +1871,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
 
                     {/* 3-Step Visual Progress Bar */}
                     {!progress.isCancelled && (
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         {[
                           { num: 1, title: 'تم استلام الطلب' },
                           { num: 2, title: 'السائق في الطريق' },

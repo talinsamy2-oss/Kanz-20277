@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { getAuthBearerHeaders } from '../../services/localAppStorage';
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -170,14 +171,7 @@ export const DatabaseControlPanel: React.FC<DatabaseControlPanelProps> = ({
   const [backupPath, setBackupPath] = useState('');
   const [savingBackupPath, setSavingBackupPath] = useState(false);
 
-  const getAuthHeaders = (): Record<string, string> => {
-    const token =
-      typeof window !== 'undefined'
-        ? window.localStorage.getItem('kanz_session_token') ||
-          window.localStorage.getItem('wasla_session_token')
-        : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  };
+  const getAuthHeaders = (): Record<string, string> => getAuthBearerHeaders();
 
   useEffect(() => {
     fetch('/api/admin/database/sql-config', { headers: getAuthHeaders(), credentials: 'include' })

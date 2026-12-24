@@ -1514,7 +1514,7 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
                       <ShieldCheck className="w-4 h-4 text-[#0E7C5B] shrink-0" />
                       <span>مسار الشراء الآمن في الحراج (الضمان الرباعي)</span>
                     </div>
-                    <div className="grid grid-cols-3 gap-1.5 text-[11px] font-semibold text-[#121619] text-center">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] font-semibold text-[#121619] text-center">
                       <div className="bg-white border border-[#A7F3D0] rounded-lg px-2 py-1.5">
                         1. حجز الضمان
                       </div>

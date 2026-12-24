@@ -266,9 +266,7 @@ export interface RealtimeNotification {
     | 'real_estate:approved'
     | 'craftsman'
     | 'craft:quote'
-    | 'business'
-    | 'healthcare_call'
-    | 'healthcare_message';
+    | 'business';
   type?: string;
   entityType?:
     | 'store'
@@ -528,6 +526,18 @@ export interface ProductUnitConversion {
   barcode?: string;
 }
 
+export interface ProductVariant {
+  id: string;
+  label: string;
+  group?: string;
+  price: number;
+  purchasePrice?: number;
+  stockQty?: number;
+  barcode?: string;
+  image?: string;
+  inStock?: boolean;
+}
+
 export interface ProductItem {
   id: string;
   storeId: string;
@@ -540,6 +550,7 @@ export interface ProductItem {
   unitLabel: string;
   baseUnit?: string;
   unitConversions?: ProductUnitConversion[];
+  variants?: ProductVariant[];
   stockQty?: number;
   minStock?: number;
   supplierId?: string;
@@ -585,6 +596,8 @@ export interface OrderItem {
   qty: number;
   unitPrice: number;
   offerId?: string;
+  variantId?: string;
+  variantLabel?: string;
   image?: string;
   unitLabel?: string;
 }
@@ -1029,8 +1042,8 @@ export interface VsCodroidSyncConfig {
 export interface CommissionConfig {
   merchantCommissionPercent: number;
   craftsmanCommissionPercent: number;
-  healthcareCommissionPercent?: number;
   driverDeliveryCommissionPercent: number;
+  healthcareCommissionPercent?: number;
   directTransportCommissionPercent?: number;
   harajEscrowCommissionPercent?: number;
   transportVehicleMultipliers?: Record<TransportVehicleType, number>;

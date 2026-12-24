@@ -29,19 +29,11 @@ export interface LiveUiCandidate {
   kind: 'search' | 'button' | 'tab' | 'input' | 'select' | 'link';
   label: string;
   placeholder?: string;
-  contextLabel?: string;
 }
 
 export interface LiveUiControlDescriptor extends LiveUiCandidate {
   element: HTMLElement;
   rect: { left: number; top: number; width: number; height: number };
-}
-
-export interface LiveUiEntityDescriptor {
-  kind: string;
-  label: string;
-  summary: string;
-  actions: string[];
 }
 
 export interface LiveUiExecutionReport {
@@ -116,10 +108,7 @@ export function pickBestUiCandidate<T extends LiveUiCandidate>(
       const placeholderScore = candidate.placeholder
         ? scoreLiveUiLabelMatch(query, candidate.placeholder)
         : 0;
-      const contextScore = candidate.contextLabel
-        ? scoreLiveUiLabelMatch(query, `${candidate.label} ${candidate.contextLabel}`)
-        : 0;
-      let score = Math.max(labelScore, placeholderScore, contextScore);
+      let score = Math.max(labelScore, placeholderScore);
       if (score > 0 && preferredKinds?.includes(candidate.kind)) {
         score += 12;
       }
@@ -193,14 +182,6 @@ export function parseLiveUiCommand(
     };
   }
 
-  if (
-    /(?:ماذا|ايش|وش)\s+(?:يظهر|المعروض|الموجود)|(?:اعرض|اظهر)\s+(?:النتائج|المنتجات|المستشفيات|المنشآت|عناصر\s+الشاشة)|(?:لخص|صف)\s+(?:الشاشة|النتائج)|(?:ما\s+هي|ماهي)\s+(?:المنتجات|المستشفيات|المنشآت)\s+(?:الظاهرة|المعروضة)/i.test(
-      lower
-    )
-  ) {
-    return { operation: 'list_controls', autoDock: true };
-  }
-
   // 3. Scroll screen
   if (
     /^(?:انزل|مرر\s+(?:للاسفل|لاسفل|لتحت)|اسكرول\s+تحت|اطلع\s+(?:للاعلى|لاعلي|لفوق)|مرر\s+(?:للاعلى|لاعلي)|ارجع\s+(?:للاعلى|لفوق))(?:\s+|$)/i.test(
@@ -250,17 +231,18 @@ export function parseLiveUiCommand(
     };
   }
 
-  // 5b. Generic "ابحث عن <X>" when it targets a screen/tab directly like "ابحث عن وظيفة <q>" or "ابحث عن <product>" in live UI
+  // 5b. Scoped "ابحث عن <topic> في قسم/تبويب/بوابة <section>" -> navigate to section and search in live UI
+  // Leave bare product/service queries like "ابحث عن عسل سدر" to marketplace search & interactive Kanz Live cards.
   const genericSearchMatch = command.match(
     /^(?:ابحث|بحث|دوّر|دور)\s+(?:عن|على|في)\s+(.+)$/i
   );
-  if (genericSearchMatch) {
+  if (genericSearchMatch && resolveNavArea) {
     const rawQuery = genericSearchMatch[1].trim();
-    // Avoid hijacking "قريب مني على الخريطة" or healthcare/jobs specialized search tools unless screen-scoped
     if (!/قريب\s*مني|على\s*الخريط|بالخريط|خريطة|خريطه/i.test(lower)) {
-      // Check if user specified "ابحث عن <topic> في قسم <section>"
-      const inSectionMatch = rawQuery.match(/^(.+?)\s+في\s+(?:قسم\s+|تبويب\s+|بوابة\s+|بوابه\s+)?(.+)$/i);
-      if (inSectionMatch && resolveNavArea) {
+      const inSectionMatch = rawQuery.match(
+        /^(.+?)\s+في\s+(?:قسم\s+|تبويب\s+|بوابة\s+|بوابه\s+)?(.+)$/i
+      );
+      if (inSectionMatch) {
         const qPart = inSectionMatch[1].trim();
         const secPart = inSectionMatch[2].trim();
         const navResolved = resolveNavArea(secPart);
@@ -273,16 +255,6 @@ export function parseLiveUiCommand(
             autoDock: true,
           };
         }
-      }
-      // If query is not an existing healthcare/jobs structured tool trigger, allow live in-screen UI search
-      if (
-        !/مستشف|عياد|صيدلي|دكتور|طبيب|وظيف|وظائف|شواغر|شاغر/i.test(lower)
-      ) {
-        return {
-          operation: 'search',
-          searchQuery: rawQuery,
-          autoDock: true,
-        };
       }
     }
   }
@@ -318,12 +290,6 @@ function isElementVisible(el: HTMLElement): boolean {
   }
   const rect = el.getBoundingClientRect();
   return rect.width > 4 && rect.height > 4;
-}
-
-function isElementInViewport(el: HTMLElement): boolean {
-  if (typeof window === 'undefined') return false;
-  const rect = el.getBoundingClientRect();
-  return rect.bottom > 0 && rect.right > 0 && rect.top < window.innerHeight && rect.left < window.innerWidth;
 }
 
 function isInsideLiveAssistantUi(el: HTMLElement): boolean {
@@ -385,7 +351,6 @@ export function collectLiveInteractiveControls(): LiveUiControlDescriptor[] {
       el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
         ? el.placeholder?.trim() || undefined
         : undefined;
-    const contextLabel = el.closest<HTMLElement>('[data-kanz-live-entity]')?.dataset.kanzLiveName?.trim();
     if (!label && !placeholder) continue;
 
     let kind: LiveUiCandidate['kind'] = 'button';
@@ -410,7 +375,6 @@ export function collectLiveInteractiveControls(): LiveUiControlDescriptor[] {
       kind,
       label: label || placeholder || 'عنصر تفاعلي',
       placeholder,
-      contextLabel,
       element: el,
       rect: {
         left: rect.left,
@@ -422,53 +386,6 @@ export function collectLiveInteractiveControls(): LiveUiControlDescriptor[] {
   }
 
   return controls;
-}
-
-export function collectLiveVisibleEntities(limit = 6): LiveUiEntityDescriptor[] {
-  if (typeof document === 'undefined') return [];
-
-  return Array.from(document.querySelectorAll<HTMLElement>('[data-kanz-live-entity]'))
-    .filter((el) => !isInsideLiveAssistantUi(el) && isElementVisible(el) && isElementInViewport(el))
-    .map((el) => {
-      const actions = Array.from(el.querySelectorAll<HTMLElement>('button, a[href]'))
-        .filter((action) => !isInsideLiveAssistantUi(action) && isElementVisible(action))
-        .map(extractReadableElementLabel)
-        .filter(Boolean)
-        .filter((label, index, labels) => labels.indexOf(label) === index)
-        .slice(0, 3);
-
-      return {
-        kind: el.dataset.kanzLiveEntity || 'item',
-        label: el.dataset.kanzLiveName?.trim() || '',
-        summary: el.dataset.kanzLiveSummary?.trim() || '',
-        actions,
-      };
-    })
-    .filter((entity) => entity.label || entity.summary)
-    .slice(0, Math.max(0, limit));
-}
-
-export function formatLiveScreenSummary(
-  entities: LiveUiEntityDescriptor[],
-  controlLabels: string[] = []
-): string {
-  const entityLines = entities.slice(0, 5).map((entity, index) => {
-    const details = [entity.summary, entity.actions.length ? `خيارات: ${entity.actions.join('، ')}` : '']
-      .filter(Boolean)
-      .join('؛ ');
-    return `${index + 1}. ${entity.label || 'عنصر ظاهر'}${details ? ` — ${details}` : ''}`;
-  });
-  const uniqueControls = controlLabels.filter((label, index, labels) => label && labels.indexOf(label) === index).slice(0, 6);
-  const parts: string[] = [];
-  if (entityLines.length) {
-    parts.push(`العناصر والنتائج الظاهرة الآن:\n${entityLines.join('\n')}`);
-  }
-  if (uniqueControls.length) {
-    parts.push(`أزرار وعناصر تحكم متاحة: ${uniqueControls.join(' • ')}`);
-  }
-  return parts.length
-    ? `${parts.join('\n')}\nاذكر اسم العنصر أو أحد الخيارات لأتفاعل معه أو أفتح تفاصيله.`
-    : 'لم أجد بطاقات أو أزراراً ظاهرة قابلة للتعرّف في الشاشة الحالية.';
 }
 
 function setReactControlledInputValue(
@@ -532,7 +449,7 @@ export async function executeLiveUiDirectiveInDom(
 
   // Retry briefly if screen just transitioned via lazy mount
   if (controls.length === 0) {
-    await new Promise((r) => window.setTimeout(r, 260));
+    await new Promise((r) => window.setTimeout(r, 95));
     controls = collectLiveInteractiveControls();
   }
 
@@ -542,11 +459,13 @@ export async function executeLiveUiDirectiveInDom(
       .map((c) => c.label)
       .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
       .slice(0, 8);
-    const entities = collectLiveVisibleEntities();
     return {
       ok: true,
       availableLabels: buttonLabels,
-      actionSummaryAr: formatLiveScreenSummary(entities, buttonLabels),
+      actionSummaryAr:
+        buttonLabels.length > 0
+          ? `أهم الأزرار وعناصر التحكم الظاهرة الآن في هذه الشاشة: ${buttonLabels.join(' • ')}. قل «اضغط زر ...» أو «ابحث عن ...».`
+          : 'لا توجد أزرار ظاهرة حالياً في هذه الواجهة.',
     };
   }
 
@@ -566,8 +485,8 @@ export async function executeLiveUiDirectiveInDom(
       };
     }
 
-    target.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    await new Promise((r) => window.setTimeout(r, 120));
+    target.element.scrollIntoView({ behavior: 'auto', block: 'center' });
+    await new Promise((r) => window.setTimeout(r, 35));
     const rect = target.element.getBoundingClientRect();
     const spotRect = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
     options?.onSpotlight?.(
@@ -602,8 +521,8 @@ export async function executeLiveUiDirectiveInDom(
         actionSummaryAr: `لم أجد حقل إدخال مطابق لـ «${fieldLabel}» في هذه الشاشة.`,
       };
     }
-    picked.best.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    await new Promise((r) => window.setTimeout(r, 120));
+    picked.best.element.scrollIntoView({ behavior: 'auto', block: 'center' });
+    await new Promise((r) => window.setTimeout(r, 35));
     const rect = picked.best.element.getBoundingClientRect();
     const spotRect = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
     options?.onSpotlight?.(spotRect, `كنز لايف يكتب في: ${picked.best.label}`);
@@ -631,7 +550,7 @@ export async function executeLiveUiDirectiveInDom(
     let picked = pickBestUiCandidate(targetQuery, clickables, ['button', 'tab']);
 
     if (!picked.best && options?.waitMsBeforeSearch) {
-      await new Promise((r) => window.setTimeout(r, 250));
+      await new Promise((r) => window.setTimeout(r, 110));
       controls = collectLiveInteractiveControls();
       clickables = controls.filter(
         (c) => c.kind === 'button' || c.kind === 'tab' || c.kind === 'link'
@@ -654,8 +573,8 @@ export async function executeLiveUiDirectiveInDom(
       };
     }
 
-    picked.best.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    await new Promise((r) => window.setTimeout(r, 120));
+    picked.best.element.scrollIntoView({ behavior: 'auto', block: 'center' });
+    await new Promise((r) => window.setTimeout(r, 35));
     const rect = picked.best.element.getBoundingClientRect();
     const spotRect = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
     options?.onSpotlight?.(spotRect, `كنز لايف يضغط: ${picked.best.label}`);

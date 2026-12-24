@@ -312,6 +312,13 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                       src={card.image}
                       alt={card.label}
                       referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (!img.dataset.fbApplied) {
+                          img.dataset.fbApplied = '1';
+                          img.src = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
+                        }
+                      }}
                       className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                     />
                   )}

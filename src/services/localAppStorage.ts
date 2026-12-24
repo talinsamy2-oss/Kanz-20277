@@ -14,17 +14,23 @@ export const LOCAL_SNAPSHOT_KEYS = {
   jobListings: 'job_listings_v1',
 } as const;
 
-export function getAuthSessionToken(): string | null {
-  if (typeof window === 'undefined') return null;
+let inMemorySessionToken: string | null = null;
+
+export function setAuthSessionToken(token: string | null): void {
+  inMemorySessionToken = token && token.trim() ? token.trim() : null;
+  if (typeof window === 'undefined') return;
   try {
-    return (
-      window.sessionStorage.getItem(SESSION_TOKEN_KEY) ||
-      window.localStorage.getItem(SESSION_TOKEN_KEY) ||
-      window.localStorage.getItem(LEGACY_SESSION_TOKEN_KEY)
-    );
+    window.localStorage.removeItem(SESSION_TOKEN_KEY);
+    window.localStorage.removeItem(LEGACY_SESSION_TOKEN_KEY);
+    window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+    window.sessionStorage.removeItem(LEGACY_SESSION_TOKEN_KEY);
   } catch {
-    return null;
+    // Ignore storage access errors
   }
+}
+
+export function getAuthSessionToken(): string | null {
+  return inMemorySessionToken;
 }
 
 export function getAuthBearerHeaders(extra?: Record<string, string>): Record<string, string> {

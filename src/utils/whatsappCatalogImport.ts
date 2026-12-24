@@ -1,5 +1,5 @@
 import type { BusinessOffer, ProductItem, StoreVendor } from '../types/platform';
-import { extractYouTubeEmbedUrl } from './imageHelpers';
+import { isSupportedSocialVideoUrl } from './imageHelpers';
 
 export interface WhatsAppCatalogDraft {
   title: string;
@@ -453,7 +453,7 @@ function extractMediaUrlsFromText(text: string): {
     try {
       const parsed = new URL(url);
       if (parsed.protocol !== 'https:') continue;
-      if (extractYouTubeEmbedUrl(url) || VIDEO_EXT_REGEX.test(parsed.pathname)) {
+      if (isSupportedSocialVideoUrl(url) || VIDEO_EXT_REGEX.test(parsed.pathname)) {
         if (!videoUrls.includes(url)) videoUrls.push(url);
       } else if (IMAGE_EXT_REGEX.test(parsed.pathname)) {
         if (!imageUrls.includes(url)) imageUrls.push(url);

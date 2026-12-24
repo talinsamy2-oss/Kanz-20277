@@ -224,13 +224,17 @@ export default defineConfig(({ command }) => {
       },
     },
     server: {
-      hmr: process.env.DISABLE_HMR === 'true' ? false : true,
+      hmr:
+        process.env.DISABLE_HMR === 'true' || Boolean(process.env.K_SERVICE)
+          ? false
+          : true,
       watch:
-        process.env.DISABLE_HMR === 'true'
+        process.env.DISABLE_HMR === 'true' || Boolean(process.env.K_SERVICE)
           ? null
           : {
               usePolling: true,
               interval: 300,
+              ignored: ['**/data/**', '**/.playwright-cli/**', '**/dist/**', '**/backups/**'],
             },
     },
   };

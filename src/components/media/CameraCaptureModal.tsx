@@ -320,7 +320,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
               <p className="text-[11px] text-[#6B7280] flex items-center gap-1.5">
                 <Upload className="w-3.5 h-3.5 shrink-0" />
                 <span>
-                  يتم ضغط الصورة تلقائياً بجودة عالية لسرعة الحفظ، ويمكنك إرسالها فوراً لاستوديو الذكاء الاصطناعي لتجميل الخلفية.
+                  يتم ضغط الصورة تلقائياً بجودة عالية لسرعة الرفع والحفظ في بطاقة الصنف.
                 </span>
               </p>
             </>

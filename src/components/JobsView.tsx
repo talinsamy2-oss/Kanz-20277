@@ -149,6 +149,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
   const [renewFeatured, setRenewFeatured] = useState(false);
   const [renewBusy, setRenewBusy] = useState(false);
   const [renewError, setRenewError] = useState<string | null>(null);
+  const [brokenLogoIds, setBrokenLogoIds] = useState<Record<string, boolean>>({});
 
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'staff';
 
@@ -576,7 +577,13 @@ export const JobsView: React.FC<JobsViewProps> = ({
     }
     return (
       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0E7C5B] tabular-nums">
-        {d} يوم متبقي
+        {d === 1
+          ? 'متبقي يوم واحد'
+          : d === 2
+            ? 'متبقي يومان'
+            : d >= 3 && d <= 10
+              ? `متبقي ${d} أيام`
+              : `متبقي ${d} يوماً`}
       </span>
     );
   };
@@ -604,7 +611,13 @@ export const JobsView: React.FC<JobsViewProps> = ({
           <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-semibold tabular-nums">
             <span className="inline-flex items-center gap-1.5 text-emerald-300">
               <span className="w-2 h-2 rounded-full bg-emerald-400" />
-              {kpiStats.active} وظيفة نشطة
+              {kpiStats.active === 1
+                ? 'وظيفة نشطة واحدة'
+                : kpiStats.active === 2
+                  ? 'وظيفتان نشطتان'
+                  : kpiStats.active >= 3 && kpiStats.active <= 10
+                    ? `${kpiStats.active} وظائف نشطة`
+                    : `${kpiStats.active} وظيفة نشطة`}
             </span>
             <span className="inline-flex items-center gap-1.5 text-amber-300">
               <Clock className="w-3.5 h-3.5" />
@@ -859,11 +872,18 @@ export const JobsView: React.FC<JobsViewProps> = ({
                       {/* Title & Company */}
                       <div className="lg:col-span-4 flex items-start gap-3 min-w-0">
                         <div className="w-11 h-11 rounded-lg border border-[#E2DFD7] bg-[#F5F2EB] overflow-hidden shrink-0 flex items-center justify-center">
-                          {job.companyLogo ? (
+                          {job.companyLogo && !brokenLogoIds[job.id] ? (
                             <img
                               src={job.companyLogo}
                               alt={job.companyName}
                               loading="lazy"
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setBrokenLogoIds((prev) => ({
+                                  ...prev,
+                                  [job.id]: true,
+                                }))
+                              }
                               className="w-full h-full object-cover"
                             />
                           ) : (

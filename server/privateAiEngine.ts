@@ -243,69 +243,6 @@ export async function invokePrivateAiChat(params: {
   };
 }
 
-export async function invokePrivateAiMediaImage(params: {
-  state: EffectivePrivateAiState;
-  prompt: string;
-  aspectRatio: string;
-}): Promise<{ bytes: Buffer; mimeType: string; model: string }> {
-  const { publicConfig, resolvedApiKey } = params.state;
-  const targetUrl = assertSafeOutboundUrl(
-    publicConfig.baseUrl,
-    publicConfig.imageEndpointPath || '/v1/images/generations'
-  );
-
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'aistudio-build',
-  };
-  if (resolvedApiKey) {
-    headers.Authorization = `Bearer ${resolvedApiKey}`;
-  }
-
-  const upstream = await fetch(targetUrl, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      model: publicConfig.modelId,
-      prompt: params.prompt,
-      aspect_ratio: params.aspectRatio,
-      response_format: 'b64_json',
-    }),
-    signal: AbortSignal.timeout(publicConfig.timeoutMs),
-  });
-
-  const data = (await upstream.json().catch(() => ({}))) as {
-    error?: { message?: string } | string;
-    data?: Array<{ b64_json?: string; mime_type?: string }>;
-    imageBase64?: string;
-    mimeType?: string;
-  };
-
-  if (!upstream.ok) {
-    const errDetail =
-      typeof data.error === 'string'
-        ? data.error
-        : data.error?.message || `HTTP ${upstream.status}`;
-    throw new Error(`خطأ من خادم توليد الصور الخاص: ${errDetail}`);
-  }
-
-  const b64 = data.data?.[0]?.b64_json || data.imageBase64 || '';
-  if (!b64) {
-    throw new Error('لم يُرجع خادم النموذج الخاص بيانات صورة base64 صالحة.');
-  }
-
-  const bytes = Buffer.from(b64, 'base64');
-  if (bytes.length < 128) {
-    throw new Error('بيانات الصورة المستلمة من النموذج الخاص غير مكتملة.');
-  }
-
-  return {
-    bytes,
-    mimeType: data.data?.[0]?.mime_type || data.mimeType || 'image/png',
-    model: publicConfig.modelId,
-  };
-}
-
 export async function probePrivateAiModelConnection(
   state: EffectivePrivateAiState
 ): Promise<{

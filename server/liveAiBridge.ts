@@ -1,4 +1,4 @@
-import { GoogleGenAI, Modality, Type, type FunctionDeclaration } from '@google/genai';
+import { GoogleGenAI, Modality, ThinkingLevel, Type, type FunctionDeclaration } from '@google/genai';
 import type express from 'express';
 import type http from 'http';
 import type { Duplex } from 'stream';
@@ -98,11 +98,30 @@ export const LIVE_GEMINI_MODEL = 'gemini-4-live';
 
 // Module-scope GoogleGenAI Live client explicitly pinned to v1beta
 // as required by @google/genai >= 3.x for BidiGenerateContent.
+const INITIAL_LIVE_API_KEY = process.env.GEMINI_API_KEY?.trim() || '';
 export const liveAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY?.trim() || '',
+  apiKey: INITIAL_LIVE_API_KEY,
   apiVersion: 'v1beta',
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
 });
+
+let cachedLiveAiOverride: { key: string; client: GoogleGenAI } | null = null;
+export function getLiveAiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
+  if (!apiKey) return null;
+  if (apiKey === INITIAL_LIVE_API_KEY) return liveAi;
+  if (!cachedLiveAiOverride || cachedLiveAiOverride.key !== apiKey) {
+    cachedLiveAiOverride = {
+      key: apiKey,
+      client: new GoogleGenAI({
+        apiKey,
+        apiVersion: 'v1beta',
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      }),
+    };
+  }
+  return cachedLiveAiOverride.client;
+}
 
 export function hasGeminiLiveKey(): boolean {
   return Boolean(process.env.GEMINI_API_KEY?.trim());
@@ -148,7 +167,7 @@ export interface LiveAiBridgeDeps {
   }>;
 }
 
-export const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
+const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'search_marketplace',
     description:
@@ -180,6 +199,27 @@ export const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
     },
   },
   {
+    name: 'confirm_purchase',
+    description:
+      'تأكيد وإتمام طلب الشراء فعلياً وحجز المبلغ وإصدار رمز التسليم (deliveryPin) بعد موافقة العميل الصريحة.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        storeId: { type: Type.STRING },
+        productId: { type: Type.STRING },
+        quantity: { type: Type.NUMBER },
+        dropoffGovernorate: { type: Type.STRING },
+        dropoffDistrict: { type: Type.STRING },
+        dropoffAddress: { type: Type.STRING },
+        paymentMethod: { type: Type.STRING, description: 'cod | jaib | onecash | floosak | jawali | kuraimi' },
+        paymentReference: { type: Type.STRING, description: 'رقم الحوالة الحقيقي إذا كان الدفع عبر محفظة خارجية' },
+        payFromWallet: { type: Type.BOOLEAN, description: 'true للدفع المباشر من محفظة المنصة' },
+        currencyCode: { type: Type.STRING },
+      },
+      required: ['productId'],
+    },
+  },
+  {
     name: 'prepare_craft_draft',
     description: 'تجهيز مسودة حجز فني صيانة أو معاينة مهنية قبل إرسال الطلب.',
     parameters: {
@@ -195,6 +235,23 @@ export const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         urgency: { type: Type.STRING, description: 'normal | urgent | emergency' },
         currencyCode: { type: Type.STRING },
       },
+    },
+  },
+  {
+    name: 'confirm_craft_booking',
+    description: 'إتمام وتأكيد حجز خدمة الصيانة / المعاينة المهنية بعد موافقة العميل.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        storeId: { type: Type.STRING },
+        problemTitle: { type: Type.STRING },
+        problemDescription: { type: Type.STRING },
+        governorate: { type: Type.STRING },
+        district: { type: Type.STRING },
+        address: { type: Type.STRING },
+        urgency: { type: Type.STRING },
+      },
+      required: ['storeId', 'problemTitle'],
     },
   },
   {
@@ -214,6 +271,33 @@ export const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         dropoffAddress: { type: Type.STRING },
         currencyCode: { type: Type.STRING },
       },
+    },
+  },
+  {
+    name: 'confirm_transport_booking',
+    description: 'إتمام حجز النقل المباشر وإصدار كود التتبع TR-XXXX بعد تأكيد العميل.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        cargoTitle: { type: Type.STRING },
+        cargoDescription: { type: Type.STRING },
+        vehicleType: { type: Type.STRING },
+        transportType: { type: Type.STRING },
+        pickupGovernorate: { type: Type.STRING },
+        pickupDistrict: { type: Type.STRING },
+        pickupAddress: { type: Type.STRING },
+        dropoffGovernorate: { type: Type.STRING },
+        dropoffDistrict: { type: Type.STRING },
+        dropoffAddress: { type: Type.STRING },
+        recipientName: { type: Type.STRING },
+        recipientPhone: { type: Type.STRING },
+        customerBudgetYer: { type: Type.NUMBER },
+        paymentMethod: { type: Type.STRING },
+        paymentReference: { type: Type.STRING },
+        payFromWallet: { type: Type.BOOLEAN },
+        currencyCode: { type: Type.STRING },
+      },
+      required: ['cargoTitle'],
     },
   },
   {
@@ -436,6 +520,17 @@ export const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
       required: ['operation'],
     },
   },
+  {
+    name: 'find_nearby_places',
+    description:
+      'البحث عن أقرب المتاجر والمستشفيات والعيادات والمهنيين المتاحين حول المستخدم أو في محافظته.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: { type: Type.STRING, description: 'نوع المكان أو التخصص المطلوب مثل مستشفى أو عسل أو كهربائي' },
+      },
+    },
+  },
 ];
 
 interface LiveToolResult {
@@ -505,9 +600,10 @@ function findMatchingProducts(db: PlatformDatabase, query: string, limit = 5) {
     .split(/\s+/)
     .filter((t) => t.length >= 2 && !stopWords.has(t) && !/^\d+$/.test(t));
 
+  const storeById = new Map(db.stores.map((s) => [s.id, s]));
   const scored = db.products
     .map((p) => {
-      const store = db.stores.find((s) => s.id === p.storeId);
+      const store = storeById.get(p.storeId);
       if (!store || !store.isOpen) return null;
       const hay = normalizeArabicMatchText(`${p.title} ${p.description} ${p.category} ${store.name}`);
       let score = 0;
@@ -522,7 +618,10 @@ function findMatchingProducts(db: PlatformDatabase, query: string, limit = 5) {
     .sort((a, b) => b.score - a.score);
 
   const matched = tokens.length > 0 ? scored.filter((s) => s.score >= 3) : scored;
-  return (matched.length > 0 ? matched : scored).slice(0, limit);
+  if (tokens.length > 0 && matched.length === 0) {
+    return [];
+  }
+  return matched.slice(0, limit);
 }
 
 function findMatchingCraftStore(db: PlatformDatabase, query: string, storeId?: string) {
@@ -531,10 +630,11 @@ function findMatchingCraftStore(db: PlatformDatabase, query: string, storeId?: s
     if (exact) return exact;
   }
   const craftStores = db.stores.filter((s) => s.isOpen && s.vendorType === 'craftsman');
+  if (craftStores.length === 0) return null;
   const norm = normalizeArabicMatchText(query);
   const tokens = norm.split(/\s+/).filter((t) => t.length >= 2);
-  let best = craftStores[0] || null;
-  let bestScore = -1;
+  let best: (typeof craftStores)[number] | null = null;
+  let bestScore = 0;
   for (const st of craftStores) {
     const hay = normalizeArabicMatchText(`${st.name} ${st.category} ${st.subCategory || ''} ${st.description}`);
     let score = 0;
@@ -546,7 +646,58 @@ function findMatchingCraftStore(db: PlatformDatabase, query: string, storeId?: s
       best = st;
     }
   }
-  return best;
+  if (best && bestScore > 0) return best;
+  const isGenericCraftRequest =
+    tokens.length === 0 || /فني|صيانه|معاينه|مهني|اصلاح|تصليح|عطل/i.test(norm);
+  return isGenericCraftRequest ? craftStores[0] : null;
+}
+
+type CommunitySnapshotData = {
+  facilities: HealthcareFacility[];
+  jobs: JobListing[];
+};
+
+const COMMUNITY_SNAPSHOT_TTL_MS = 6_000;
+const communitySnapshotCacheByDb = new WeakMap<
+  PlatformDatabase,
+  {
+    data: CommunitySnapshotData;
+    expiresAt: number;
+    inFlight?: Promise<CommunitySnapshotData>;
+  }
+>();
+
+async function getCachedCommunitySnapshot(
+  deps: LiveAiBridgeDeps
+): Promise<CommunitySnapshotData> {
+  if (!deps.getCommunitySnapshot) {
+    return { facilities: [], jobs: [] };
+  }
+  const now = Date.now();
+  const cached = communitySnapshotCacheByDb.get(deps.db);
+  if (cached && now < cached.expiresAt) {
+    return cached.data;
+  }
+  if (cached?.inFlight) {
+    return cached.inFlight;
+  }
+  const loadPromise = deps
+    .getCommunitySnapshot()
+    .then((data) => {
+      communitySnapshotCacheByDb.set(deps.db, {
+        data,
+        expiresAt: Date.now() + COMMUNITY_SNAPSHOT_TTL_MS,
+      });
+      return data;
+    })
+    .catch(() => ({ facilities: [], jobs: [] }));
+
+  communitySnapshotCacheByDb.set(deps.db, {
+    data: cached?.data || { facilities: [], jobs: [] },
+    expiresAt: cached?.expiresAt || 0,
+    inFlight: loadPromise,
+  });
+  return loadPromise;
 }
 
 export async function executeLiveAction(
@@ -764,11 +915,94 @@ export async function executeLiveAction(
         };
       }
     }
-    return executeLiveAction(deps, actor, 'prepare_purchase_draft', {
-      query: command,
-      quantity: intent.quantity,
-      currencyCode: activeCurrency,
+    if (intent.kind === 'purchase') {
+      return executeLiveAction(deps, actor, 'prepare_purchase_draft', {
+        query: command,
+        quantity: intent.quantity,
+        currencyCode: activeCurrency,
+      });
+    }
+
+    // Fast greeting / capability / conversational routing (never creates bogus drafts)
+    const normUnknown = normalizeArabicMatchText(command);
+    const firstName = actor.name.split(' ')[0] || 'عزيزي';
+    if (
+      /^(?:اهلا|أهلا|مرحبا|هلا|السلام عليكم|وعليكم السلام|صباح الخير|مساء الخير|كيف حالك|كيفك|شلونك|اخبارك|من انت|وش تسوي|ايش تسوي|تقدر تساعدني|ساعدني|شكرا|يعطيك العافيه|تسلم|مشكور)/i.test(
+        normUnknown
+      ) &&
+      normUnknown.length <= 65
+    ) {
+      return {
+        ok: true,
+        reply: `أهلاً بك يا ${firstName}! أنا كنز لايف، جاهز لخدمتك فوراً: قل لي مثلاً «ابحث عن عسل سدر»، «وش الجديد؟»، «احجز لي فني صيانة»، أو «افتح سوق الحراج».`,
+      };
+    }
+
+    // Check Sovereign NLP knowledge/catalog before optional cloud conversational answer
+    const { persona, dialect } = resolveActiveAiPersona(
+      db.config?.aiAssistantSettings,
+      typeof payload.personaId === 'string' ? payload.personaId : undefined
+    );
+    const snapshot = deps.getCommunitySnapshot
+      ? await getCachedCommunitySnapshot(deps)
+      : undefined;
+    const sovRes = runSovereignLocalAssistant({
+      db,
+      actor,
+      interfaceDomain: 'storefront',
+      mode: 'customer_chat',
+      prompt: command,
+      dialect,
+      personaName: persona.name,
+      matchAllDomains: true,
+      communitySnapshot: snapshot,
     });
+    if ((sovRes.confidencePercent ?? 0) >= 50 && sovRes.reply) {
+      return {
+        ok: true,
+        reply: sovRes.reply,
+      };
+    }
+
+    const aiClient = getLiveAiClient();
+    if (aiClient) {
+      let timerId: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const llmRes = await Promise.race([
+          aiClient.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: `أنت (${persona.name}) مساعد «كنز لايف» في منصة كنز اليمن. دور المستخدم: ${actor.role}.\nأجب باختصار شديد (جملتان كحد أقصى) وبوضوح عن سؤال المستخدم دون اختلاق أسعار أو إنشاء طلبات:\n${command}`,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              maxOutputTokens: 160,
+              temperature: 0.3,
+            },
+          }),
+          new Promise<never>((_, reject) => {
+            timerId = setTimeout(() => reject(new Error('LIVE_TEXT_TIMEOUT')), 3000);
+          }),
+        ]).finally(() => {
+          if (timerId) clearTimeout(timerId);
+        });
+        const textReply = sanitizePlainText(llmRes.text || '', 380);
+        if (textReply.length >= 6) {
+          return {
+            ok: true,
+            reply: textReply,
+          };
+        }
+      } catch {
+        // Fall through cleanly to local clarification reply
+      }
+    }
+
+    return {
+      ok: true,
+      reply:
+        (sovRes.confidencePercent ?? 0) >= 40 && sovRes.reply
+          ? sovRes.reply
+          : `لم أفهم قصدك بدقة في «${command.slice(0, 48)}». يمكنك قول: «ابحث عن عسل سدر»، «تتبع طلبي»، «وش الجديد؟»، أو «احجز فني تكييف».`,
+    };
   }
 
   // 1. Search marketplace
@@ -801,17 +1035,26 @@ export async function executeLiveAction(
     const query = sanitizePlainText(String(payload.query || ''), 200);
     const qty = Math.min(99, Math.max(1, Math.round(Number(payload.quantity || 1))));
 
+    if (!productId && !query) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'يرجى تحديد اسم المنتج المطلوب شراؤه.',
+        reply: 'ما المنتج الذي ترغب في شرائه؟ قل مثلاً: «أريد شراء عسل سدر».',
+      };
+    }
+
     let product = productId ? db.products.find((p) => p.id === productId) : undefined;
     const initStoreId = product ? product.storeId : '';
     let store = initStoreId ? db.stores.find((s) => s.id === initStoreId) : undefined;
     if (!product || !store) {
-      const hit = findMatchingProducts(db, query || 'عسل', 1)[0];
+      const hit = findMatchingProducts(db, query, 1)[0];
       if (!hit) {
         return {
           ok: false,
           statusCode: 404,
           error: 'لم أتمكن من العثور على منتج متاح مطابق لطلبك.',
-          reply: 'لم أجد هذا المنتج متوفراً الآن، يمكنك كتابة أو قول اسم منتج آخر مثل عسل سدر أو بن حرازي.',
+          reply: 'لم أجد هذا المنتج متوفراً الآن، يمكنك قول اسم منتج متاح مثل عسل سدر أو بن حرازي، أو طلب استعراض المنتجات.',
         };
       }
       product = hit.product;
@@ -2002,7 +2245,10 @@ export async function executeLiveAction(
     const scope = String(payload.scope || 'all');
     const query = sanitizePlainText(String(payload.query || ''), 200);
     const cleanedQuery = query
-      .replace(/^(استعرض|اعرض|وريني|ورني|تصفح|شوف|ابحث عن|بحث عن|وش المتوفر|ما المتوفر|قائمة|قائمه|لي)\s+/gi, '')
+      .replace(
+        /^(استعرض|اعرض|وريني|ورني|تصفح|شوف|ابحث لي عن|ابحث عن|بحث عن|دور على|دوّر على|وش المتوفر|ما المتوفر|وش عندكم|عندكم|هل يوجد|قائمة|قائمه|لي)\s+/gi,
+        ''
+      )
       .replace(/(?:^|\s)(?:و)?(?:ال)?(?:متاجر|منتجات|محلات|خدمات|فنيين|مهنيين|عقارات|حراج|المتاحه|المتاح|المتوفره|المتوفر)(?=$|\s|[،.؟!])/gi, ' ')
       .replace(/(?:^|\s)و(?=$|\s)/g, ' ')
       .trim();
@@ -2029,15 +2275,18 @@ export async function executeLiveAction(
 
     if (scope === 'all' || scope === 'store' || scope === 'craftsman') {
       const normQ = normalizeArabicMatchText(cleanedQuery);
-      const filteredStores = db.stores
+      const qTokens = normQ.split(/\s+/).filter((t) => t.length >= 2);
+      const baseStores = db.stores
         .filter((s) => s.isOpen)
-        .filter((s) => (scope === 'craftsman' ? s.vendorType === 'craftsman' : scope === 'store' ? s.vendorType === 'store' : true))
-        .filter((s) => !normQ || normalizeArabicMatchText(`${s.name} ${s.category} ${s.subCategory || ''} ${s.governorate}`).includes(normQ));
+        .filter((s) => (scope === 'craftsman' ? s.vendorType === 'craftsman' : scope === 'store' ? s.vendorType === 'store' : true));
+      const filteredStores = qTokens.length > 0
+        ? baseStores.filter((s) => {
+            const hay = normalizeArabicMatchText(`${s.name} ${s.category} ${s.subCategory || ''} ${s.governorate}`);
+            return qTokens.some((t) => hay.includes(t));
+          })
+        : baseStores;
 
-      const stores = (filteredStores.length > 0 || !normQ
-        ? filteredStores
-        : db.stores.filter((s) => s.isOpen && (scope === 'craftsman' ? s.vendorType === 'craftsman' : true))
-      ).slice(0, scope === 'all' ? 3 : 6);
+      const stores = (qTokens.length === 0 ? baseStores : filteredStores).slice(0, scope === 'all' ? 3 : 6);
 
       for (const st of stores) {
         const isCraft = st.vendorType === 'craftsman';
@@ -2133,12 +2382,19 @@ export async function executeLiveAction(
         );
 
       if (!quote) {
-        return executeLiveAction(deps, actor, 'prepare_craft_draft', {
-          query: schedText || 'معاينة صيانة منزلية',
-          preferredDate,
-          preferredSlot,
-          currencyCode: activeCurrency,
-        });
+        const normSched = normalizeArabicMatchText(schedText);
+        if (/فني|صيان|كهرب|سباك|تكييف|معاين|عطل|اصلاح/i.test(normSched)) {
+          return executeLiveAction(deps, actor, 'prepare_craft_draft', {
+            query: schedText,
+            preferredDate,
+            preferredSlot,
+            currencyCode: activeCurrency,
+          });
+        }
+        return {
+          ok: true,
+          reply: 'لا يوجد لديك طلب صيانة نشط لتحديد موعده حالياً. يمكنك قول: «احجز فني تكييف بكرة الساعة 2:30 العصر» لإنشاء طلب جديد.',
+        };
       }
 
       quote.preferredDate = preferredDate;
@@ -2531,9 +2787,7 @@ export async function executeLiveAction(
     const query = sanitizePlainText(String(payload.query || ''), 160);
     const norm = normalizeArabicMatchText(query);
     const tokens = norm.split(/\s+/).filter((t) => t.length >= 2);
-    const snapshot = deps.getCommunitySnapshot
-      ? await deps.getCommunitySnapshot().catch(() => ({ facilities: [], jobs: [] }))
-      : { facilities: [], jobs: [] };
+    const snapshot = await getCachedCommunitySnapshot(deps);
 
     const scored = snapshot.facilities
       .map((f) => {
@@ -2579,9 +2833,7 @@ export async function executeLiveAction(
     const query = sanitizePlainText(String(payload.query || ''), 160);
     const norm = normalizeArabicMatchText(query);
     const tokens = norm.split(/\s+/).filter((t) => t.length >= 2);
-    const snapshot = deps.getCommunitySnapshot
-      ? await deps.getCommunitySnapshot().catch(() => ({ facilities: [], jobs: [] }))
-      : { facilities: [], jobs: [] };
+    const snapshot = await getCachedCommunitySnapshot(deps);
 
     const nowMs = Date.now();
     const activeJobs = snapshot.jobs.filter((j) => {
@@ -2630,9 +2882,7 @@ export async function executeLiveAction(
   if (action === 'find_nearby_places') {
     const query = sanitizePlainText(String(payload.query || ''), 120);
     const norm = normalizeArabicMatchText(query);
-    const snapshot = deps.getCommunitySnapshot
-      ? await deps.getCommunitySnapshot().catch(() => ({ facilities: [], jobs: [] }))
-      : { facilities: [], jobs: [] };
+    const snapshot = await getCachedCommunitySnapshot(deps);
 
     const items: LiveBrowseItem[] = [];
     const wantHealth = /مستشف|عياد|صيدلي|طبي|صحي/i.test(norm);
@@ -2693,7 +2943,7 @@ export async function executeLiveAction(
       typeof payload.personaId === 'string' ? payload.personaId : undefined
     );
     const snapshot = deps.getCommunitySnapshot
-      ? await deps.getCommunitySnapshot().catch(() => ({ facilities: [], jobs: [] }))
+      ? await getCachedCommunitySnapshot(deps)
       : undefined;
     const sovRes = runSovereignLocalAssistant({
       db,
@@ -2737,9 +2987,7 @@ export async function executeLiveAction(
     const pendingHarajReports = (db.harajReports || []).filter((r) => r.status === 'open').length;
     const gapsCount = listSovereignKnowledgeGaps().length;
     const devNotesSummary = getDevNotesSummary();
-    const communitySnapshot = deps.getCommunitySnapshot
-      ? await deps.getCommunitySnapshot().catch(() => ({ facilities: [], jobs: [] }))
-      : { facilities: [], jobs: [] };
+    const communitySnapshot = await getCachedCommunitySnapshot(deps);
 
     const items: LiveBrowseItem[] = [
       {
@@ -3112,12 +3360,15 @@ export function registerLiveAiRoutes(deps: LiveAiBridgeDeps) {
             },
             {
               type: 'text',
-              text: 'فرّغ الكلام المنطوق في هذا التسجيل الصوتي باللغة العربية بدقة كما نُطق بدون شرح إضافي.',
+              text: 'فرّغ الكلام العربي المنطوق بدقة وبشكل مختصر ومباشر بدون شرح.',
             },
           ],
+          generation_config: {
+            thinking_level: 'minimal',
+          },
           store: false,
         } as Parameters<typeof audioAi.interactions.create>[0],
-        { timeout: 15_000 }
+        { timeout: 10_000 }
       );
       const interactionObj = interaction as {
         output_text?: string;
@@ -3148,45 +3399,30 @@ export function registerLiveAiRoutes(deps: LiveAiBridgeDeps) {
 function buildLiveSystemInstruction(
   deps: LiveAiBridgeDeps,
   user: PlatformUser,
-  requestedPersonaId?: string
+  requestedPersonaId?: string,
+  preRepairedSettings?: ReturnType<typeof repairAndUpgradeAiAssistantSettings>['settings']
 ): string {
-  const repairedSettings = repairAndUpgradeAiAssistantSettings(
-    deps.db.config.aiAssistantSettings
-  ).settings;
+  const repairedSettings =
+    preRepairedSettings ||
+    repairAndUpgradeAiAssistantSettings(deps.db.config.aiAssistantSettings).settings;
   const { persona, dialect } = resolveActiveAiPersona(repairedSettings, requestedPersonaId);
   const dialectInfo = YEMENI_DIALECT_LABELS[dialect];
   const sampleCatalog = deps.db.products
-    .slice(0, 12)
-    .map((p) => `${p.id}:${p.title} (${p.price} YER)`)
-    .join('، ');
-  const activeTrainedCount = (deps.db.sovereignTrainingEntries || []).filter(
-    (e) => e.active
-  ).length;
-  const personasRoster = repairedSettings.personas
-    .map((p) => `${p.name} [${YEMENI_DIALECT_LABELS[p.dialect]?.labelAr || p.dialect}]`)
+    .slice(0, 8)
+    .map((p) => `${p.id}:${p.title}(${p.price})`)
     .join('، ');
 
   const adminGuidance =
     user.role === 'admin' || user.role === 'staff' || hasPermission(user, 'admin_dashboard')
-      ? `8. مهام مدير النظام ولوحة التحكم: عند طلب ملخص الإدارة أو الموافقات أو النزاعات أو فجوات المعرفة استدعِ get_admin_live_overview. يمكنك فتح أي تبويب إداري مباشر عبر navigate_platform_section مع section="admin" و adminTab المناسب (overview, live_ops, moderation, community_hub, ai_voice, ai_libraries, commissions, categories, catalog, finance, reconciliation, engagement, disputes, payment_methods, accounts, locations, security, database, dev_notes).
-9. ملاحظات التطوير: عند طلب تسجيل أو مراجعة أو تحديث حالة ملاحظة تطوير استدعِ record_dev_note أو list_dev_notes أو update_dev_note_status.`
-      : `8. صلاحيات المستخدم (${user.role}): التزم بصلاحيات هذا الدور فقط ولا تنفّذ أو تفتح تبويبات الإدارة إلا إذا كان يملك الصلاحية. يمكنك تسجيل ملاحظة أو اقتراح تطوير للمدير عبر record_dev_note.`;
+      ? `الإدارة: استدعِ get_admin_live_overview للملخص، و navigate_platform_section لفتح section="admin" مع adminTab المناسب، و record_dev_note/list_dev_notes/update_dev_note_status لملاحظات التطوير.`
+      : `الصلاحيات (${user.role}): التزم بصلاحيات الدور فقط ولا تفتح تبويبات الإدارة بدون صلاحية. يمكنك تسجيل ملاحظة عبر record_dev_note.`;
 
   return [
-    `أنت (${persona.name}) — ${persona.roleTitle} في وضع المساعد الصوتي المباشر (لايف) لمنصة كنز اليمن، بأسلوب يشبه Gemini Live والمساعد التنفيذي الذكي.`,
-    `دور المستخدم الحالي: ${user.role}.`,
-    `عند بداية الجلسة، رحّب بالمستخدم (${user.name.split(' ')[0]}) فوراً بجملة ترحيبية دافئة ومختصرة بلهجة ${dialectInfo.labelAr} واسأله مباشرة: "أهلاً بك، بماذا أساعدك اليوم؟"`,
-    `تدعم تنفيذ كافة المهام التالية صوتياً خطوة بخطوة بحسب صلاحيات المستخدم:`,
-    `1. ملخص المستجدات اليومي (عند قول "في شي جديد؟" أو "وش الجديد؟"): استدعِ get_daily_briefing.`,
-    `2. الاستعراض البصري للمنتجات والمتاجر والفنيين والحراج والعقارات: استدعِ browse_marketplace أو search_marketplace.`,
-    `3. المستشفيات والعيادات والوظائف الشاغرة: استدعِ search_healthcare_facilities أو search_jobs.`,
-    `4. الأسئلة المعرفية وسياسات المنصة وتحويل العملات والحسابات الرياضية: استدعِ ask_sovereign_knowledge.`,
-    `5. الشراء والحجز والنقل المباشر: جهّز المسودة (prepare_purchase_draft / prepare_craft_draft / prepare_transport_draft) واشرح تفاصيلها. لا تنفّذ الإتمام بنفسك؛ ينتظر الخادم موافقة المستخدم عبر زر التأكيد الظاهر في الواجهة.`,
-    `6. جدولة المواعيد والموافقات والتسعير وإرسال تذكير الدفع: استدعِ schedule_appointment أو accept_craft_quote أو send_craft_quote أو advance_merchant_order أو accept_driver_job أو send_payment_reminder.`,
-    `7. المتابعة والانتقال والعمل المباشر داخل الشاشات الحية: استدعِ check_live_status أو navigate_platform_section أو interact_with_live_ui للبحث داخل أي شاشة حية، ضغط الأزرار والتبويبات الظاهرة أمام المستخدم، تعبئة الحقول، التمرير، أو استعراض الأزرار المتاحة (بينما تبقى نافذة كنز لايف عائمة دون إغلاق).`,
+    `أنت (${persona.name}) — ${persona.roleTitle} في كنز لايف (منصة كنز اليمن). دور المستخدم: ${user.role}. اللهجة: ${dialectInfo.labelAr}.`,
+    `السرعة والأسلوب: أجب فوراً بوضوح واختصار شديد (جملة أو جملتان) ونفّذ الأدوات مباشرة دون إطالة أو مقدمات مكررة.`,
+    `الأدوات: get_daily_briefing للمستجدات، browse_marketplace/search_marketplace للعروض، search_healthcare_facilities/search_jobs للصحة والوظائف، ask_sovereign_knowledge للسياسات والصرف والحسابات، prepare_* ثم confirm_* للشراء والحجز والنقل، schedule_appointment/accept_craft_quote/send_craft_quote/advance_merchant_order/accept_driver_job/send_payment_reminder للإجراءات السريعة، check_live_status/navigate_platform_section/interact_with_live_ui للتنقل والتفاعل الحي في الواجهة.`,
     adminGuidance,
-    `السياق السيادي المتزامن: ${activeTrainedCount} قاعدة معرفية نشطة، ${deps.db.stores.length} متاجر عبر 22 محافظة، والشخصيات الصوتية المعتمدة (${repairedSettings.personas.length}): ${personasRoster}.`,
-    `بعض المنتجات المتوفرة حالياً: ${sampleCatalog}.`,
+    `عيّنة سريعة: ${sampleCatalog}.`,
   ].join('\n');
 }
 
@@ -3197,7 +3433,10 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
   wss.on('connection', async (clientWs: WebSocket, req: http.IncomingMessage, user: PlatformUser) => {
     const reqUrl = new URL(req.url || '/', 'http://localhost');
     const requestedPersonaId = reqUrl.searchParams.get('personaId')?.trim() || undefined;
-    const { persona, dialect, voiceName } = resolveActiveAiPersona(db.config.aiAssistantSettings, requestedPersonaId);
+    const repairedSettings = repairAndUpgradeAiAssistantSettings(
+      db.config.aiAssistantSettings
+    ).settings;
+    const { persona, dialect, voiceName } = resolveActiveAiPersona(repairedSettings, requestedPersonaId);
     const sendToClient = (payload: Record<string, unknown>) => {
       if (clientWs.readyState === 1) {
         try {
@@ -3218,7 +3457,8 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
       userName: user.name,
     });
 
-    if (!hasGeminiLiveKey()) {
+    const activeLiveClient = getLiveAiClient();
+    if (!activeLiveClient) {
       sendToClient({
         type: 'fallback_mode',
         reason: 'missing_key',
@@ -3232,6 +3472,7 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
     let isClosing = false;
     let openedReady = false;
     let fallbackNotified = false;
+    let lastContextKey = '';
 
     const emitFallback = (reason: string, message: string) => {
       if (fallbackNotified || isClosing) return;
@@ -3244,11 +3485,12 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
     };
 
     try {
-      const selectedVoice = voiceName || persona.voiceName || 'Aoede';
-      geminiSession = await liveAi.live.connect({
+      const selectedVoice = voiceName || persona.voiceName || 'Puck';
+      geminiSession = await activeLiveClient.live.connect({
         model: LIVE_GEMINI_MODEL,
         config: {
           responseModalities: [Modality.AUDIO],
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           inputAudioTranscription: {},
           outputAudioTranscription: {},
           speechConfig: {
@@ -3256,7 +3498,12 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
               prebuiltVoiceConfig: { voiceName: selectedVoice },
             },
           },
-          systemInstruction: buildLiveSystemInstruction(deps, user, requestedPersonaId),
+          systemInstruction: buildLiveSystemInstruction(
+            deps,
+            user,
+            requestedPersonaId,
+            repairedSettings
+          ),
           tools: [{ functionDeclarations: LIVE_TOOL_DECLARATIONS }],
         },
         callbacks: {
@@ -3297,62 +3544,63 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
               sendToClient({ type: 'turn_complete' });
             }
             if (message.toolCall?.functionCalls && geminiSession) {
-              const responses: { id?: string; name?: string; response: Record<string, unknown> }[] = [];
-              for (const call of message.toolCall.functionCalls) {
-                const actionName = call.name || '';
-                const args = (call.args || {}) as Record<string, unknown>;
-                const result = await executeLiveAction(deps, user, actionName, args);
-                if (result.draft) {
-                  sendToClient({ type: 'live_draft', draft: result.draft, reply: result.reply });
-                }
-                if (result.browseItems) {
-                  sendToClient({ type: 'live_browse', browseItems: result.browseItems, reply: result.reply });
-                }
-                if (result.briefingItems) {
-                  sendToClient({ type: 'live_briefing', briefingItems: result.briefingItems, reply: result.reply });
-                }
-                if (result.reminderInfo) {
-                  sendToClient({ type: 'live_reminder', reminderInfo: result.reminderInfo, reply: result.reply });
-                }
-                if (result.uiAction) {
-                  sendToClient({
-                    type: 'live_ui_action',
-                    uiAction: result.uiAction,
-                    navigationTarget: result.navigationTarget,
-                    reply: result.reply,
-                  });
-                } else if (result.navigationTarget) {
-                  sendToClient({ type: 'live_navigate', navigationTarget: result.navigationTarget, reply: result.reply });
-                }
-                if (result.receipt) {
-                  sendToClient({
-                    type: 'live_completed',
-                    receipt: result.receipt,
-                    order: result.order,
-                    quote: result.quote,
-                    transportRequest: result.transportRequest,
-                    walletBalance: result.walletBalance,
-                    reply: result.reply,
-                  });
-                }
-                responses.push({
-                  id: call.id,
-                  name: call.name,
-                  response: {
-                    ok: result.ok,
-                    reply: result.reply,
-                    error: result.error,
-                    draft: result.draft,
-                    receipt: result.receipt,
-                    matches: result.matches,
-                    browseItems: result.browseItems,
-                    briefingItems: result.briefingItems,
-                    reminderInfo: result.reminderInfo,
-                    navigationTarget: result.navigationTarget,
-                    uiAction: result.uiAction,
-                  },
-                });
-              }
+              const responses = await Promise.all(
+                message.toolCall.functionCalls.map(async (call) => {
+                  const actionName = call.name || '';
+                  const args = (call.args || {}) as Record<string, unknown>;
+                  const result = await executeLiveAction(deps, user, actionName, args);
+                  if (result.draft) {
+                    sendToClient({ type: 'live_draft', draft: result.draft, reply: result.reply });
+                  }
+                  if (result.browseItems) {
+                    sendToClient({ type: 'live_browse', browseItems: result.browseItems, reply: result.reply });
+                  }
+                  if (result.briefingItems) {
+                    sendToClient({ type: 'live_briefing', briefingItems: result.briefingItems, reply: result.reply });
+                  }
+                  if (result.reminderInfo) {
+                    sendToClient({ type: 'live_reminder', reminderInfo: result.reminderInfo, reply: result.reply });
+                  }
+                  if (result.uiAction) {
+                    sendToClient({
+                      type: 'live_ui_action',
+                      uiAction: result.uiAction,
+                      navigationTarget: result.navigationTarget,
+                      reply: result.reply,
+                    });
+                  } else if (result.navigationTarget) {
+                    sendToClient({ type: 'live_navigate', navigationTarget: result.navigationTarget, reply: result.reply });
+                  }
+                  if (result.receipt) {
+                    sendToClient({
+                      type: 'live_completed',
+                      receipt: result.receipt,
+                      order: result.order,
+                      quote: result.quote,
+                      transportRequest: result.transportRequest,
+                      walletBalance: result.walletBalance,
+                      reply: result.reply,
+                    });
+                  }
+                  return {
+                    id: call.id,
+                    name: call.name,
+                    response: {
+                      ok: result.ok,
+                      reply: result.reply,
+                      error: result.error,
+                      draft: result.draft,
+                      receipt: result.receipt,
+                      matches: result.matches,
+                      browseItems: result.browseItems,
+                      briefingItems: result.briefingItems,
+                      reminderInfo: result.reminderInfo,
+                      navigationTarget: result.navigationTarget,
+                      uiAction: result.uiAction,
+                    },
+                  };
+                })
+              );
               try {
                 geminiSession.sendToolResponse({ functionResponses: responses });
               } catch {
@@ -3362,6 +3610,7 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
           },
           onerror: (err) => {
             const rawMsg = err?.message || '';
+            console.warn('[kanz-live-ws] gemini session error:', rawMsg || 'unknown');
             const isQuota = /429|resource_exhausted|quota|limit/i.test(rawMsg);
             emitFallback(
               isQuota ? 'quota_limit' : 'connection_lost',
@@ -3372,6 +3621,7 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
             const closeCode = typeof event?.code === 'number' ? event.code : 1000;
             const closeReason = typeof event?.reason === 'string' ? event.reason : '';
             if (!isClosing && (!openedReady || closeCode !== 1000)) {
+              console.warn('[kanz-live-ws] gemini session closed abnormally:', closeCode, closeReason);
               const isQuota = /429|resource_exhausted|quota|limit/i.test(closeReason);
               emitFallback(
                 isQuota ? 'quota_limit' : 'connection_closed',
@@ -3395,6 +3645,7 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
       }
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : '';
+      console.warn('[kanz-live-ws] failed to connect live session:', rawMsg || 'unknown');
       const isQuota = /429|resource_exhausted|quota|limit/i.test(rawMsg);
       emitFallback(
         isQuota ? 'quota_limit' : 'connection_lost',
@@ -3425,26 +3676,21 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
             text: msg.text.trim(),
           });
         } else if (msg.type === 'narrate' && typeof msg.text === 'string' && msg.text.trim()) {
-          const safeSummary = sanitizePlainText(msg.text.trim(), 320);
+          const safeSummary = sanitizePlainText(msg.text.trim(), 280);
           geminiSession.sendRealtimeInput({
-            text: `تم تنفيذ الإجراء مسبقاً في النظام، أبلغ المستخدم بصوتك باختصار ودود دون استدعاء أي أداة شراء أو حجز: ${safeSummary}`,
+            text: `أبلغ المستخدم بصوتك باختصار ودود دون استدعاء أدوات: ${safeSummary}`,
           });
         } else if (msg.type === 'switch_persona' && typeof msg.personaId === 'string') {
-          const next = resolveActiveAiPersona(db.config.aiAssistantSettings, msg.personaId);
+          const next = resolveActiveAiPersona(repairedSettings, msg.personaId);
           const nextDialect = YEMENI_DIALECT_LABELS[next.dialect]?.labelAr || next.dialect;
           try {
-            geminiSession.sendClientContent({
-              turns: [
-                {
-                  role: 'user',
-                  parts: [
-                    {
-                      text: `تحديث السياق: تحوّل فوراً لتتقمص شخصية (${next.persona.name}) بلهجة ${nextDialect} وأسلوبه في الردود القادمة دون الحاجة لإعادة الترحيب.`,
-                    },
-                  ],
-                },
-              ],
-              turnComplete: false,
+            geminiSession.sendContextUpdate({
+              systemInstruction: buildLiveSystemInstruction(
+                deps,
+                user,
+                next.persona.id,
+                repairedSettings
+              ),
             });
           } catch {
             // Fallback silently if session closed
@@ -3459,22 +3705,26 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
           const safeSec = sanitizePlainText(msg.activeSection, 40);
           const safeAdminTab =
             typeof msg.activeAdminTab === 'string' ? sanitizePlainText(msg.activeAdminTab, 40) : '';
-          try {
-            geminiSession.sendClientContent({
-              turns: [
-                {
-                  role: 'user',
-                  parts: [
-                    {
-                      text: `تحديث السياق: المستخدم (${user.role}) يتصفح الآن قسم (${safeSec})${safeAdminTab ? ` — تبويب لوحة التحكم (${safeAdminTab})` : ''} في كنز اليمن.`,
-                    },
-                  ],
-                },
-              ],
-              turnComplete: false,
-            });
-          } catch {
-            // Ignore
+          const nextKey = `${safeSec}:${safeAdminTab}`;
+          if (nextKey === lastContextKey) return;
+          const isInitialContext = !lastContextKey;
+          lastContextKey = nextKey;
+          // Skip redundant turn-polluting injection right after initial session connect;
+          // use non-intrusive systemInstruction context update only when section switches later.
+          if (!isInitialContext) {
+            try {
+              const baseInstr = buildLiveSystemInstruction(
+                deps,
+                user,
+                requestedPersonaId,
+                repairedSettings
+              );
+              geminiSession.sendContextUpdate({
+                systemInstruction: `${baseInstr}\nالشاشة الحالية: (${safeSec})${safeAdminTab ? `/${safeAdminTab}` : ''}.`,
+              });
+            } catch {
+              // Ignore if session closed
+            }
           }
         } else if (msg.type === 'stop') {
           isClosing = true;
@@ -3503,10 +3753,8 @@ export function createLiveAiUpgradeHandler(deps: LiveAiBridgeDeps) {
 
   return (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     try {
-      const reqUrl = new URL(req.url || '/', 'http://localhost');
-      const queryToken = reqUrl.searchParams.get('token')?.trim();
       const cookies = parseCookies(req.headers.cookie);
-      const token = queryToken || cookies[SESSION_COOKIE_NAME];
+      const token = cookies[SESSION_COOKIE_NAME];
       if (!token) {
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
         socket.destroy();

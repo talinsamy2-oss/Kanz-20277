@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { getAuthBearerHeaders } from '../../services/localAppStorage';
 import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
@@ -126,17 +127,9 @@ export const DocumentExportModal: React.FC<Props> = ({
     setDispatching(true);
     setFeedback(null);
     try {
-      const token =
-        typeof window !== 'undefined'
-          ? window.localStorage.getItem('kanz_session_token') ||
-            window.localStorage.getItem('wasla_session_token')
-          : null;
-      const headers: Record<string, string> = {
+      const headers = getAuthBearerHeaders({
         'Content-Type': 'application/json',
-      };
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-      }
+      });
       const res = await fetch('/api/documents/dispatch', {
         method: 'POST',
         credentials: 'include',

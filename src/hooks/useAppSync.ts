@@ -1,13 +1,18 @@
 import { useEffect, useRef } from 'react';
 import type { RealtimeBroadcastEvent } from '../../server/app';
 import {
+  computeReconnectBackoffMs,
   hasServerBuildChanged,
   parseSyncEventPayload,
   shouldSyncForRevision,
 } from '../utils/syncHelper';
 import { flushOfflineActionQueue, readOfflineQueue } from '../utils/offlineQueue';
+import { getAuthSessionToken } from '../services/localAppStorage';
 
 export type SyncTriggerReason = 'sse' | 'ws' | 'poll' | 'resume';
+
+const MIN_RESUME_SYNC_MS = 6_000;
+const MAX_SSE_FALLBACK_ERRORS = 2;
 
 interface UseAppSyncOptions {
   enabled?: boolean;
@@ -18,28 +23,19 @@ interface UseAppSyncOptions {
 }
 
 function readLocalSessionToken(): string {
-  if (typeof window === 'undefined') return '';
-  try {
-    return (
-      window.localStorage.getItem('kanz_session_token') ||
-      window.localStorage.getItem('wasla_session_token') ||
-      ''
-    ).trim();
-  } catch {
-    return '';
-  }
+  return (getAuthSessionToken() || '').trim();
 }
 
 /**
- * Keeps the web and installed mobile app continuously synchronized with updates via:
- * 1) Real-time WebSocket stream (/ws) + Server-Sent Events (/api/events/stream)
- * 2) Visibility-aware periodic background polling
- * 3) Immediate resync on window focus, tab/app foregrounding, pageshow, and network reconnect
+ * Keeps the web and installed mobile app synchronized with updates via:
+ * 1) Real-time WebSocket stream (/ws), falling back lazily to SSE (/api/events/stream) only when WS is down
+ * 2) Visibility-aware periodic background polling with rate-safe intervals
+ * 3) Throttled resync on window focus, tab foregrounding, pageshow, and network reconnect
  * 4) Automatic Service Worker cache/build update trigger when server buildId changes
  */
 export function useAppSync({
   enabled = true,
-  pollIntervalMs = 8000,
+  pollIntervalMs = 10_000,
   lastRevisionRef,
   onSync,
   onRealtimeEvent,
@@ -59,6 +55,9 @@ export function useAppSync({
     let disposed = false;
     let sseConnected = false;
     let wsConnected = false;
+    let wsReconnectAttempt = 0;
+    let sseErrorCount = 0;
+    let lastResumeSyncAtMs = 0;
     let debounceTimer: number | null = null;
     let pollTimer: number | null = null;
     let wsReconnectTimer: number | null = null;
@@ -86,6 +85,13 @@ export function useAppSync({
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         return;
       }
+      if (reason === 'resume') {
+        const now = Date.now();
+        if (now - lastResumeSyncAtMs < MIN_RESUME_SYNC_MS) {
+          return;
+        }
+        lastResumeSyncAtMs = now;
+      }
       if (inFlightRef.current) {
         queuedReasonRef.current = reason;
         return;
@@ -108,7 +114,7 @@ export function useAppSync({
           queuedReasonRef.current = null;
           window.setTimeout(() => {
             if (!disposed) void triggerSync(nextReason);
-          }, 250);
+          }, 300);
         }
       }
     };
@@ -121,7 +127,7 @@ export function useAppSync({
       debounceTimer = window.setTimeout(() => {
         debounceTimer = null;
         void triggerSync(reason);
-      }, 200);
+      }, 250);
     };
 
     const startPolling = () => {
@@ -134,24 +140,91 @@ export function useAppSync({
       }
       const effectiveInterval =
         sseConnected || wsConnected
-          ? Math.max(pollIntervalMs * 3, 25000)
-          : pollIntervalMs;
+          ? Math.max(pollIntervalMs * 4, 45_000)
+          : Math.max(pollIntervalMs, 15_000);
       pollTimer = window.setInterval(() => {
         void triggerSync('poll');
       }, effectiveInterval);
     };
 
+    const stopSseFallback = () => {
+      if (eventSource) {
+        try {
+          eventSource.close();
+        } catch {
+          // ignore
+        }
+        eventSource = null;
+      }
+      sseConnected = false;
+    };
+
+    const startSseFallback = () => {
+      if (
+        disposed ||
+        wsConnected ||
+        eventSource !== null ||
+        sseErrorCount >= MAX_SSE_FALLBACK_ERRORS ||
+        typeof EventSource === 'undefined'
+      ) {
+        return;
+      }
+      try {
+        const es = new EventSource('/api/events/stream');
+        eventSource = es;
+        es.onopen = () => {
+          sseConnected = true;
+          sseErrorCount = 0;
+          startPolling();
+        };
+        es.onerror = () => {
+          sseConnected = false;
+          sseErrorCount += 1;
+          if (sseErrorCount >= MAX_SSE_FALLBACK_ERRORS) {
+            stopSseFallback();
+          }
+          startPolling();
+        };
+        es.addEventListener('sync', (evt: MessageEvent) => {
+          const payload = parseSyncEventPayload(String(evt.data || ''));
+          if (!payload) return;
+
+          if (payload.buildId) {
+            if (!initialBuildIdRef.current) {
+              initialBuildIdRef.current = payload.buildId;
+            } else if (
+              hasServerBuildChanged(initialBuildIdRef.current, payload.buildId)
+            ) {
+              initialBuildIdRef.current = payload.buildId;
+              checkAppBuildUpdate(payload.buildId);
+            }
+          }
+
+          if (shouldSyncForRevision(lastRevisionRef.current, payload.revision)) {
+            lastRevisionRef.current = payload.revision;
+            scheduleDebouncedSync('sse');
+          }
+        });
+      } catch {
+        // Fallback smoothly to periodic polling if EventSource fails to construct
+      }
+    };
+
     const connectWebSocket = () => {
-      if (disposed || typeof WebSocket === 'undefined') return;
+      if (disposed) return;
+      if (typeof WebSocket === 'undefined') {
+        startSseFallback();
+        return;
+      }
       try {
         const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const token = readLocalSessionToken();
-        const query = token ? `?token=${encodeURIComponent(token)}` : '';
-        const ws = new WebSocket(`${proto}//${window.location.host}/ws${query}`);
+        const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
         webSocket = ws;
 
         ws.onopen = () => {
           wsConnected = true;
+          wsReconnectAttempt = 0;
+          stopSseFallback();
           startPolling();
         };
 
@@ -208,9 +281,12 @@ export function useAppSync({
           wsConnected = false;
           startPolling();
           if (!disposed) {
+            startSseFallback();
+            const delayMs = computeReconnectBackoffMs(wsReconnectAttempt, 6_000, 60_000);
+            wsReconnectAttempt += 1;
             wsReconnectTimer = window.setTimeout(() => {
               if (!disposed) connectWebSocket();
-            }, 6000);
+            }, delayMs);
           }
         };
 
@@ -218,45 +294,9 @@ export function useAppSync({
           wsConnected = false;
         };
       } catch {
-        // Fallback smoothly to SSE/polling
+        startSseFallback();
       }
     };
-
-    if (typeof EventSource !== 'undefined') {
-      try {
-        eventSource = new EventSource('/api/events/stream');
-        eventSource.onopen = () => {
-          sseConnected = true;
-          startPolling();
-        };
-        eventSource.onerror = () => {
-          sseConnected = false;
-          startPolling();
-        };
-        eventSource.addEventListener('sync', (evt: MessageEvent) => {
-          const payload = parseSyncEventPayload(String(evt.data || ''));
-          if (!payload) return;
-
-          if (payload.buildId) {
-            if (!initialBuildIdRef.current) {
-              initialBuildIdRef.current = payload.buildId;
-            } else if (
-              hasServerBuildChanged(initialBuildIdRef.current, payload.buildId)
-            ) {
-              initialBuildIdRef.current = payload.buildId;
-              checkAppBuildUpdate(payload.buildId);
-            }
-          }
-
-          if (shouldSyncForRevision(lastRevisionRef.current, payload.revision)) {
-            lastRevisionRef.current = payload.revision;
-            scheduleDebouncedSync('sse');
-          }
-        });
-      } catch {
-        // Fallback smoothly to periodic polling if EventSource fails to construct
-      }
-    }
 
     connectWebSocket();
 
@@ -290,7 +330,7 @@ export function useAppSync({
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
       if (pollTimer !== null) window.clearInterval(pollTimer);
       if (wsReconnectTimer !== null) window.clearTimeout(wsReconnectTimer);
-      if (eventSource) eventSource.close();
+      stopSseFallback();
       if (webSocket) {
         try {
           webSocket.close();

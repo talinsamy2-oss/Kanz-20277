@@ -62,6 +62,22 @@ test('isAllowedMutationOrigin permits same-origin and custom-header calls, block
     }),
     false
   );
+  assert.equal(
+    isAllowedMutationOrigin({
+      origin: 'http://localhost:8080',
+      host: 'localhost:3000',
+      forwardedHost: 'localhost',
+    }),
+    true
+  );
+  assert.equal(
+    isAllowedMutationOrigin({
+      origin: 'https://preview.kanz.example',
+      host: 'localhost:3000',
+      extraAllowedOrigins: ['https://preview.kanz.example'],
+    }),
+    true
+  );
 });
 
 test('resolveSafeBackupPath confines paths strictly inside base directory', () => {

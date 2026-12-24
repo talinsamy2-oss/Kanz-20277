@@ -4,6 +4,7 @@ import type {
   VoiceSpeechEngine,
   YemeniDialectRegion,
 } from '../types/platform';
+import { getAuthSessionToken } from '../services/localAppStorage';
 import {
   formatReplyForVoiceSpeech,
   runLahgtnaVoiceCalibrationAudit,
@@ -105,16 +106,7 @@ let sharedAudioCtx: AudioContext | null = null;
 let activeBrowserUtterance: SpeechSynthesisUtterance | null = null;
 
 function getSessionToken(): string {
-  if (typeof window === 'undefined') return '';
-  try {
-    return (
-      window.localStorage.getItem('kanz_session_token') ||
-      window.localStorage.getItem('wasla_session_token') ||
-      ''
-    ).trim();
-  } catch {
-    return '';
-  }
+  return (getAuthSessionToken() || '').trim();
 }
 
 export function resetAiCapabilitiesCache(): void {

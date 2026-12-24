@@ -63,9 +63,9 @@ import {
 } from '../utils/paymentMethodsEngine';
 import {
   compressImageToDataUrl,
-  extractYouTubeEmbedUrl,
   readVideoToDataUrl,
 } from '../utils/imageHelpers';
+import { SocialVideoPlayer } from './media/SocialVideoPlayer';
 import { mergeSiteContent, sanitizeSafeMediaUrl } from '../utils/siteContentEngine';
 import {
   REAL_ESTATE_LAYOUT_PRESETS,
@@ -1058,8 +1058,16 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                                 <div className="w-16 h-12 rounded-lg bg-[#EFECE4] overflow-hidden shrink-0">
                                   {firstImage ? (
                                     <img
-                                      src={firstImage}
+                                      src={sanitizeSafeMediaUrl(firstImage, '/src/assets/images/hero_yemen_commerce_1794956798825.jpg')}
                                       alt={ad.title}
+                                      referrerPolicy="no-referrer"
+                                      onError={(e) => {
+                                        const img = e.currentTarget;
+                                        if (!img.dataset.fbApplied) {
+                                          img.dataset.fbApplied = '1';
+                                          img.src = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
+                                        }
+                                      }}
                                       className="w-full h-full object-cover"
                                     />
                                   ) : (
@@ -1143,8 +1151,16 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                       <div className="relative w-full sm:w-52 aspect-[16/10] sm:aspect-auto bg-[#EFECE4] overflow-hidden shrink-0">
                         {firstImage ? (
                           <img
-                            src={firstImage}
+                            src={sanitizeSafeMediaUrl(firstImage, '/src/assets/images/hero_yemen_commerce_1794956798825.jpg')}
                             alt={ad.title}
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              const img = e.currentTarget;
+                              if (!img.dataset.fbApplied) {
+                                img.dataset.fbApplied = '1';
+                                img.src = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
+                              }
+                            }}
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             loading="lazy"
                             decoding="async"
@@ -1243,8 +1259,16 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                       <div className="relative aspect-[16/10] bg-[#EFECE4] overflow-hidden">
                         {firstImage ? (
                           <img
-                            src={firstImage}
+                            src={sanitizeSafeMediaUrl(firstImage, '/src/assets/images/hero_yemen_commerce_1794956798825.jpg')}
                             alt={ad.title}
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              const img = e.currentTarget;
+                              if (!img.dataset.fbApplied) {
+                                img.dataset.fbApplied = '1';
+                                img.src = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
+                              }
+                            }}
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             loading="lazy"
                             decoding="async"
@@ -1406,8 +1430,16 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                       <div className="flex items-start gap-4 flex-1">
                         {ad.images[0] ? (
                           <img
-                            src={ad.images[0]}
+                            src={sanitizeSafeMediaUrl(ad.images[0], '/src/assets/images/hero_yemen_commerce_1794956798825.jpg')}
                             alt={ad.title}
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              const img = e.currentTarget;
+                              if (!img.dataset.fbApplied) {
+                                img.dataset.fbApplied = '1';
+                                img.src = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
+                              }
+                            }}
                             className="w-24 h-24 object-cover rounded-xl border border-slate-100 flex-shrink-0"
                           />
                         ) : (
@@ -1637,29 +1669,24 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
               <div className="space-y-3">
                 <div className="relative h-56 sm:h-64 bg-slate-950 rounded-2xl overflow-hidden flex items-center justify-center">
                   {showDetailVideo && selectedAdForDetail.videoUrl ? (
-                    extractYouTubeEmbedUrl(selectedAdForDetail.videoUrl) ? (
-                      <iframe
-                        src={
-                          extractYouTubeEmbedUrl(
-                            selectedAdForDetail.videoUrl
-                          ) as string
-                        }
-                        title="فيديو الإعلان العقاري"
-                        className="w-full h-full border-0"
-                        allowFullScreen
-                      />
-                    ) : (
-                      <video
-                        src={selectedAdForDetail.videoUrl}
-                        controls
-                        autoPlay
-                        className="w-full h-full object-contain"
-                      />
-                    )
+                    <SocialVideoPlayer
+                      url={selectedAdForDetail.videoUrl}
+                      title="فيديو الإعلان العقاري"
+                      autoPlay
+                      compact
+                    />
                   ) : selectedAdForDetail.images[activeDetailPhotoIndex] ? (
                     <img
-                      src={selectedAdForDetail.images[activeDetailPhotoIndex]}
+                      src={sanitizeSafeMediaUrl(selectedAdForDetail.images[activeDetailPhotoIndex], '/src/assets/images/hero_yemen_commerce_1794956798825.jpg')}
                       alt={selectedAdForDetail.title}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (!img.dataset.fbApplied) {
+                          img.dataset.fbApplied = '1';
+                          img.src = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
+                        }
+                      }}
                       className="w-full h-full object-contain"
                     />
                   ) : (
@@ -1715,8 +1742,16 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                         }`}
                       >
                         <img
-                          src={img}
+                          src={sanitizeSafeMediaUrl(img, '/src/assets/images/hero_yemen_commerce_1794956798825.jpg')}
                           alt="صورة مصغرة"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const el = e.currentTarget;
+                            if (!el.dataset.fbApplied) {
+                              el.dataset.fbApplied = '1';
+                              el.src = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
+                            }
+                          }}
                           className="w-full h-full object-cover"
                         />
                       </button>
@@ -2339,8 +2374,16 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                         className="relative w-20 h-20 rounded-2xl overflow-hidden border border-slate-200 group"
                       >
                         <img
-                          src={img}
+                          src={sanitizeSafeMediaUrl(img, '/src/assets/images/hero_yemen_commerce_1794956798825.jpg')}
                           alt="العقار"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const el = e.currentTarget;
+                            if (!el.dataset.fbApplied) {
+                              el.dataset.fbApplied = '1';
+                              el.src = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
+                            }
+                          }}
                           className="w-full h-full object-cover"
                         />
                         <button

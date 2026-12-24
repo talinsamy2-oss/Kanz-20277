@@ -8,6 +8,7 @@ import {
   getSubCategories,
   hydrateItemCategories,
   matchesCategorySelection,
+  resolveCategoryLiveImage,
   resolveItemCategoryLabels,
   validateCategoryPayload,
 } from './categoryEngine';
@@ -203,4 +204,56 @@ test('validateCategoryPayload enforces two-level hierarchy, prevents duplicates,
   const labels = resolveItemCategoryLabels(hydrated, INITIAL_CATEGORIES);
   assert.equal(labels.mainName, 'بن ومشروبات يمنية');
   assert.equal(labels.subName, 'قشر وتوليفات تقليدية');
+});
+
+test('resolveCategoryLiveImage prioritizes explicit imageUrl, builtin id map, and keyword artwork over arbitrary product images', () => {
+  const supermarketCat: PlatformCategory = {
+    id: 'cat-supermarket-custom',
+    name: 'سوبر ماركت /بقالة',
+    parentId: null,
+    vendorType: 'all',
+    sortOrder: 9,
+    active: true,
+    createdAt: '2026-11-01T00:00:00Z',
+    updatedAt: '2026-11-01T00:00:00Z',
+  };
+  const productsWithExternalPng = [
+    {
+      ...INITIAL_PRODUCTS[0],
+      id: 'prod-rice',
+      category: 'سوبر ماركت /بقالة',
+      categoryId: supermarketCat.id,
+      image: 'https://example.com/tall-rice-bag.png',
+    },
+  ];
+  assert.equal(
+    resolveCategoryLiveImage(supermarketCat, [], productsWithExternalPng, [supermarketCat]),
+    '/src/assets/images/cat_yemen_grocery_1797884524113.jpg'
+  );
+
+  // Explicit admin imageUrl always wins
+  const withExplicit = {
+    ...supermarketCat,
+    imageUrl: 'https://example.com/admin-banner.jpg',
+  };
+  assert.equal(
+    resolveCategoryLiveImage(withExplicit, [], productsWithExternalPng, [withExplicit]),
+    'https://example.com/admin-banner.jpg'
+  );
+
+  // Builtin cat-fashion maps cleanly to perfume/gifts curated artwork
+  const fashionCat: PlatformCategory = {
+    id: 'cat-fashion',
+    name: 'عطور وهدايا',
+    parentId: null,
+    vendorType: 'all',
+    sortOrder: 5,
+    active: true,
+    createdAt: '2026-11-01T00:00:00Z',
+    updatedAt: '2026-11-01T00:00:00Z',
+  };
+  assert.equal(
+    resolveCategoryLiveImage(fashionCat, [], [], [fashionCat]),
+    '/src/assets/images/cat_yemen_perfume_1797884523899.jpg'
+  );
 });

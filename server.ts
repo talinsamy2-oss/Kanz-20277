@@ -6,6 +6,10 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
 import { createPlatformApp, type RealtimeBroadcastEvent } from './server/app';
 import { parseCookies, SESSION_COOKIE_NAME } from './server/security';
+import {
+  buildStaticCacheControl,
+  createStaticCompressionMiddleware,
+} from './server/staticCompression';
 import { isSqlConfigured } from './src/db/index';
 
 import type { UserRole } from './src/types/platform';
@@ -144,7 +148,8 @@ async function startServer() {
   });
 
   if (process.env.NODE_ENV !== 'production') {
-    const hmrDisabled = process.env.DISABLE_HMR === 'true';
+    const hmrDisabled =
+      process.env.DISABLE_HMR === 'true' || Boolean(process.env.K_SERVICE);
     app.use((req, res, next) => {
       if (!req.path.startsWith('/api/') && !req.path.startsWith('/ws')) {
         const isVersionedViteDep =
@@ -170,35 +175,30 @@ async function startServer() {
         middlewareMode: true,
         allowedHosts: true,
         hmr: hmrDisabled ? false : { server: httpServer },
+        watch: hmrDisabled
+          ? null
+          : {
+              usePolling: true,
+              interval: 300,
+              ignored: ['**/data/**', '**/.playwright-cli/**', '**/dist/**', '**/backups/**'],
+            },
       },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(createStaticCompressionMiddleware(distPath));
     app.use(
       express.static(distPath, {
         etag: true,
         lastModified: true,
         setHeaders(res, filePath) {
-          if (
-            filePath.endsWith('.html') ||
-            filePath.endsWith('sw.js') ||
-            filePath.endsWith('registerSW.js') ||
-            filePath.endsWith('manifest.webmanifest') ||
-            filePath.endsWith('build-meta.json') ||
-            path.basename(filePath).startsWith('workbox-')
-          ) {
-            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          const cacheControl = buildStaticCacheControl(filePath);
+          res.setHeader('Cache-Control', cacheControl);
+          if (cacheControl.startsWith('no-cache')) {
             res.setHeader('Pragma', 'no-cache');
             res.setHeader('Expires', '0');
-          } else if (
-            filePath.includes(`${path.sep}assets${path.sep}`) &&
-            /\.(js|css)$/i.test(filePath)
-          ) {
-            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-          } else if (/\.(jpg|jpeg|png|webp|svg|woff2?)$/i.test(filePath)) {
-            res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
           }
         },
       })

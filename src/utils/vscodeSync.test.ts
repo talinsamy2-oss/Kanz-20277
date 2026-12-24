@@ -16,7 +16,6 @@ test('vscode-sync blocks sensitive paths and secret payloads while allowing .env
   assert.equal(isBlockedSyncPath('.env.example'), false);
   assert.equal(isBlockedSyncPath('data/platform-db.json'), true);
   assert.equal(isBlockedSyncPath('dist/assets/index.js'), true);
-  assert.equal(isBlockedSyncPath('.build-check/index.html'), true);
   assert.equal(isBlockedSyncPath('.aistudio/state.json'), true);
   assert.equal(isBlockedSyncPath('src/data/seedData.ts'), false);
   assert.equal(isBlockedSyncPath('.vscode/tasks.json'), false);

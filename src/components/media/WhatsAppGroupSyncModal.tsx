@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { getAuthBearerHeaders } from '../../services/localAppStorage';
 import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
@@ -30,7 +31,7 @@ import { getMainCategories, getSubCategories } from '../../utils/categoryEngine'
 import { formatYER } from '../../utils/commissionEngine';
 import {
   compressImageToDataUrl,
-  extractYouTubeEmbedUrl,
+  parseSocialVideoUrl,
   readVideoToDataUrl,
 } from '../../utils/imageHelpers';
 import {
@@ -83,19 +84,7 @@ const SAMPLE_WHATSAPP_GROUP_MESSAGE = `[08/12/2026, 21:30] ~ متجرنا الت
 إنتاج موسمي مضمون 100%`;
 
 function getAuthHeaders(): HeadersInit {
-  const token =
-    typeof window !== 'undefined'
-      ? window.localStorage.getItem('kanz_session_token') ||
-        window.localStorage.getItem('wasla_session_token') ||
-        ''
-      : '';
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  return headers;
+  return getAuthBearerHeaders({ 'Content-Type': 'application/json' });
 }
 
 async function uploadMediaDataUrl(dataUrl: string): Promise<string> {
@@ -709,7 +698,8 @@ export const WhatsAppGroupSyncModal: React.FC<WhatsAppGroupSyncModalProps> = ({
         if (f) files.push(f);
       }
       for (const vid of selectedMediaSummary.videos.slice(0, 3)) {
-        if (extractYouTubeEmbedUrl(vid.url)) continue;
+        const parsedVid = parseSocialVideoUrl(vid.url);
+        if (parsedVid && !parsedVid.isDirectVideo) continue;
         const f = await mediaUrlToShareFile(vid.url, `vid-${vid.title}`, 'video');
         if (f) files.push(f);
       }
@@ -792,7 +782,8 @@ export const WhatsAppGroupSyncModal: React.FC<WhatsAppGroupSyncModalProps> = ({
       }
       for (let i = 0; i < selectedMediaSummary.videos.length; i += 1) {
         const vid = selectedMediaSummary.videos[i];
-        if (extractYouTubeEmbedUrl(vid.url)) continue;
+        const parsedVid = parseSocialVideoUrl(vid.url);
+        if (parsedVid && !parsedVid.isDirectVideo) continue;
         const file = await mediaUrlToShareFile(vid.url, `vid-${i + 1}-${vid.title}`, 'video');
         if (file) {
           const objUrl = URL.createObjectURL(file);
@@ -1042,7 +1033,7 @@ export const WhatsAppGroupSyncModal: React.FC<WhatsAppGroupSyncModalProps> = ({
                       const subCats = getSubCategories(categories, item.categoryId, {
                         activeOnly: true,
                       });
-                      const ytEmbed = extractYouTubeEmbedUrl(item.videoUrlInput);
+                      const parsedSocialVid = parseSocialVideoUrl(item.videoUrlInput);
                       return (
                         <div
                           key={item.id}
@@ -1338,9 +1329,9 @@ export const WhatsAppGroupSyncModal: React.FC<WhatsAppGroupSyncModalProps> = ({
                                 </div>
                                 <div className="aspect-square rounded-lg border border-[#D1CEC5] bg-[#121619] overflow-hidden flex items-center justify-center">
                                   {item.videoUrlInput ? (
-                                    ytEmbed ? (
+                                    parsedSocialVid && !parsedSocialVid.isDirectVideo ? (
                                       <span className="text-[11px] text-white font-semibold px-2 text-center">
-                                        فيديو يوتيوب مرفق
+                                        فيديو {parsedSocialVid.shortLabel} مرفق
                                       </span>
                                     ) : (
                                       <video
@@ -1406,7 +1397,7 @@ export const WhatsAppGroupSyncModal: React.FC<WhatsAppGroupSyncModalProps> = ({
                                     )
                                   )
                                 }
-                                placeholder="أو رابط فيديو / يوتيوب..."
+                                placeholder="أو رابط فيديو YouTube / TikTok / Instagram / Facebook / X..."
                                 dir="ltr"
                                 className="w-full min-h-[34px] px-2.5 text-[11px] bg-white border border-[#D1CEC5] rounded-lg"
                               />

@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Eye, EyeOff, Film, Flame, MessageCircle, Pause, Pencil, Play, Plus, Tag, X } from 'lucide-react';
+import { Eye, EyeOff, Flame, MessageCircle, Pause, Pencil, Play, Plus, Tag, X } from 'lucide-react';
 import type { BusinessOffer } from '../../types/platform';
 import { evaluateOfferEffectiveStatus } from '../../utils/businessEngine';
 import { formatYER } from '../../utils/commissionEngine';
-import { ProductAiMediaStudioModal } from '../media/ProductAiMediaStudioModal';
 import { WhatsAppGroupSyncModal } from '../media/WhatsAppGroupSyncModal';
 import { MerchantStoriesAndDeals } from './MerchantStoriesAndDeals';
 import type { BusinessCommonProps } from './businessTypes';
@@ -77,7 +76,6 @@ export const OffersPanel: React.FC<BusinessCommonProps> = ({
   const [editTerms, setEditTerms] = useState('');
   const [whatsappSyncOpen, setWhatsappSyncOpen] = useState(false);
   const [whatsappSyncTab, setWhatsappSyncTab] = useState<'import' | 'export'>('export');
-  const [creativeStudioOpen, setCreativeStudioOpen] = useState(false);
   const [activeOffersTab, setActiveOffersTab] = useState<'store_offers' | 'stories_and_deals'>('store_offers');
 
   useEffect(() => {
@@ -437,14 +435,6 @@ export const OffersPanel: React.FC<BusinessCommonProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setCreativeStudioOpen(true)}
-              className="min-h-[38px] px-3 py-1.5 text-xs font-bold border border-[#D4A459] bg-[#FEF3C7]/45 text-[#121619] rounded-xl hover:bg-[#FEF3C7]/75 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Film className="w-3.5 h-3.5 text-[#B4741E]" />
-              <span>تحويل الإعلان لفيديو أو صورة</span>
-            </button>
-            <button
-              type="button"
               onClick={() => {
                 setWhatsappSyncTab('export');
                 setWhatsappSyncOpen(true);
@@ -704,27 +694,6 @@ export const OffersPanel: React.FC<BusinessCommonProps> = ({
         onStoreUpdated={async () => {
           await onRefresh();
         }}
-      />
-      <ProductAiMediaStudioModal
-        isOpen={creativeStudioOpen}
-        initialMode="video"
-        subjectType="ad_text"
-        editableContent
-        availableProducts={physicalProducts}
-        itemTitle={title.trim() || selectedProduct?.title || store.name}
-        itemDescription={
-          [
-            selectedProduct?.description || '',
-            terms.trim() ? `شروط العرض: ${terms.trim()}` : '',
-            cleanOfferPrice > 0 ? `السعر الترويجي: ${cleanOfferPrice} ر.ي` : '',
-          ]
-            .filter(Boolean)
-            .join(' · ')
-        }
-        itemCategory={selectedProduct?.category || store.category}
-        itemPrice={cleanOfferPrice > 0 ? cleanOfferPrice : selectedProduct?.price}
-        currentImageUrl={selectedProduct?.image}
-        onClose={() => setCreativeStudioOpen(false)}
       />
     </div>
   );

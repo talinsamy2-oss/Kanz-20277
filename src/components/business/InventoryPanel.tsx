@@ -5,6 +5,7 @@ import {
   Barcode,
   Camera,
   CheckCircle2,
+  Copy,
   FileDown,
   Image as ImageIcon,
   MessageCircle,
@@ -12,6 +13,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Upload,
   Video,
@@ -22,6 +24,7 @@ import type {
   PlatformCategory,
   ProductItem,
   ProductUnitConversion,
+  ProductVariant,
   StockMovementType,
 } from '../../types/platform';
 import {
@@ -40,7 +43,16 @@ import { buildInventoryReportPdfSpec, type PdfDocumentSpec } from '../../utils/p
 import { BarcodeCameraModal } from '../BarcodeCameraModal';
 import { DocumentExportModal } from './DocumentExportModal';
 import { AssortmentMediaControls } from '../media/AssortmentMediaControls';
+import { ProductVariantsEditor } from '../media/ProductVariantsEditor';
 import { WhatsAppGroupSyncModal } from '../media/WhatsAppGroupSyncModal';
+import { merchantCatalogAiLib } from '../../lib/ai/merchantCatalogAiLib';
+import { CollapsibleFormSection } from '../ui/CollapsibleFormSection';
+import {
+  buildDuplicateProductDraft,
+  formatVariantCountLabel,
+  getProductDisplayPriceRange,
+  normalizeProductVariants,
+} from '../../utils/productVariants';
 import type { BusinessCommonProps } from './businessTypes';
 
 interface InventoryPanelProps extends BusinessCommonProps {
@@ -117,6 +129,7 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
   const [productVideoUrl, setProductVideoUrl] = useState('');
   const [uploadingMedia, setUploadingMedia] = useState<'image' | 'video' | null>(null);
   const [unitConversions, setUnitConversions] = useState<ProductUnitConversion[]>([]);
+  const [productVariants, setProductVariants] = useState<ProductVariant[]>([]);
   const [scannerTarget, setScannerTarget] = useState<
     'form' | 'search' | { unitIdx: number } | null
   >(null);
@@ -126,6 +139,8 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
     text: string;
   } | null>(null);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [aiDescLoading, setAiDescLoading] = useState(false);
+  const [aiPromoHint, setAiPromoHint] = useState('');
 
   // Quick category add inside product form
   const [newCatOpen, setNewCatOpen] = useState(false);
@@ -302,6 +317,7 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
     setProductImage('');
     setProductVideoUrl('');
     setUnitConversions([]);
+    setProductVariants([]);
     setBarcodeNotice(null);
     setFormOpen(true);
   };
@@ -322,6 +338,30 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
     setProductImage(p.image || '');
     setProductVideoUrl(p.videoUrl || '');
     setUnitConversions(p.unitConversions || []);
+    setProductVariants(p.variants ? [...p.variants] : []);
+    setBarcodeNotice(null);
+    setFormOpen(true);
+  };
+
+  const openDuplicateForm = (p: ProductItem) => {
+    const draft = buildDuplicateProductDraft(p);
+    setEditingId(null);
+    setTitle(draft.title);
+    setDescription(draft.description);
+    setBarcode('');
+    setSku('');
+    setPrice(draft.price);
+    setPurchasePrice(draft.purchasePrice);
+    setBaseUnit(draft.unitLabel);
+    setInitialStockQty('0');
+    setMinStock(String(p.minStock ?? store.businessSettings?.lowStockThresholdDefault ?? 5));
+    setSupplierId(p.supplierId || '');
+    setCategoryId(draft.categoryId || store.categoryId || '');
+    setSubCategoryId(draft.subCategoryId || '');
+    setProductImage(draft.image);
+    setProductVideoUrl(draft.videoUrl);
+    setUnitConversions([]);
+    setProductVariants([]);
     setBarcodeNotice(null);
     setFormOpen(true);
   };
@@ -356,6 +396,7 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
             image: productImage.trim(),
             videoUrl: productVideoUrl.trim(),
             unitConversions: cleanConversions,
+            variants: normalizeProductVariants(productVariants, Math.round(Number(price))),
           }),
         });
         onSuccessToast('تم تحديث بيانات الصنف وصوره بنجاح.');
@@ -379,6 +420,10 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
             image: productImage.trim() || undefined,
             videoUrl: productVideoUrl.trim() || undefined,
             unitConversions: cleanConversions,
+            variants: (() => {
+              const clean = normalizeProductVariants(productVariants, Math.round(Number(price)));
+              return clean.length > 0 ? clean : undefined;
+            })(),
           }),
         });
         onSuccessToast('تمت إضافة الصنف ووسائطه إلى المخزون الموحد بنجاح.');
@@ -726,6 +771,11 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
                                       فيديو
                                     </span>
                                   )}
+                                  {p.variants && p.variants.length > 0 && (
+                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold shrink-0">
+                                      {formatVariantCountLabel(p.variants)}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-xs text-[#6B7280] truncate">
                                   {p.category}
@@ -740,7 +790,12 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
                           </td>
                           <td className="py-3 px-3 font-mono-num">
                             <div className="font-bold text-[#0E7C5B]">
-                              {formatYER(p.price)}
+                              {(() => {
+                                const pr = getProductDisplayPriceRange(p);
+                                return pr.hasRange
+                                  ? `${formatYER(pr.min)} – ${formatYER(pr.max)}`
+                                  : formatYER(pr.min);
+                              })()}
                             </div>
                             <div className="text-xs text-[#6B7280]">
                               {p.purchasePrice !== undefined
@@ -772,14 +827,25 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
                           </td>
                           {canManageInventory && (
                             <td className="py-3 px-3">
-                              <button
-                                type="button"
-                                onClick={() => openEditForm(p)}
-                                className="min-h-[36px] px-3 py-1.5 border border-[#D1CEC5] rounded-lg text-xs font-semibold hover:bg-[#F7F6F2] flex items-center gap-1 cursor-pointer"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                                <span>تعديل</span>
-                              </button>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  title="نسخ كحجم أو مقاس آخر"
+                                  aria-label={`نسخ ${p.title} كحجم أو مقاس آخر`}
+                                  onClick={() => openDuplicateForm(p)}
+                                  className="min-h-[36px] min-w-[36px] flex items-center justify-center border border-[#D1CEC5] rounded-lg text-[#0E7C5B] hover:bg-[#E6F4EF] cursor-pointer"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditForm(p)}
+                                  className="min-h-[36px] px-3 py-1.5 border border-[#D1CEC5] rounded-lg text-xs font-semibold hover:bg-[#F7F6F2] flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  <span>تعديل</span>
+                                </button>
+                              </div>
                             </td>
                           )}
                         </tr>
@@ -955,12 +1021,8 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
               </div>
             )}
 
-            {/* 1. Identification & Barcode */}
+            {/* 1. Essential Info (Always Visible) */}
             <div className="space-y-4">
-              <div className="text-xs font-bold text-[#121619]">
-                1. التعريف والباركود والتصنيف
-              </div>
-
               <div>
                 <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
                   اسم الصنف *
@@ -970,94 +1032,25 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
+                  placeholder="مثال: شاحن آيفون أصلي 20W"
                   className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-[#D1CEC5] rounded-xl"
                 />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                  الباركود (يمسح أو يستدعي البيانات من الدليل العام تلقائياً)
-                </label>
-                <div className="flex flex-wrap sm:flex-nowrap gap-2">
-                  <input
-                    type="text"
-                    value={barcode}
-                    onChange={(e) => setBarcode(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && barcode.trim()) {
-                        e.preventDefault();
-                        void handleBarcodeLookup(barcode);
-                      }
-                    }}
-                    onBlur={() => {
-                      if (!editingId && barcode.trim() && !title.trim()) {
-                        void handleBarcodeLookup(barcode);
-                      }
-                    }}
-                    placeholder="امسح أو اكتب رقم الباركود..."
-                    className="flex-1 min-w-[160px] min-h-[44px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
-                  />
-                  <button
-                    type="button"
-                    disabled={barcodeLookupBusy || !barcode.trim()}
-                    onClick={() => void handleBarcodeLookup(barcode)}
-                    className="min-h-[44px] px-3.5 bg-[#0E7C5B]/10 border border-[#0E7C5B]/30 text-[#0E7C5B] text-xs font-bold rounded-xl hover:bg-[#0E7C5B]/20 whitespace-nowrap disabled:opacity-50 cursor-pointer"
-                  >
-                    {barcodeLookupBusy ? 'جاري الجلب...' : 'استدعاء البيانات'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setScannerTarget('form')}
-                    aria-label="مسح الباركود بالكاميرا"
-                    className="min-h-[44px] px-3.5 bg-[#121619] text-white text-xs font-semibold rounded-xl hover:bg-[#272D33] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Camera className="w-4 h-4 text-[#10B981]" />
-                    <span className="hidden sm:inline">كاميرا الهاتف</span>
-                  </button>
-                </div>
-                {barcodeNotice && (
-                  <p
-                    role="status"
-                    className={`mt-2 text-xs px-3 py-2 rounded-xl border ${
-                      barcodeNotice.type === 'found'
-                        ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
-                        : 'bg-[#F7F6F2] border-[#E2DFD7] text-[#4B5563]'
-                    }`}
-                  >
-                    {barcodeNotice.text}
-                  </p>
-                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                    رمز الصنف (SKU)
+                    سعر البيع (ر.ي) *
                   </label>
                   <input
-                    type="text"
-                    value={sku}
-                    onChange={(e) => setSku(e.target.value)}
+                    type="number"
+                    min={1}
+                    required
+                    value={price}
+                    onChange={(e) => setPrice(e.target.value)}
+                    placeholder="4500"
                     className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
                   />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                    المورد الأساسي
-                  </label>
-                  <select
-                    value={supplierId}
-                    onChange={(e) => setSupplierId(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-[#D1CEC5] rounded-xl bg-white"
-                  >
-                    <option value="">غير محدد</option>
-                    {suppliers.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
                 </div>
 
                 <div>
@@ -1080,106 +1073,51 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
                     ))}
                   </select>
                 </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                    القسم الفرعي
-                  </label>
-                  <select
-                    value={subCategoryId}
-                    onChange={(e) => setSubCategoryId(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-[#D1CEC5] rounded-xl bg-white"
-                  >
-                    <option value="">بدون قسم فرعي</option>
-                    {subCategories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            {/* 2. Pricing & Stock */}
-            <div className="pt-5 border-t border-[#E2DFD7] space-y-4">
-              <div className="text-xs font-bold text-[#121619]">
-                2. التسعير والمخزون الأساسي
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                    سعر البيع (ر.ي) *
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={price}
-                    onChange={(e) => setPrice(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                    سعر الشراء / التكلفة (اختياري)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={purchasePrice}
-                    onChange={(e) => setPurchasePrice(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                    الوحدة الأساسية
-                  </label>
-                  <input
-                    type="text"
-                    value={baseUnit}
-                    onChange={(e) => setBaseUnit(e.target.value)}
-                    placeholder="قطعة / كيلو / عبوة"
-                    className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-[#D1CEC5] rounded-xl"
-                  />
-                </div>
-
-                {!editingId && (
-                  <div>
-                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                      الرصيد الافتتاحي
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={initialStockQty}
-                      onChange={(e) => setInitialStockQty(e.target.value)}
-                      className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
-                    />
-                  </div>
-                )}
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                    الحد الأدنى للتنبيه
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={minStock}
-                    onChange={(e) => setMinStock(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
-                  />
-                </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                  وصف الصنف (اختياري)
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-xs font-semibold text-[#4B5563]">
+                    وصف الصنف (اختياري)
+                  </label>
+                  <button
+                    type="button"
+                    disabled={aiDescLoading}
+                    onClick={async () => {
+                      if (!title.trim()) {
+                        onErrorToast('أدخل اسم الصنف أولاً ليتمكن المساعد الذكي من صياغة الوصف.');
+                        return;
+                      }
+                      setAiDescLoading(true);
+                      setAiPromoHint('');
+                      try {
+                        const selectedCategory =
+                          categories.find((c) => c.id === categoryId)?.name || store.category || undefined;
+                        const data = await merchantCatalogAiLib.draftProductCopy({
+                          productTitle: title.trim(),
+                          price: Number(price) || undefined,
+                          category: selectedCategory,
+                          storeName: store.name,
+                          vendorType: store.vendorType,
+                        });
+                        const finalDesc = String(data.generatedDescription || data.reply || '').trim();
+                        if (finalDesc) setDescription(finalDesc);
+                        if (data.promoOfferText) setAiPromoHint(String(data.promoOfferText));
+                        onSuccessToast('تم توليد وصف الصنف بالذكاء الاصطناعي.');
+                      } catch (err) {
+                        onErrorToast(
+                          err instanceof Error ? err.message : 'تعذر توليد وصف الصنف حالياً.'
+                        );
+                      } finally {
+                        setAiDescLoading(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 bg-[#0E7C5B]/10 border border-[#0E7C5B]/30 text-[#0E7C5B] text-xs font-bold rounded-xl hover:bg-[#0E7C5B]/15 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{aiDescLoading ? 'جاري التوليد...' : 'توليد وصف بالذكاء الاصطناعي'}</span>
+                  </button>
+                </div>
                 <textarea
                   rows={2}
                   value={description}
@@ -1187,11 +1125,18 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
                   placeholder="مواصفات الصنف أو حجمه أو ضمانه..."
                   className="w-full px-3.5 py-2.5 text-sm border border-[#D1CEC5] rounded-xl bg-white"
                 />
+                {aiPromoHint && (
+                  <div className="mt-2 p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
+                    <strong className="block mb-0.5">مقترح ترويجي:</strong>
+                    <span>{aiPromoHint}</span>
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* 3. Assortment Media Controls */}
+            {/* 2. Assortment Media Controls */}
             <AssortmentMediaControls
+              key={`inv-media-${editingId || 'new'}`}
               subjectType="product"
               itemTitle={title}
               itemDescription={description}
@@ -1201,219 +1146,422 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
               onImageChange={setProductImage}
               videoValue={productVideoUrl}
               onVideoChange={setProductVideoUrl}
+              defaultVideoExpanded={Boolean(editingId)}
               onErrorToast={(msg) => onErrorToast(msg)}
             />
 
-            {canCreateCat && onCreateCategory && (
-              <div className="border-t border-[#E2DFD7] pt-4">
-                <button
-                  type="button"
-                  onClick={() => setNewCatOpen((v) => !v)}
-                  className="min-h-[38px] text-xs font-bold text-[#0E7C5B] cursor-pointer"
-                >
-                  {newCatOpen ? 'إخفاء إضافة قسم جديد' : '+ إضافة قسم رئيسي/فرعي جديد'}
-                </button>
-                {newCatOpen && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+            {/* 3. Secondary Details (Collapsible to reduce clutter) */}
+            <div className="space-y-2.5">
+              <CollapsibleFormSection
+                key={`inv-barcode-${editingId || 'new'}`}
+                title="الباركود ورمز الصنف والمورد"
+                icon={<Barcode className="w-4 h-4" />}
+                summary={
+                  barcode || sku
+                    ? [barcode && `باركود: ${barcode}`, sku && `SKU: ${sku}`].filter(Boolean).join(' · ')
+                    : 'اختياري · مسح بالكاميرا، SKU، المورد'
+                }
+                defaultOpen={Boolean(editingId && (barcode || sku || supplierId))}
+              >
+                <div>
+                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                    الباركود (يمسح أو يستدعي البيانات من الدليل العام تلقائياً)
+                  </label>
+                  <div className="flex flex-wrap sm:flex-nowrap gap-2">
                     <input
                       type="text"
-                      value={newMainCatName}
-                      onChange={(e) => setNewMainCatName(e.target.value)}
-                      placeholder="قسم رئيسي جديد (اختياري)"
-                      className="min-h-[44px] px-3.5 py-2 text-xs border border-[#D1CEC5] rounded-xl"
-                    />
-                    <input
-                      type="text"
-                      value={newSubCatName}
-                      onChange={(e) => setNewSubCatName(e.target.value)}
-                      placeholder="قسم فرعي جديد (اختياري)"
-                      className="min-h-[44px] px-3.5 py-2 text-xs border border-[#D1CEC5] rounded-xl"
+                      value={barcode}
+                      onChange={(e) => setBarcode(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && barcode.trim()) {
+                          e.preventDefault();
+                          void handleBarcodeLookup(barcode);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (!editingId && barcode.trim() && !title.trim()) {
+                          void handleBarcodeLookup(barcode);
+                        }
+                      }}
+                      placeholder="امسح أو اكتب رقم الباركود..."
+                      className="flex-1 min-w-[160px] min-h-[44px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
                     />
                     <button
                       type="button"
-                      onClick={handleQuickCreateCategory}
-                      className="min-h-[44px] px-4 py-2 bg-[#121619] text-white text-xs font-bold rounded-xl cursor-pointer"
+                      disabled={barcodeLookupBusy || !barcode.trim()}
+                      onClick={() => void handleBarcodeLookup(barcode)}
+                      className="min-h-[44px] px-3.5 bg-[#0E7C5B]/10 border border-[#0E7C5B]/30 text-[#0E7C5B] text-xs font-bold rounded-xl hover:bg-[#0E7C5B]/20 whitespace-nowrap disabled:opacity-50 cursor-pointer"
                     >
-                      إنشاء وربط القسم
+                      {barcodeLookupBusy ? 'جاري الجلب...' : 'استدعاء البيانات'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScannerTarget('form')}
+                      aria-label="مسح الباركود بالكاميرا"
+                      className="min-h-[44px] px-3.5 bg-[#121619] text-white text-xs font-semibold rounded-xl hover:bg-[#272D33] flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Camera className="w-4 h-4 text-[#10B981]" />
+                      <span className="hidden sm:inline">كاميرا الهاتف</span>
                     </button>
                   </div>
-                )}
-              </div>
-            )}
+                  {barcodeNotice && (
+                    <p
+                      role="status"
+                      className={`mt-2 text-xs px-3 py-2 rounded-xl border ${
+                        barcodeNotice.type === 'found'
+                          ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+                          : 'bg-[#F7F6F2] border-[#E2DFD7] text-[#4B5563]'
+                      }`}
+                    >
+                      {barcodeNotice.text}
+                    </p>
+                  )}
+                </div>
 
-            {/* 4. Unit Conversions Builder */}
-            <div className="border-t border-[#E2DFD7] pt-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[#121619]">
-                  تحويلات الوحدات الإضافية (كرتون، درزن...)
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setUnitConversions((prev) => [
-                      ...prev,
-                      { unitName: 'كرتون', factorToBase: 12 },
-                    ])
-                  }
-                  className="min-h-[38px] px-3 text-xs font-bold text-[#0E7C5B] hover:bg-[#ECFDF5] rounded-xl cursor-pointer"
-                >
-                  + إضافة وحدة
-                </button>
-              </div>
-              <div className="divide-y divide-[#E2DFD7]">
-                {unitConversions.map((conv, idx) => (
-                  <div key={idx} className="py-4 first:pt-1 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#121619]">
-                        وحدة رقم {idx + 1}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setUnitConversions((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        aria-label="حذف الوحدة"
-                        className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-[#B91C1C] hover:bg-red-50 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>حذف الوحدة</span>
-                      </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                      رمز الصنف (SKU)
+                    </label>
+                    <input
+                      type="text"
+                      value={sku}
+                      onChange={(e) => setSku(e.target.value)}
+                      className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                      المورد الأساسي
+                    </label>
+                    <select
+                      value={supplierId}
+                      onChange={(e) => setSupplierId(e.target.value)}
+                      className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-[#D1CEC5] rounded-xl bg-white"
+                    >
+                      <option value="">غير محدد</option>
+                      {suppliers.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </CollapsibleFormSection>
+
+              <CollapsibleFormSection
+                key={`inv-stock-${editingId || 'new'}`}
+                title="تفاصيل المخزون والتكلفة والوحدة"
+                icon={<Package className="w-4 h-4" />}
+                summary={`الوحدة: ${baseUnit || 'قطعة'}${!editingId ? ` · رصيد: ${initialStockQty || 0}` : ''} · تنبيه: ${minStock || 0}`}
+                defaultOpen={false}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                      القسم الفرعي
+                    </label>
+                    <select
+                      value={subCategoryId}
+                      onChange={(e) => setSubCategoryId(e.target.value)}
+                      className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-[#D1CEC5] rounded-xl bg-white"
+                    >
+                      <option value="">بدون قسم فرعي</option>
+                      {subCategories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                      سعر الشراء / التكلفة (اختياري)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={purchasePrice}
+                      onChange={(e) => setPurchasePrice(e.target.value)}
+                      className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                      الوحدة الأساسية
+                    </label>
+                    <input
+                      type="text"
+                      value={baseUnit}
+                      onChange={(e) => setBaseUnit(e.target.value)}
+                      placeholder="قطعة / كيلو / عبوة"
+                      className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-[#D1CEC5] rounded-xl bg-white"
+                    />
+                  </div>
+
+                  {!editingId && (
+                    <div>
+                      <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                        الرصيد الافتتاحي
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={initialStockQty}
+                        onChange={(e) => setInitialStockQty(e.target.value)}
+                        className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                      />
                     </div>
+                  )}
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
-                          اسم الوحدة
-                        </label>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                      الحد الأدنى للتنبيه
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={minStock}
+                      onChange={(e) => setMinStock(e.target.value)}
+                      className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                    />
+                  </div>
+                </div>
+
+                {canCreateCat && onCreateCategory && (
+                  <div className="border-t border-[#E2DFD7] pt-3">
+                    <button
+                      type="button"
+                      onClick={() => setNewCatOpen((v) => !v)}
+                      className="min-h-[36px] text-xs font-bold text-[#0E7C5B] cursor-pointer"
+                    >
+                      {newCatOpen ? 'إخفاء إضافة قسم جديد' : '+ إضافة قسم رئيسي/فرعي جديد'}
+                    </button>
+                    {newCatOpen && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2.5">
                         <input
                           type="text"
-                          value={conv.unitName}
-                          onChange={(e) =>
-                            setUnitConversions((prev) =>
-                              prev.map((u, i) =>
-                                i === idx ? { ...u, unitName: e.target.value } : u
-                              )
-                            )
-                          }
-                          placeholder="كرتون"
-                          className="w-full min-h-[42px] px-3 text-xs border border-[#D1CEC5] rounded-xl bg-white"
+                          value={newMainCatName}
+                          onChange={(e) => setNewMainCatName(e.target.value)}
+                          placeholder="قسم رئيسي جديد (اختياري)"
+                          className="min-h-[42px] px-3.5 py-2 text-xs border border-[#D1CEC5] rounded-xl bg-white"
                         />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
-                          عدد القطع بالوحدة
-                        </label>
                         <input
-                          type="number"
-                          min={2}
-                          value={conv.factorToBase}
-                          onChange={(e) =>
-                            setUnitConversions((prev) =>
-                              prev.map((u, i) =>
-                                i === idx
-                                  ? { ...u, factorToBase: Number(e.target.value) || 1 }
-                                  : u
-                              )
-                            )
-                          }
-                          placeholder="12"
-                          className="w-full min-h-[42px] px-3 text-xs font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                          type="text"
+                          value={newSubCatName}
+                          onChange={(e) => setNewSubCatName(e.target.value)}
+                          placeholder="قسم فرعي جديد (اختياري)"
+                          className="min-h-[42px] px-3.5 py-2 text-xs border border-[#D1CEC5] rounded-xl bg-white"
                         />
+                        <button
+                          type="button"
+                          onClick={handleQuickCreateCategory}
+                          className="min-h-[42px] px-4 py-2 bg-[#121619] text-white text-xs font-bold rounded-xl cursor-pointer"
+                        >
+                          إنشاء وربط القسم
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </CollapsibleFormSection>
+
+              <CollapsibleFormSection
+                key={`inv-units-${editingId || 'new'}`}
+                title="تحويلات الوحدات الإضافية"
+                badge={unitConversions.length > 0 ? `${unitConversions.length} وحدات` : undefined}
+                summary={
+                  unitConversions.length > 0
+                    ? unitConversions.map((u) => u.unitName).filter(Boolean).join('، ')
+                    : 'اختياري · كرتون، درزن، شدة...'
+                }
+                defaultOpen={Boolean(editingId && unitConversions.length > 0)}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[#6B7280]">
+                    أضف وحدات بيع جملة أو تجزئة إضافية لهذا الصنف.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setUnitConversions((prev) => [
+                        ...prev,
+                        { unitName: 'كرتون', factorToBase: 12 },
+                      ])
+                    }
+                    className="min-h-[36px] px-3 text-xs font-bold text-[#0E7C5B] bg-[#0E7C5B]/10 hover:bg-[#0E7C5B]/15 rounded-xl cursor-pointer shrink-0"
+                  >
+                    + إضافة وحدة
+                  </button>
+                </div>
+                <div className="divide-y divide-[#E2DFD7]">
+                  {unitConversions.map((conv, idx) => (
+                    <div key={idx} className="py-3.5 first:pt-1 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#121619]">
+                          وحدة رقم {idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setUnitConversions((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          aria-label="حذف الوحدة"
+                          className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-[#B91C1C] hover:bg-red-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>حذف الوحدة</span>
+                        </button>
                       </div>
 
-                      <div>
-                        <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
-                          سعر البيع (ر.ي)
-                        </label>
-                        <input
-                          type="number"
-                          min={1}
-                          value={conv.salePrice ?? ''}
-                          onChange={(e) =>
-                            setUnitConversions((prev) =>
-                              prev.map((u, i) =>
-                                i === idx
-                                  ? {
-                                      ...u,
-                                      salePrice: e.target.value
-                                        ? Number(e.target.value)
-                                        : undefined,
-                                    }
-                                  : u
-                              )
-                            )
-                          }
-                          placeholder="اختياري"
-                          className="w-full min-h-[42px] px-3 text-xs font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
-                          سعر الشراء (ر.ي)
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          value={conv.purchasePrice ?? ''}
-                          onChange={(e) =>
-                            setUnitConversions((prev) =>
-                              prev.map((u, i) =>
-                                i === idx
-                                  ? {
-                                      ...u,
-                                      purchasePrice: e.target.value
-                                        ? Number(e.target.value)
-                                        : undefined,
-                                    }
-                                  : u
-                              )
-                            )
-                          }
-                          placeholder="اختياري"
-                          className="w-full min-h-[42px] px-3 text-xs font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
-                          باركود الوحدة
-                        </label>
-                        <div className="flex items-center gap-2">
-                          <div className="relative flex-1">
-                            <Barcode className="w-3.5 h-3.5 text-[#6B7280] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                            <input
-                              type="text"
-                              value={conv.barcode ?? ''}
-                              onChange={(e) =>
-                                setUnitConversions((prev) =>
-                                  prev.map((u, i) =>
-                                    i === idx
-                                      ? { ...u, barcode: e.target.value || undefined }
-                                      : u
-                                  )
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
+                            اسم الوحدة
+                          </label>
+                          <input
+                            type="text"
+                            value={conv.unitName}
+                            onChange={(e) =>
+                              setUnitConversions((prev) =>
+                                prev.map((u, i) =>
+                                  i === idx ? { ...u, unitName: e.target.value } : u
                                 )
-                              }
-                              placeholder="امسح أو اكتب باركود الوحدة"
-                              className="w-full min-h-[42px] pr-8 pl-3 text-xs font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
-                            />
+                              )
+                            }
+                            placeholder="كرتون"
+                            className="w-full min-h-[42px] px-3 text-xs border border-[#D1CEC5] rounded-xl bg-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
+                            عدد القطع بالوحدة
+                          </label>
+                          <input
+                            type="number"
+                            min={2}
+                            value={conv.factorToBase}
+                            onChange={(e) =>
+                              setUnitConversions((prev) =>
+                                prev.map((u, i) =>
+                                  i === idx
+                                    ? { ...u, factorToBase: Number(e.target.value) || 1 }
+                                    : u
+                                )
+                              )
+                            }
+                            placeholder="12"
+                            className="w-full min-h-[42px] px-3 text-xs font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
+                            سعر البيع (ر.ي)
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={conv.salePrice ?? ''}
+                            onChange={(e) =>
+                              setUnitConversions((prev) =>
+                                prev.map((u, i) =>
+                                  i === idx
+                                    ? {
+                                        ...u,
+                                        salePrice: e.target.value
+                                          ? Number(e.target.value)
+                                          : undefined,
+                                      }
+                                    : u
+                                )
+                              )
+                            }
+                            placeholder="اختياري"
+                            className="w-full min-h-[42px] px-3 text-xs font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
+                            سعر الشراء (ر.ي)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={conv.purchasePrice ?? ''}
+                            onChange={(e) =>
+                              setUnitConversions((prev) =>
+                                prev.map((u, i) =>
+                                  i === idx
+                                    ? {
+                                        ...u,
+                                        purchasePrice: e.target.value
+                                          ? Number(e.target.value)
+                                          : undefined,
+                                      }
+                                    : u
+                                )
+                              )
+                            }
+                            placeholder="اختياري"
+                            className="w-full min-h-[42px] px-3 text-xs font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
+                            باركود الوحدة
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <div className="relative flex-1">
+                              <Barcode className="w-3.5 h-3.5 text-[#6B7280] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                type="text"
+                                value={conv.barcode ?? ''}
+                                onChange={(e) =>
+                                  setUnitConversions((prev) =>
+                                    prev.map((u, i) =>
+                                      i === idx
+                                        ? { ...u, barcode: e.target.value || undefined }
+                                        : u
+                                    )
+                                  )
+                                }
+                                placeholder="امسح أو اكتب باركود الوحدة"
+                                className="w-full min-h-[42px] pr-8 pl-3 text-xs font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setScannerTarget({ unitIdx: idx })}
+                              aria-label={`مسح باركود وحدة ${conv.unitName || idx + 1} بالكاميرا`}
+                              title="مسح باركود الوحدة بكاميرا الهاتف"
+                              className="min-h-[42px] min-w-[42px] px-3 flex items-center justify-center rounded-xl border border-[#D1CEC5] bg-white hover:border-[#0E7C5B] text-[#0E7C5B] cursor-pointer shrink-0"
+                            >
+                              <Camera className="w-4 h-4" />
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => setScannerTarget({ unitIdx: idx })}
-                            aria-label={`مسح باركود وحدة ${conv.unitName || idx + 1} بالكاميرا`}
-                            title="مسح باركود الوحدة بكاميرا الهاتف"
-                            className="min-h-[42px] min-w-[42px] px-3 flex items-center justify-center rounded-xl border border-[#D1CEC5] bg-white hover:border-[#0E7C5B] text-[#0E7C5B] cursor-pointer shrink-0"
-                          >
-                            <Camera className="w-4 h-4" />
-                          </button>
                         </div>
                       </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              </CollapsibleFormSection>
+
+              <ProductVariantsEditor
+                key={`inv-variants-${editingId || 'new'}`}
+                variants={productVariants}
+                onChange={setProductVariants}
+                fallbackPrice={Math.round(Number(price) || 0)}
+                defaultOpen={Boolean(editingId && productVariants.length > 0)}
+                onErrorToast={(msg) => onErrorToast(msg)}
+              />
             </div>
             </div>
 

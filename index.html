@@ -10,7 +10,6 @@
     <meta name="apple-mobile-web-app-title" content="كنز اليمن" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="canonical" href="https://ais-pre-mwuo763yag756raxdwqw72-1012547033472.europe-west2.run.app/" />
     <title>كنز اليمن | التجارة والخدمات المتكاملة</title>
     <meta
@@ -57,7 +56,7 @@
       // Gracefully handle Vite HMR client websocket errors behind preview proxies
       if (typeof window !== 'undefined') {
         const origWs = window.WebSocket;
-        window.WebSocket = function(url, protocols) {
+        const WrappedWebSocket = function(url, protocols) {
           try {
             const ws = new origWs(url, protocols);
             ws.addEventListener('error', (e) => {
@@ -74,10 +73,13 @@
             };
           }
         };
-        window.WebSocket.CONNECTING = 0;
-        window.WebSocket.OPEN = 1;
-        window.WebSocket.CLOSING = 2;
-        window.WebSocket.CLOSED = 3;
+        WrappedWebSocket.prototype = origWs.prototype;
+        Object.setPrototypeOf(WrappedWebSocket, origWs);
+        WrappedWebSocket.CONNECTING = 0;
+        WrappedWebSocket.OPEN = 1;
+        WrappedWebSocket.CLOSING = 2;
+        WrappedWebSocket.CLOSED = 3;
+        window.WebSocket = WrappedWebSocket;
       }
     </script>
   </head>
@@ -85,7 +87,11 @@
     <div id="root">
       <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;background:#0F1419;color:#fff;font-family:'Readex Pro','IBM Plex Sans Arabic',sans-serif;direction:rtl;padding:24px;text-align:center;">
         <div style="width:64px;height:64px;border-radius:16px;background:#0E7C5B;display:flex;align-items:center;justify-content:center;margin-bottom:16px;box-shadow:0 4px 12px rgba(14,124,91,0.4);">
-          <span style="font-size:32px;">💎</span>
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12l4 6-10 13L2 9Z" />
+            <path d="M11 3 8 9l4 13 4-13-3-6" />
+            <path d="M2 9h20" />
+          </svg>
         </div>
         <div style="font-size:22px;font-weight:800;margin-bottom:8px;letter-spacing:-0.5px;">كنز اليمن</div>
         <div style="font-size:14px;color:#94A3B8;margin-bottom:24px;">بوابتك الشاملة للتجارة والخدمات المتكاملة</div>

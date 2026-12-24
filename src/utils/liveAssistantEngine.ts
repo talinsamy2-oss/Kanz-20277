@@ -710,11 +710,14 @@ export function parseLiveCommandToActionIntent(rawCommand: string): ParsedLiveIn
     }
   }
 
-  // Appointment scheduling ("حدد موعد" / "بكرة الساعة 2:30 العصر")
+  // Appointment scheduling ("حدد موعد" / "بكرة الساعة 2:30 العصر") — exclude delivery ETA questions
   if (
-    /موعد|جدول زيار|جدولة زيار|بكره الساعه|بكرة الساعة|غدا الساعه|غداً الساعة|تحديد وقت|الزياره الساعه|الزيارة الساعة/i.test(
+    (/حدد\s*موعد|تحديد\s*موعد|احجز\s*موعد|حجز\s*موعد|جدول\s*زيار|جدولة\s*زيار|موعد\s*(?:ال)?معاين|موعد\s*(?:ال)?فحص|تغيير\s*(?:ال)?موعد|بكره الساعه|بكرة الساعة|غدا الساعه|غداً الساعة|تحديد وقت|الزياره الساعه|الزيارة الساعة/i.test(
       lower
-    )
+    ) ||
+      (/موعد/i.test(lower) &&
+        /(?:الساعه|الساعة|عصر|صباح|مساء|ظهر|بكر|غد)/i.test(lower))) &&
+    !/^(?:كم|متى|ما هو|ما هي|ايش|وش)\s+موعد\s+(?:التوصيل|الشحن|التسليم)/i.test(lower)
   ) {
     const sched = extractSchedulePreference(normalized);
     return {
@@ -804,22 +807,22 @@ export function parseLiveCommandToActionIntent(rawCommand: string): ParsedLiveIn
     return { kind: 'ask_knowledge', query: normalized, quantity: 1 };
   }
 
-  // Browse marketplace (products, stores, craftsmen, haraj, real estate)
+  // Browse & catalog search (products, stores, craftsmen, haraj, real estate)
   if (
-    /^(استعرض|اعرض|وريني|ورني|تصفح|شوف|ابحث عن|بحث عن|وش المتوفر|ما المتوفر|قائمه|قائمة)/i.test(
+    /^(استعرض|اعرض|وريني|ورني|تصفح|شوف|ابحث عن|ابحث لي عن|بحث عن|دور على|دوّر على|وش المتوفر|ما المتوفر|وش عندكم|عندكم|هل يوجد|قائمه|قائمة)(?=$|\s)/i.test(
       lower
     ) ||
     /(متاجر|محلات|منتجات|خدمات|عقارات|شقق|حراج|مزادات)\s*(متاح|مفتوح|الكل|جديد)?/i.test(lower)
   ) {
     let browseScope: ParsedLiveIntent['browseScope'] = 'all';
     const hasStoreWord = /متجر|متاجر|محل|محلات/i.test(lower);
-    const hasProductWord = /منتج|منتجات|سلع|عسل|بن|قهو/i.test(lower);
+    const hasProductWord = /منتج|منتجات|سلع|عسل|بن|قهو|قشر|بهار/i.test(lower);
     if (hasStoreWord && hasProductWord) browseScope = 'all';
     else if (hasStoreWord) browseScope = 'store';
     else if (/فني|مهني|صيانه|صيانة|خدمات/i.test(lower)) browseScope = 'craftsman';
     else if (/حراج|مستعمل/i.test(lower)) browseScope = 'haraj';
     else if (/عقار|شقه|شقة|بيت|ارض|أرض/i.test(lower)) browseScope = 'real_estate';
-    else if (hasProductWord) browseScope = 'product';
+    else if (/^(?:ابحث عن|ابحث لي عن|بحث عن|دور على|دوّر على|وش عندكم|عندكم|هل يوجد)\s+/i.test(lower) || hasProductWord) browseScope = 'product';
     return {
       kind: 'browse_marketplace',
       query: normalized,
@@ -888,11 +891,11 @@ export function parseLiveCommandToActionIntent(rawCommand: string): ParsedLiveIn
     quantity = 3;
   }
 
+  // Explicit purchase intent only — never force general conversation or unclear phrases into random product drafts
   if (
-    /شراء|اشتري|أشتري|اطلب|أطلب|طلب|ابي|أبي|ابغى|أبغى|عايز|عسل|بن|قشر|بهارات|منتج|سلعة|كم سعر|سعر/i.test(
+    /شراء|اشتري|أشتري|شري|اطلب|أطلب|جهز طلب|ابي\s+اطلب|ابغى\s+اطلب|ابغى\s+اشتري|ابي\s+اشتري|عايز\s+اشتري|عسل|بن\s+حرازي|بن\s+يمني|قشر|بهارات|(?:ابي|أبي|ابغى|أبغى|عايز|ودي\s+ب|هات|جب\s+لي)\s+(?:\d+\s+)?(?:عسل|بن|قشر|قهو|كيلو|علب|عبو|حبه|حب)/i.test(
       lower
-    ) ||
-    normalized.length >= 2
+    )
   ) {
     return {
       kind: 'purchase',

@@ -10,7 +10,6 @@ import type {
   PlatformOrder,
   PlatformUser,
   StoreVendor,
-  UserRole,
   WalletProvider,
   WalletTransaction,
 } from '../types/platform';
@@ -239,6 +238,17 @@ export function estimateDeliveryEtaMinutes(params: {
 }
 
 export function generateSecurityPin(): string {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    const limit = Math.floor(0x100000000 / 9000) * 9000;
+    let value = 0;
+    do {
+      cryptoObj.getRandomValues(buf);
+      value = buf[0];
+    } while (value >= limit);
+    return String(1000 + (value % 9000));
+  }
   return String(Math.floor(1000 + Math.random() * 9000));
 }
 
@@ -1420,101 +1430,6 @@ export interface PlatformLedgerSummary {
   driverRemittedPendingCount: number;
 }
 
-export interface WalletAccountRegisterEntry {
-  userId: string;
-  name: string;
-  phone: string;
-  role: UserRole;
-  accountStatus: PlatformUser['accountStatus'];
-  walletBalance: number;
-  transactionCount: number;
-  verifiedCredits: number;
-  verifiedDebits: number;
-  pendingAmount: number;
-  pendingCount: number;
-  lastActivityAt?: string;
-}
-
-function normalizeAccountParty(value: string): string {
-  return value.trim().toLowerCase().replace(/\s+/g, ' ');
-}
-
-export function buildWalletAccountRegister(params: {
-  users: PlatformUser[];
-  transactions: WalletTransaction[];
-  stores?: StoreVendor[];
-}): WalletAccountRegisterEntry[] {
-  const { users, transactions, stores = [] } = params;
-  const entries = new Map<string, WalletAccountRegisterEntry>();
-  const aliases = new Map<string, Set<string>>();
-  const addAlias = (name: string | undefined, userId: string) => {
-    if (!name?.trim()) return;
-    const key = normalizeAccountParty(name);
-    const owners = aliases.get(key) || new Set<string>();
-    owners.add(userId);
-    aliases.set(key, owners);
-  };
-
-  for (const user of users) {
-    entries.set(user.id, {
-      userId: user.id,
-      name: user.name,
-      phone: user.phone,
-      role: user.role,
-      accountStatus: user.accountStatus,
-      walletBalance: Math.max(0, Math.round(user.walletBalance || 0)),
-      transactionCount: 0,
-      verifiedCredits: 0,
-      verifiedDebits: 0,
-      pendingAmount: 0,
-      pendingCount: 0,
-    });
-    addAlias(user.name, user.id);
-    addAlias(user.storeName, user.id);
-  }
-  for (const store of stores) {
-    if (entries.has(store.ownerId)) addAlias(store.name, store.ownerId);
-  }
-
-  for (const transaction of transactions) {
-    const from = aliases.get(normalizeAccountParty(transaction.fromUser));
-    const to = aliases.get(normalizeAccountParty(transaction.toUser));
-    const relatedUserIds = new Set<string>();
-    if (entries.has(transaction.actorUserId || '')) relatedUserIds.add(transaction.actorUserId!);
-    if (entries.has(transaction.targetUserId || '')) relatedUserIds.add(transaction.targetUserId!);
-    from?.forEach((userId) => relatedUserIds.add(userId));
-    to?.forEach((userId) => relatedUserIds.add(userId));
-
-    for (const userId of relatedUserIds) {
-      const entry = entries.get(userId)!;
-      const actorMatch = transaction.actorUserId === userId;
-      const targetMatch = transaction.targetUserId === userId;
-      const fromMatch = from?.has(userId) || false;
-      const toMatch = to?.has(userId) || false;
-      const actorCredits = actorMatch &&
-        (transaction.txType === 'wallet_topup' || transaction.txType === 'order_refund');
-      const actorDebits = actorMatch &&
-        (transaction.txType === 'customer_payment' || transaction.txType === 'delivery_transfer');
-
-      entry.transactionCount += 1;
-      if (!entry.lastActivityAt || transaction.createdAt > entry.lastActivityAt) {
-        entry.lastActivityAt = transaction.createdAt;
-      }
-      if (transaction.status === 'pending') {
-        entry.pendingCount += 1;
-        entry.pendingAmount += Math.round(transaction.amount);
-      }
-      if (transaction.status !== 'verified') continue;
-      if (fromMatch || actorDebits) entry.verifiedDebits += Math.round(transaction.amount);
-      if (toMatch || targetMatch || actorCredits) entry.verifiedCredits += Math.round(transaction.amount);
-    }
-  }
-
-  return Array.from(entries.values()).sort(
-    (a, b) => b.walletBalance - a.walletBalance || a.name.localeCompare(b.name, 'ar')
-  );
-}
-
 export function computePlatformLedgerSummary(params: {
   orders: PlatformOrder[];
   users: PlatformUser[];
@@ -1630,14 +1545,6 @@ export function getTransactionsForUser(
   if (user.role === 'admin' || user.role === 'staff') {
     return transactions;
   }
-  return getTransactionsForAccount(user, transactions, stores);
-}
-
-export function getTransactionsForAccount(
-  user: PlatformUser,
-  transactions: WalletTransaction[],
-  stores: StoreVendor[]
-): WalletTransaction[] {
   const ownedStoreNames = new Set(
     stores.filter((s) => s.ownerId === user.id).map((s) => s.name)
   );

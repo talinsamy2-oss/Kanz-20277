@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { CollapsibleFormSection } from './ui/CollapsibleFormSection';
 import {
   Shield,
   Sliders,
@@ -47,9 +48,26 @@ import {
   Stethoscope,
 } from 'lucide-react';
 import { AssortmentMediaControls } from './media/AssortmentMediaControls';
-import { EngagementAnalyticsPanel } from './admin/EngagementAnalyticsPanel';
-import { ContentModerationPanel } from './admin/ContentModerationPanel';
-import { AdminCommunityHubPanel } from './admin/AdminCommunityHubPanel';
+import { ProductVariantsEditor } from './media/ProductVariantsEditor';
+import { WebMediaSearchModal } from './media/WebMediaSearchModal';
+import { normalizeProductVariants } from '../utils/productVariants';
+import type { ProductVariant } from '../types/platform';
+
+const LazyEngagementAnalyticsPanel = lazy(() =>
+  import('./admin/EngagementAnalyticsPanel').then((m) => ({
+    default: m.EngagementAnalyticsPanel,
+  }))
+);
+const LazyContentModerationPanel = lazy(() =>
+  import('./admin/ContentModerationPanel').then((m) => ({
+    default: m.ContentModerationPanel,
+  }))
+);
+const LazyAdminCommunityHubPanel = lazy(() =>
+  import('./admin/AdminCommunityHubPanel').then((m) => ({
+    default: m.AdminCommunityHubPanel,
+  }))
+);
 import type {
   ChatMessage,
   CommissionConfig,
@@ -109,7 +127,6 @@ import { mergeSiteContent, sanitizeSafeMediaUrl } from '../utils/siteContentEngi
 import {
   computePlatformLedgerSummary,
   resolveOrderEscrowStage,
-  type WalletAccountRegisterEntry,
 } from '../utils/accountingEngine';
 import {
   ALL_PERMISSIONS,
@@ -156,19 +173,78 @@ import {
   readVideoToDataUrl,
 } from '../utils/imageHelpers';
 import { FourPartyEscrowCard } from './FourPartyEscrowCard';
-import { DocumentExportModal } from './business/DocumentExportModal';
-import { DatabaseControlPanel } from './admin/DatabaseControlPanel';
-import { SiteContentManagerPanel } from './admin/SiteContentManagerPanel';
-import { LiveOperationsPanel } from './admin/LiveOperationsPanel';
-import { DisputeResolutionHub } from './admin/DisputeResolutionHub';
-import { PaymentMethodsManagerPanel } from './admin/PaymentMethodsManagerPanel';
-import { AiVoiceControlPanel } from './admin/AiVoiceControlPanel';
-import { PrivateAiLibrariesPanel } from './admin/PrivateAiLibrariesPanel';
-import { VsCodroidSyncPanel } from './admin/VsCodroidSyncPanel';
-import { FinancialReconciliationPanel } from './admin/FinancialReconciliationPanel';
-import { AdminStorageQueuePanel } from './admin/AdminStorageQueuePanel';
-import { DevNotesPanel } from './admin/DevNotesPanel';
-import { ComprehensiveSalesReportPanel } from './business/ComprehensiveSalesReportPanel';
+
+const LazyDocumentExportModal = lazy(() =>
+  import('./business/DocumentExportModal').then((m) => ({
+    default: m.DocumentExportModal,
+  }))
+);
+const LazyDatabaseControlPanel = lazy(() =>
+  import('./admin/DatabaseControlPanel').then((m) => ({
+    default: m.DatabaseControlPanel,
+  }))
+);
+const LazySiteContentManagerPanel = lazy(() =>
+  import('./admin/SiteContentManagerPanel').then((m) => ({
+    default: m.SiteContentManagerPanel,
+  }))
+);
+const LazyLiveOperationsPanel = lazy(() =>
+  import('./admin/LiveOperationsPanel').then((m) => ({
+    default: m.LiveOperationsPanel,
+  }))
+);
+const LazyDisputeResolutionHub = lazy(() =>
+  import('./admin/DisputeResolutionHub').then((m) => ({
+    default: m.DisputeResolutionHub,
+  }))
+);
+const LazyPaymentMethodsManagerPanel = lazy(() =>
+  import('./admin/PaymentMethodsManagerPanel').then((m) => ({
+    default: m.PaymentMethodsManagerPanel,
+  }))
+);
+const LazyAiVoiceControlPanel = lazy(() =>
+  import('./admin/AiVoiceControlPanel').then((m) => ({
+    default: m.AiVoiceControlPanel,
+  }))
+);
+const LazyPrivateAiLibrariesPanel = lazy(() =>
+  import('./admin/PrivateAiLibrariesPanel').then((m) => ({
+    default: m.PrivateAiLibrariesPanel,
+  }))
+);
+const LazyVsCodroidSyncPanel = lazy(() =>
+  import('./admin/VsCodroidSyncPanel').then((m) => ({
+    default: m.VsCodroidSyncPanel,
+  }))
+);
+const LazyFinancialReconciliationPanel = lazy(() =>
+  import('./admin/FinancialReconciliationPanel').then((m) => ({
+    default: m.FinancialReconciliationPanel,
+  }))
+);
+const LazyAdminStorageQueuePanel = lazy(() =>
+  import('./admin/AdminStorageQueuePanel').then((m) => ({
+    default: m.AdminStorageQueuePanel,
+  }))
+);
+const LazyDevNotesPanel = lazy(() =>
+  import('./admin/DevNotesPanel').then((m) => ({
+    default: m.DevNotesPanel,
+  }))
+);
+const LazyComprehensiveSalesReportPanel = lazy(() =>
+  import('./business/ComprehensiveSalesReportPanel').then((m) => ({
+    default: m.ComprehensiveSalesReportPanel,
+  }))
+);
+
+const AdminPanelFallback: React.FC = () => (
+  <div className="bg-white border border-[#E2DFD7] rounded-xl p-8 text-center text-sm text-[#5C666E]">
+    جاري تحميل اللوحة...
+  </div>
+);
 import { downloadFinancialExcelReport } from '../utils/excelExport';
 import { resolveAdminWorkspaceMode } from '../utils/storefrontLayoutEngine';
 import { buildAdminUrgentTasks } from '../utils/fulfillmentEnhancements';
@@ -879,6 +955,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [pendingDeleteCategoryId, setPendingDeleteCategoryId] = useState<
     string | null
   >(null);
+  const [catMediaSearchTarget, setCatMediaSearchTarget] = useState<
+    'newMain' | 'newSub' | 'edit' | null
+  >(null);
 
   const updateCategorySafely = async (
     categoryId: string,
@@ -957,6 +1036,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [editProdDesc, setEditProdDesc] = useState('');
   const [editProdImage, setEditProdImage] = useState('');
   const [editProdVideoUrl, setEditProdVideoUrl] = useState('');
+  const [editProdVariants, setEditProdVariants] = useState<ProductVariant[]>([]);
   const [editProdMainCatId, setEditProdMainCatId] = useState('');
   const [editProdSubCatId, setEditProdSubCatId] = useState('');
   const [docBusyId, setDocBusyId] = useState<string | null>(null);
@@ -1016,14 +1096,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [txStatusFilter, setTxStatusFilter] = useState<
     'all' | 'pending' | 'verified' | 'rejected'
   >('all');
-  const [accountSearch, setAccountSearch] = useState('');
-  const [accountRoleFilter, setAccountRoleFilter] = useState<'all' | UserRole>('all');
-  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
-  const [walletAccountRegister, setWalletAccountRegister] = useState<WalletAccountRegisterEntry[]>([]);
-  const [accountRegisterLoading, setAccountRegisterLoading] = useState(false);
-  const [accountRegisterError, setAccountRegisterError] = useState('');
-  const [selectedAccountTransactions, setSelectedAccountTransactions] = useState<WalletTransaction[]>([]);
-  const [selectedStatementLoading, setSelectedStatementLoading] = useState(false);
   const [disputeNoteByOrder, setDisputeNoteByOrder] = useState<
     Record<string, string>
   >({});
@@ -1198,80 +1270,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     if (txStatusFilter === 'all') return transactions;
     return transactions.filter((t) => t.status === txStatusFilter);
   }, [transactions, txStatusFilter]);
-
-  useEffect(() => {
-    if (!canFinance || tab !== 'finance') return;
-    let active = true;
-    setAccountRegisterLoading(true);
-    setAccountRegisterError('');
-    fetch('/api/admin/finance/accounts', { credentials: 'include' })
-      .then(async (res) => {
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'تعذر تحميل سجل الحسابات المالية.');
-        if (active) setWalletAccountRegister(Array.isArray(data.accounts) ? data.accounts : []);
-      })
-      .catch((error) => {
-        if (active) {
-          setAccountRegisterError(
-            error instanceof Error ? error.message : 'تعذر تحميل سجل الحسابات المالية.'
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setAccountRegisterLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [canFinance, tab, currentUser?.id, transactions.length, transactions[0]?.id]);
-
-  useEffect(() => {
-    if (!canFinance || !selectedAccountId) {
-      setSelectedAccountTransactions([]);
-      return;
-    }
-    let active = true;
-    setSelectedStatementLoading(true);
-    fetch(`/api/admin/finance/accounts/${encodeURIComponent(selectedAccountId)}/transactions`, {
-      credentials: 'include',
-    })
-      .then(async (res) => {
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'تعذر تحميل كشف الحساب.');
-        if (active) {
-          setSelectedAccountTransactions(Array.isArray(data.transactions) ? data.transactions : []);
-        }
-      })
-      .catch((error) => {
-        if (active) {
-          setSelectedAccountTransactions([]);
-          setAccountRegisterError(
-            error instanceof Error ? error.message : 'تعذر تحميل كشف الحساب.'
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setSelectedStatementLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [canFinance, selectedAccountId, currentUser?.id]);
-
-  const filteredWalletAccounts = useMemo(() => {
-    const query = accountSearch.trim().toLowerCase();
-    return walletAccountRegister.filter((account) => {
-      const matchesRole = accountRoleFilter === 'all' || account.role === accountRoleFilter;
-      const matchesSearch =
-        !query ||
-        account.name.toLowerCase().includes(query) ||
-        account.phone.toLowerCase().includes(query) ||
-        account.userId.toLowerCase().includes(query);
-      return matchesRole && matchesSearch;
-    });
-  }, [walletAccountRegister, accountSearch, accountRoleFilter]);
-  const selectedWalletAccount =
-    walletAccountRegister.find((account) => account.userId === selectedAccountId) || null;
 
   const pendingEscrowVerifications = useMemo(
     () =>
@@ -2617,30 +2615,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
             <div>
               <label
-                htmlFor="cfg-healthcare-comm"
-                className="block text-xs font-semibold text-[#121619] mb-1.5"
-              >
-                عمولة المنصة من الاستشارات الطبية (%، من مستحق المنشأة)
-              </label>
-              <input
-                id="cfg-healthcare-comm"
-                type="number"
-                min={0}
-                max={50}
-                step={0.5}
-                value={draftConfig.healthcareCommissionPercent ?? draftConfig.craftsmanCommissionPercent}
-                onChange={(e) =>
-                  setDraftConfig({
-                    ...draftConfig,
-                    healthcareCommissionPercent: Number(e.target.value),
-                  })
-                }
-                className="w-full px-3.5 py-2.5 text-sm bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
-              />
-            </div>
-
-            <div>
-              <label
                 htmlFor="cfg-dist-fee"
                 className="block text-xs font-semibold text-[#121619] mb-1.5"
               >
@@ -3907,8 +3881,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </h2>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="sm:col-span-2">
+              <div className="space-y-3">
+                <div>
                   <label
                     htmlFor="admin-main-cat-name"
                     className="block text-xs font-semibold text-[#121619] mb-1"
@@ -3922,148 +3896,170 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     value={newMainCatName}
                     onChange={(e) => setNewMainCatName(e.target.value)}
                     placeholder="مثال: صيدلية وعناية صحية"
-                    className="w-full px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg"
+                    className="w-full min-h-[42px] px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg"
                   />
                 </div>
-                <div>
-                  <label
-                    htmlFor="admin-main-cat-type"
-                    className="block text-xs font-semibold text-[#121619] mb-1"
-                  >
-                    نطاق النشاط
-                  </label>
-                  <select
-                    id="admin-main-cat-type"
-                    value={newMainCatVendorType}
-                    onChange={(e) =>
-                      setNewMainCatVendorType(
-                        e.target.value as 'all' | 'store' | 'craftsman'
-                      )
-                    }
-                    className="w-full px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg"
-                  >
-                    <option value="all">الكل (متاجر ومهن)</option>
-                    <option value="store">متاجر تجارية فقط</option>
-                    <option value="craftsman">أصحاب مهن فقط</option>
-                  </select>
-                </div>
-                <div>
-                  <label
-                    htmlFor="admin-main-cat-order"
-                    className="block text-xs font-semibold text-[#121619] mb-1"
-                  >
-                    ترتيب العرض
-                  </label>
-                  <input
-                    id="admin-main-cat-order"
-                    type="number"
-                    min={1}
-                    value={newMainCatOrder}
-                    onChange={(e) => setNewMainCatOrder(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg font-mono-num"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor="admin-main-cat-desc"
-                    className="block text-xs font-semibold text-[#121619] mb-1"
-                  >
-                    وصف مختصر (اختياري)
-                  </label>
-                  <input
-                    id="admin-main-cat-desc"
-                    type="text"
-                    value={newMainCatDesc}
-                    onChange={(e) => setNewMainCatDesc(e.target.value)}
-                    placeholder="توضيح موجز لما يندرج تحت هذا القسم..."
-                    className="w-full px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg"
-                  />
-                </div>
-                <div className="sm:col-span-2 p-3 rounded-xl bg-[#F7F6F2] border border-[#E2DFD7] space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label
-                      htmlFor="admin-main-cat-image-url"
-                      className="text-xs font-semibold text-[#121619] flex items-center gap-1.5"
-                    >
-                      <ImagePlus className="w-4 h-4 text-[#0E7C5B]" />
-                      <span>صورة القسم الحية (تظهر في الشريط المتحرك أعلى السوق)</span>
-                    </label>
-                    {newMainCatImage && (
-                      <button
-                        type="button"
-                        onClick={() => setNewMainCatImage('')}
-                        className="text-[11px] font-semibold text-red-700 hover:underline cursor-pointer"
+
+                <CollapsibleFormSection
+                  title="خيارات وصورة القسم"
+                  icon={<ImagePlus className="w-4 h-4" />}
+                  summary={
+                    newMainCatImage || newMainCatDesc
+                      ? [newMainCatDesc && 'يوجد وصف', newMainCatImage && 'تم اختيار صورة'].filter(Boolean).join(' · ')
+                      : 'اختياري · نطاق النشاط، الترتيب، الوصف والصورة'
+                  }
+                  defaultOpen={false}
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="admin-main-cat-type"
+                        className="block text-xs font-semibold text-[#121619] mb-1"
                       >
-                        مسح الصورة
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <div className="w-16 h-12 rounded-lg overflow-hidden border border-[#D1CEC5] bg-white shrink-0 flex items-center justify-center">
-                      {sanitizeSafeMediaUrl(newMainCatImage, '') ? (
-                        <img
-                          src={sanitizeSafeMediaUrl(newMainCatImage, '')}
-                          alt="معاينة صورة القسم"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <ImagePlus className="w-4 h-4 text-[#6B7280]" />
-                      )}
+                        نطاق النشاط
+                      </label>
+                      <select
+                        id="admin-main-cat-type"
+                        value={newMainCatVendorType}
+                        onChange={(e) =>
+                          setNewMainCatVendorType(
+                            e.target.value as 'all' | 'store' | 'craftsman'
+                          )
+                        }
+                        className="w-full px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg bg-white"
+                      >
+                        <option value="all">الكل (متاجر ومهن)</option>
+                        <option value="store">متاجر تجارية فقط</option>
+                        <option value="craftsman">أصحاب مهن فقط</option>
+                      </select>
                     </div>
-                    <input
-                      id="admin-main-cat-image-url"
-                      type="text"
-                      value={newMainCatImage}
-                      onChange={(e) => setNewMainCatImage(e.target.value)}
-                      placeholder="رابط صورة https://... أو ارفع صورة من جهازك"
-                      className="flex-1 min-w-0 px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-lg"
-                    />
-                    <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white border border-[#D1CEC5] rounded-lg hover:border-[#0E7C5B] cursor-pointer whitespace-nowrap shrink-0">
-                      <Upload className="w-3.5 h-3.5 text-[#0E7C5B]" />
-                      <span>رفع صورة</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0];
-                          e.target.value = '';
-                          if (!file) return;
-                          try {
-                            const dataUrl = await compressImageToDataUrl(file, 900, 0.82);
-                            setNewMainCatImage(dataUrl);
-                          } catch {
-                            setErrorNote('تعذر ضغط أو قراءة ملف الصورة المحدد.');
-                          }
-                        }}
-                      />
-                    </label>
-                  </div>
-                  <div className="flex items-center gap-1.5 overflow-x-auto pt-1">
-                    <span className="text-[11px] text-[#4B5563] whitespace-nowrap shrink-0">
-                      صور جاهزة:
-                    </span>
-                    {CATEGORY_PRESET_IMAGES.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => setNewMainCatImage(preset.url)}
-                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                          newMainCatImage === preset.url
-                            ? 'border-[#0E7C5B] bg-[#E6F4EF] text-[#0E7C5B]'
-                            : 'border-[#D1CEC5] bg-white text-[#121619] hover:border-[#0E7C5B]'
-                        }`}
+                    <div>
+                      <label
+                        htmlFor="admin-main-cat-order"
+                        className="block text-xs font-semibold text-[#121619] mb-1"
                       >
-                        <img
-                          src={preset.url}
-                          alt={preset.label}
-                          className="w-5 h-5 rounded object-cover"
+                        ترتيب العرض
+                      </label>
+                      <input
+                        id="admin-main-cat-order"
+                        type="number"
+                        min={1}
+                        value={newMainCatOrder}
+                        onChange={(e) => setNewMainCatOrder(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg font-mono-num bg-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label
+                        htmlFor="admin-main-cat-desc"
+                        className="block text-xs font-semibold text-[#121619] mb-1"
+                      >
+                        وصف مختصر (اختياري)
+                      </label>
+                      <input
+                        id="admin-main-cat-desc"
+                        type="text"
+                        value={newMainCatDesc}
+                        onChange={(e) => setNewMainCatDesc(e.target.value)}
+                        placeholder="توضيح موجز لما يندرج تحت هذا القسم..."
+                        className="w-full px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg bg-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 p-3 rounded-xl bg-[#F7F6F2] border border-[#E2DFD7] space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="admin-main-cat-image-url"
+                          className="text-xs font-semibold text-[#121619] flex items-center gap-1.5"
+                        >
+                          <ImagePlus className="w-4 h-4 text-[#0E7C5B]" />
+                          <span>صورة القسم الحية (تظهر في الشريط المتحرك أعلى السوق)</span>
+                        </label>
+                        {newMainCatImage && (
+                          <button
+                            type="button"
+                            onClick={() => setNewMainCatImage('')}
+                            className="text-[11px] font-semibold text-red-700 hover:underline cursor-pointer"
+                          >
+                            مسح الصورة
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="w-16 h-12 rounded-lg overflow-hidden border border-[#D1CEC5] bg-white shrink-0 flex items-center justify-center">
+                          {sanitizeSafeMediaUrl(newMainCatImage, '') ? (
+                            <img
+                              src={sanitizeSafeMediaUrl(newMainCatImage, '')}
+                              alt="معاينة صورة القسم"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <ImagePlus className="w-4 h-4 text-[#6B7280]" />
+                          )}
+                        </div>
+                        <input
+                          id="admin-main-cat-image-url"
+                          type="text"
+                          value={newMainCatImage}
+                          onChange={(e) => setNewMainCatImage(e.target.value)}
+                          placeholder="رابط صورة https://... أو ابحث أو ارفع صورة"
+                          className="flex-1 min-w-[160px] px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-lg"
                         />
-                        <span>{preset.label}</span>
-                      </button>
-                    ))}
+                        <button
+                          type="button"
+                          onClick={() => setCatMediaSearchTarget('newMain')}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold bg-[#EEF2FF] border border-[#C7D2FE] text-[#3730A3] rounded-lg hover:bg-[#E0E7FF] cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <Search className="w-3.5 h-3.5" />
+                          <span>بحث صورة</span>
+                        </button>
+                        <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white border border-[#D1CEC5] rounded-lg hover:border-[#0E7C5B] cursor-pointer whitespace-nowrap shrink-0">
+                          <Upload className="w-3.5 h-3.5 text-[#0E7C5B]" />
+                          <span>رفع صورة</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file) return;
+                              try {
+                                const dataUrl = await compressImageToDataUrl(file, 900, 0.82);
+                                setNewMainCatImage(dataUrl);
+                              } catch {
+                                setErrorNote('تعذر ضغط أو قراءة ملف الصورة المحدد.');
+                              }
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <div className="flex items-center gap-1.5 overflow-x-auto pt-1">
+                        <span className="text-[11px] text-[#4B5563] whitespace-nowrap shrink-0">
+                          صور جاهزة:
+                        </span>
+                        {CATEGORY_PRESET_IMAGES.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => setNewMainCatImage(preset.url)}
+                            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                              newMainCatImage === preset.url
+                                ? 'border-[#0E7C5B] bg-[#E6F4EF] text-[#0E7C5B]'
+                                : 'border-[#D1CEC5] bg-white text-[#121619] hover:border-[#0E7C5B]'
+                            }`}
+                          >
+                            <img
+                              src={preset.url}
+                              alt={preset.label}
+                              className="w-5 h-5 rounded object-cover"
+                            />
+                            <span>{preset.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
-                </div>
+                </CollapsibleFormSection>
               </div>
 
               <button
@@ -4127,158 +4123,182 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </h2>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor="admin-sub-cat-parent"
-                    className="block text-xs font-semibold text-[#121619] mb-1"
-                  >
-                    القسم الرئيسي الأب
-                  </label>
-                  <select
-                    id="admin-sub-cat-parent"
-                    value={newSubCatParentId}
-                    onChange={(e) => setNewSubCatParentId(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg"
-                  >
-                    {allMainCategories.length === 0 ? (
-                      <option value="">أضف قسماً رئيسياً أولاً</option>
-                    ) : (
-                      allMainCategories.map((mc) => (
-                        <option key={mc.id} value={mc.id}>
-                          {mc.name}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-                <div>
-                  <label
-                    htmlFor="admin-sub-cat-name"
-                    className="block text-xs font-semibold text-[#121619] mb-1"
-                  >
-                    اسم القسم الفرعي
-                  </label>
-                  <input
-                    id="admin-sub-cat-name"
-                    type="text"
-                    required
-                    value={newSubCatName}
-                    onChange={(e) => setNewSubCatName(e.target.value)}
-                    placeholder="مثال: أدوية ومكملات"
-                    className="w-full px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="admin-sub-cat-order"
-                    className="block text-xs font-semibold text-[#121619] mb-1"
-                  >
-                    ترتيب العرض
-                  </label>
-                  <input
-                    id="admin-sub-cat-order"
-                    type="number"
-                    min={1}
-                    value={newSubCatOrder}
-                    onChange={(e) => setNewSubCatOrder(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg font-mono-num"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor="admin-sub-cat-desc"
-                    className="block text-xs font-semibold text-[#121619] mb-1"
-                  >
-                    وصف مختصر (اختياري)
-                  </label>
-                  <input
-                    id="admin-sub-cat-desc"
-                    type="text"
-                    value={newSubCatDesc}
-                    onChange={(e) => setNewSubCatDesc(e.target.value)}
-                    placeholder="وصف الأصناف التابعة لهذا الفرع..."
-                    className="w-full px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg"
-                  />
-                </div>
-                <div className="sm:col-span-2 p-3 rounded-xl bg-[#F7F6F2] border border-[#E2DFD7] space-y-2">
-                  <div className="flex items-center justify-between gap-2">
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
                     <label
-                      htmlFor="admin-sub-cat-image"
-                      className="text-xs font-semibold text-[#121619] flex items-center gap-1.5"
+                      htmlFor="admin-sub-cat-parent"
+                      className="block text-xs font-semibold text-[#121619] mb-1"
                     >
-                      <ImagePlus className="w-4 h-4 text-[#0E7C5B]" />
-                      صورة القسم الفرعي (اختياري)
+                      القسم الرئيسي الأب
                     </label>
-                    {newSubCatImage && (
-                      <button
-                        type="button"
-                        onClick={() => setNewSubCatImage('')}
-                        className="text-[11px] font-semibold text-red-700 hover:underline cursor-pointer"
-                      >
-                        مسح الصورة
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <div className="w-16 h-12 rounded-lg overflow-hidden border border-[#D1CEC5] bg-white shrink-0 flex items-center justify-center">
-                      {sanitizeSafeMediaUrl(newSubCatImage, '') ? (
-                        <img
-                          src={sanitizeSafeMediaUrl(newSubCatImage, '')}
-                          alt="معاينة صورة القسم الفرعي"
-                          className="w-full h-full object-cover"
-                        />
+                    <select
+                      id="admin-sub-cat-parent"
+                      value={newSubCatParentId}
+                      onChange={(e) => setNewSubCatParentId(e.target.value)}
+                      required
+                      className="w-full min-h-[42px] px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg"
+                    >
+                      {allMainCategories.length === 0 ? (
+                        <option value="">أضف قسماً رئيسياً أولاً</option>
                       ) : (
-                        <ImagePlus className="w-4 h-4 text-[#6B7280]" />
+                        allMainCategories.map((mc) => (
+                          <option key={mc.id} value={mc.id}>
+                            {mc.name}
+                          </option>
+                        ))
                       )}
-                    </div>
-                    <input
-                      id="admin-sub-cat-image"
-                      type="text"
-                      value={newSubCatImage}
-                      onChange={(e) => setNewSubCatImage(e.target.value)}
-                      placeholder="رابط صورة أو ارفع صورة من جهازك"
-                      className="flex-1 min-w-0 px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-lg"
-                    />
-                    <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white border border-[#D1CEC5] rounded-lg hover:border-[#0E7C5B] cursor-pointer whitespace-nowrap shrink-0">
-                      <Upload className="w-3.5 h-3.5 text-[#0E7C5B]" />
-                      رفع صورة
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0];
-                          e.target.value = '';
-                          if (!file) return;
-                          try {
-                            setNewSubCatImage(await compressImageToDataUrl(file, 900, 0.82));
-                          } catch {
-                            setErrorNote('تعذر ضغط أو قراءة ملف الصورة المحدد.');
-                          }
-                        }}
-                      />
-                    </label>
+                    </select>
                   </div>
-                  <div className="flex items-center gap-1.5 overflow-x-auto">
-                    {CATEGORY_PRESET_IMAGES.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => setNewSubCatImage(preset.url)}
-                        className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] whitespace-nowrap shrink-0 cursor-pointer ${
-                          newSubCatImage === preset.url
-                            ? 'border-[#0E7C5B] bg-[#E6F4EF] text-[#0E7C5B] font-semibold'
-                            : 'border-[#E2DFD7] bg-white text-[#121619]' 
-                        }`}
-                      >
-                        <img src={preset.url} alt={preset.label} className="w-4 h-4 rounded object-cover" />
-                        <span>{preset.label}</span>
-                      </button>
-                    ))}
+                  <div>
+                    <label
+                      htmlFor="admin-sub-cat-name"
+                      className="block text-xs font-semibold text-[#121619] mb-1"
+                    >
+                      اسم القسم الفرعي
+                    </label>
+                    <input
+                      id="admin-sub-cat-name"
+                      type="text"
+                      required
+                      value={newSubCatName}
+                      onChange={(e) => setNewSubCatName(e.target.value)}
+                      placeholder="مثال: أدوية ومكملات"
+                      className="w-full min-h-[42px] px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg"
+                    />
                   </div>
                 </div>
+
+                <CollapsibleFormSection
+                  title="خيارات وصورة القسم الفرعي"
+                  icon={<ImagePlus className="w-4 h-4" />}
+                  summary={
+                    newSubCatImage || newSubCatDesc
+                      ? [newSubCatDesc && 'يوجد وصف', newSubCatImage && 'تم اختيار صورة'].filter(Boolean).join(' · ')
+                      : 'اختياري · الترتيب، الوصف والصورة'
+                  }
+                  defaultOpen={false}
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="admin-sub-cat-order"
+                        className="block text-xs font-semibold text-[#121619] mb-1"
+                      >
+                        ترتيب العرض
+                      </label>
+                      <input
+                        id="admin-sub-cat-order"
+                        type="number"
+                        min={1}
+                        value={newSubCatOrder}
+                        onChange={(e) => setNewSubCatOrder(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg font-mono-num bg-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label
+                        htmlFor="admin-sub-cat-desc"
+                        className="block text-xs font-semibold text-[#121619] mb-1"
+                      >
+                        وصف مختصر (اختياري)
+                      </label>
+                      <input
+                        id="admin-sub-cat-desc"
+                        type="text"
+                        value={newSubCatDesc}
+                        onChange={(e) => setNewSubCatDesc(e.target.value)}
+                        placeholder="وصف الأصناف التابعة لهذا الفرع..."
+                        className="w-full px-3 py-2 text-sm border border-[#D1CEC5] rounded-lg bg-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 p-3 rounded-xl bg-[#F7F6F2] border border-[#E2DFD7] space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="admin-sub-cat-image"
+                          className="text-xs font-semibold text-[#121619] flex items-center gap-1.5"
+                        >
+                          <ImagePlus className="w-4 h-4 text-[#0E7C5B]" />
+                          صورة القسم الفرعي (اختياري)
+                        </label>
+                        {newSubCatImage && (
+                          <button
+                            type="button"
+                            onClick={() => setNewSubCatImage('')}
+                            className="text-[11px] font-semibold text-red-700 hover:underline cursor-pointer"
+                          >
+                            مسح الصورة
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="w-16 h-12 rounded-lg overflow-hidden border border-[#D1CEC5] bg-white shrink-0 flex items-center justify-center">
+                          {sanitizeSafeMediaUrl(newSubCatImage, '') ? (
+                            <img
+                              src={sanitizeSafeMediaUrl(newSubCatImage, '')}
+                              alt="معاينة صورة القسم الفرعي"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <ImagePlus className="w-4 h-4 text-[#6B7280]" />
+                          )}
+                        </div>
+                        <input
+                          id="admin-sub-cat-image"
+                          type="text"
+                          value={newSubCatImage}
+                          onChange={(e) => setNewSubCatImage(e.target.value)}
+                          placeholder="رابط صورة أو ابحث أو ارفع صورة"
+                          className="flex-1 min-w-[160px] px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-lg"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCatMediaSearchTarget('newSub')}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold bg-[#EEF2FF] border border-[#C7D2FE] text-[#3730A3] rounded-lg hover:bg-[#E0E7FF] cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <Search className="w-3.5 h-3.5" />
+                          <span>بحث صورة</span>
+                        </button>
+                        <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white border border-[#D1CEC5] rounded-lg hover:border-[#0E7C5B] cursor-pointer whitespace-nowrap shrink-0">
+                          <Upload className="w-3.5 h-3.5 text-[#0E7C5B]" />
+                          رفع صورة
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file) return;
+                              try {
+                                setNewSubCatImage(await compressImageToDataUrl(file, 900, 0.82));
+                              } catch {
+                                setErrorNote('تعذر ضغط أو قراءة ملف الصورة المحدد.');
+                              }
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <div className="flex items-center gap-1.5 overflow-x-auto">
+                        {CATEGORY_PRESET_IMAGES.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => setNewSubCatImage(preset.url)}
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] whitespace-nowrap shrink-0 cursor-pointer ${
+                              newSubCatImage === preset.url
+                                ? 'border-[#0E7C5B] bg-[#E6F4EF] text-[#0E7C5B] font-semibold'
+                                : 'border-[#E2DFD7] bg-white text-[#121619]' 
+                            }`}
+                          >
+                            <img src={preset.url} alt={preset.label} className="w-4 h-4 rounded object-cover" />
+                            <span>{preset.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </CollapsibleFormSection>
               </div>
 
               <button
@@ -4453,6 +4473,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                                   placeholder="رابط صورة القسم (أو ارفع صورة من جهازك)"
                                   className="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg"
                                 />
+                                <button
+                                  type="button"
+                                  onClick={() => setCatMediaSearchTarget('edit')}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-[#EEF2FF] border border-[#C7D2FE] text-[#3730A3] rounded-lg hover:bg-[#E0E7FF] cursor-pointer whitespace-nowrap shrink-0"
+                                >
+                                  <Search className="w-3.5 h-3.5" />
+                                  <span>بحث صورة</span>
+                                </button>
                                 <label className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg hover:border-[#0E7C5B] cursor-pointer whitespace-nowrap shrink-0">
                                   <Upload className="w-3.5 h-3.5 text-[#0E7C5B]" />
                                   <span>رفع صورة</span>
@@ -4787,6 +4815,61 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                                         إلغاء
                                       </button>
                                       </div>
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        {sanitizeSafeMediaUrl(editCatImage, '') && (
+                                          <img
+                                            src={sanitizeSafeMediaUrl(editCatImage, '')}
+                                            alt={editCatName || sub.name}
+                                            className="w-9 h-9 rounded-lg border border-[#D1CEC5] object-cover shrink-0 bg-white"
+                                          />
+                                        )}
+                                        <input
+                                          type="text"
+                                          value={editCatImage}
+                                          onChange={(e) => setEditCatImage(e.target.value)}
+                                          aria-label="رابط صورة القسم الفرعي"
+                                          placeholder="رابط صورة القسم الفرعي https://..."
+                                          className="flex-1 min-w-[160px] px-2.5 py-1.5 text-xs bg-white border border-[#D1CEC5] rounded"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => setCatMediaSearchTarget('edit')}
+                                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-[#EEF2FF] border border-[#C7D2FE] text-[#3730A3] rounded hover:bg-[#E0E7FF] cursor-pointer whitespace-nowrap shrink-0"
+                                        >
+                                          <Search className="w-3.5 h-3.5" />
+                                          <span>بحث صورة</span>
+                                        </button>
+                                        <label className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-white border border-[#D1CEC5] rounded hover:border-[#0E7C5B] cursor-pointer whitespace-nowrap shrink-0">
+                                          <Upload className="w-3.5 h-3.5 text-[#0E7C5B]" />
+                                          <span>رفع صورة</span>
+                                          <input
+                                            type="file"
+                                            accept="image/*"
+                                            className="hidden"
+                                            onChange={async (e) => {
+                                              const file = e.target.files?.[0];
+                                              e.target.value = '';
+                                              if (!file) return;
+                                              try {
+                                                setEditCatImage(
+                                                  await compressImageToDataUrl(file, 900, 0.82)
+                                                );
+                                              } catch {
+                                                setErrorNote('تعذر قراءة ملف الصورة المحدد.');
+                                              }
+                                            }}
+                                          />
+                                        </label>
+                                        {editCatImage && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setEditCatImage('')}
+                                            className="px-2 py-1.5 text-xs text-red-700 border border-red-200 bg-white rounded hover:bg-red-50 cursor-pointer"
+                                          >
+                                            مسح
+                                          </button>
+                                        )}
+                                      </div>
                                     </div>
                                   ) : (
                                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -4908,6 +4991,24 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </div>
             )}
           </div>
+
+          <WebMediaSearchModal
+            isOpen={catMediaSearchTarget !== null}
+            initialMode="image"
+            initialQuery={
+              catMediaSearchTarget === 'newMain'
+                ? newMainCatName
+                : catMediaSearchTarget === 'newSub'
+                  ? newSubCatName
+                  : editCatName
+            }
+            onClose={() => setCatMediaSearchTarget(null)}
+            onSelectImage={(url) => {
+              if (catMediaSearchTarget === 'newMain') setNewMainCatImage(url);
+              else if (catMediaSearchTarget === 'newSub') setNewSubCatImage(url);
+              else if (catMediaSearchTarget === 'edit') setEditCatImage(url);
+            }}
+          />
         </div>
       )}
 
@@ -5370,6 +5471,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         />
                         <div className="sm:col-span-2 pt-1">
                           <AssortmentMediaControls
+                            key={`admin-edit-media-${p.id}`}
                             subjectType="product"
                             itemTitle={editProdTitle}
                             itemDescription={editProdDesc}
@@ -5379,9 +5481,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                             onImageChange={setEditProdImage}
                             videoValue={editProdVideoUrl}
                             onVideoChange={setEditProdVideoUrl}
+                            defaultVideoExpanded
                             compact
                             onErrorToast={(msg) => setErrorNote(msg)}
                           />
+                          <div className="pt-2.5">
+                            <ProductVariantsEditor
+                              key={`admin-edit-variants-${p.id}`}
+                              variants={editProdVariants}
+                              onChange={setEditProdVariants}
+                              fallbackPrice={Number(editProdPrice) || p.price}
+                              defaultOpen={editProdVariants.length > 0}
+                              onErrorToast={(msg) => setErrorNote(msg)}
+                            />
+                          </div>
                         </div>
                         <div className="flex items-center gap-2">
                           <button
@@ -5395,6 +5508,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                                   description: editProdDesc.trim(),
                                   image: editProdImage.trim(),
                                   videoUrl: editProdVideoUrl.trim(),
+                                  variants: normalizeProductVariants(
+                                    editProdVariants,
+                                    Number(editProdPrice) || p.price
+                                  ),
                                   categoryId: editProdMainCatId || undefined,
                                   subCategoryId: editProdSubCatId || undefined,
                                 });
@@ -5472,6 +5589,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                               setEditProdDesc(p.description || '');
                               setEditProdImage(p.image || '');
                               setEditProdVideoUrl(p.videoUrl || '');
+                              setEditProdVariants(p.variants ? [...p.variants] : []);
                               setEditProdMainCatId(p.categoryId || '');
                               setEditProdSubCatId(p.subCategoryId || '');
                             }}
@@ -6207,206 +6325,44 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
           </div>
 
-          <div className="bg-white border border-[#E2DFD7] rounded-xl overflow-hidden">
-            <div className="p-5 border-b border-[#E2DFD7] flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <h2 className="text-base font-bold text-[#121619]">سجل الحسابات والمحافظ</h2>
-                <p className="text-xs text-[#4B5563] mt-1">
-                  الأرصدة الحالية من حسابات المنصة؛ والحركات المؤكدة والمعلقة من دفتر المعاملات.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="search"
-                  aria-label="البحث في الحسابات المالية"
-                  placeholder="ابحث بالاسم أو الهاتف أو رقم الحساب"
-                  value={accountSearch}
-                  onChange={(event) => setAccountSearch(event.target.value)}
-                  className="min-h-[40px] w-full sm:w-64 px-3 rounded-lg border border-[#D1CEC5] bg-white text-sm"
-                />
-                <select
-                  aria-label="تصفية الحسابات حسب الدور"
-                  value={accountRoleFilter}
-                  onChange={(event) =>
-                    setAccountRoleFilter(event.target.value as 'all' | UserRole)
-                  }
-                  className="min-h-[40px] min-w-40 px-3 rounded-lg border border-[#D1CEC5] bg-white text-sm"
-                >
-                  <option value="all">جميع الأدوار ({walletAccountRegister.length})</option>
-                  {(Object.keys(ROLE_LABELS) as UserRole[]).map((role) => (
-                    <option key={role} value={role}>
-                      {ROLE_LABELS[role]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            {accountRegisterError && (
-              <div className="mx-5 mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700" role="alert">
-                {accountRegisterError}
-              </div>
-            )}
-            {accountRegisterLoading && (
-              <div className="px-5 py-3 text-xs text-[#6B7280]">جاري تحميل سجل الحسابات الكامل...</div>
-            )}
-            <div className="overflow-x-auto">
-              <table className="w-full text-right text-xs sm:text-sm">
-                <thead className="bg-[#F7F6F2] border-b border-[#E2DFD7] text-[#4B5563]">
-                  <tr>
-                    <th className="py-3 px-4 font-semibold">صاحب الحساب</th>
-                    <th className="py-3 px-4 font-semibold">الدور والحالة</th>
-                    <th className="py-3 px-4 font-semibold">الرصيد الحالي</th>
-                    <th className="py-3 px-4 font-semibold">مدين مؤكد</th>
-                    <th className="py-3 px-4 font-semibold">دائن مؤكد</th>
-                    <th className="py-3 px-4 font-semibold">حركة معلقة</th>
-                    <th className="py-3 px-4 font-semibold">الكشف</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2DFD7]">
-                  {filteredWalletAccounts.map((account) => (
-                    <tr key={account.userId}>
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-[#121619]">{account.name}</div>
-                        <div className="text-[11px] text-[#6B7280] font-mono-num">
-                          {account.phone || account.userId}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4">
-                        <div>{ROLE_LABELS[account.role]}</div>
-                        <div className="text-[11px] text-[#6B7280]">
-                          {account.accountStatus === 'active'
-                            ? 'نشط'
-                            : account.accountStatus === 'pending_approval'
-                              ? 'بانتظار الاعتماد'
-                              : 'موقوف'}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 font-mono-num font-bold text-[#121619]">
-                        {formatYER(account.walletBalance)}
-                      </td>
-                      <td className="py-3 px-4 font-mono-num text-rose-700">
-                        {formatYER(account.verifiedDebits)}
-                      </td>
-                      <td className="py-3 px-4 font-mono-num text-[#0E7C5B]">
-                        {formatYER(account.verifiedCredits)}
-                      </td>
-                      <td className="py-3 px-4 font-mono-num text-[#B4741E]">
-                        {formatYER(account.pendingAmount)} ({account.pendingCount})
-                      </td>
-                      <td className="py-3 px-4">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedAccountId(account.userId)}
-                          className="px-2.5 py-1.5 rounded-lg border border-[#D1CEC5] text-[11px] font-semibold hover:border-[#0E7C5B] cursor-pointer"
-                        >
-                          عرض الكشف
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                  {filteredWalletAccounts.length === 0 && !accountRegisterLoading && (
-                    <tr>
-                      <td colSpan={7} className="py-8 text-center text-[#6B7280]">
-                        لا توجد حسابات مطابقة للتصفية الحالية.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-            {selectedWalletAccount && (
-              <div className="border-t border-[#E2DFD7] p-4 space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-sm font-bold text-[#121619]">
-                      كشف {ROLE_LABELS[selectedWalletAccount.role]}: {selectedWalletAccount.name}
-                    </h3>
-                    <p className="text-[11px] text-[#6B7280]">
-                      {selectedStatementLoading
-                        ? 'جاري تحميل كشف الحساب الكامل...'
-                        : `${selectedAccountTransactions.length} حركة مرتبطة بهذا الحساب`}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedAccountId(null)}
-                    className="px-3 py-1.5 rounded-lg border border-[#D1CEC5] text-xs font-semibold cursor-pointer"
-                  >
-                    إغلاق الكشف
-                  </button>
-                </div>
-                {!selectedStatementLoading && selectedAccountTransactions.length > 0 ? (
-                  <div className="overflow-x-auto border border-[#E2DFD7] rounded-lg">
-                    <table className="w-full text-right text-xs">
-                      <thead className="bg-[#F7F6F2] text-[#4B5563]">
-                        <tr>
-                          <th className="py-2.5 px-3 font-semibold">المرجع</th>
-                          <th className="py-2.5 px-3 font-semibold">الحركة</th>
-                          <th className="py-2.5 px-3 font-semibold">من / إلى</th>
-                          <th className="py-2.5 px-3 font-semibold">المبلغ</th>
-                          <th className="py-2.5 px-3 font-semibold">الحالة</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#E2DFD7]">
-                        {selectedAccountTransactions.map((transaction) => (
-                          <tr key={transaction.id}>
-                            <td className="py-2.5 px-3 font-mono-num">{transaction.referenceCode}</td>
-                            <td className="py-2.5 px-3">{TX_TYPE_LABELS[transaction.txType]}</td>
-                            <td className="py-2.5 px-3">
-                              {transaction.fromUser} ← {transaction.toUser}
-                            </td>
-                            <td className="py-2.5 px-3 font-mono-num font-semibold">
-                              {formatYER(transaction.amount)}
-                            </td>
-                            <td className="py-2.5 px-3">{transaction.status}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : !selectedStatementLoading ? (
-                  <p className="rounded-lg bg-[#F7F6F2] p-4 text-center text-xs text-[#6B7280]">
-                    لا توجد حركات مالية مرتبطة بهذا الحساب.
-                  </p>
-                ) : null}
-              </div>
-            )}
-          </div>
-
           {/* Comprehensive Multi-Currency Sales Reports */}
-          <ComprehensiveSalesReportPanel
-            orders={orders}
-            products={products}
-            storageRequests={storageRequests}
-            stores={stores}
-            config={config}
-            activeCurrency={activeCurrency}
-            onChangeCurrency={onChangeCurrency}
-            allowStoreFilter
-            scopeTitle="تقارير المبيعات الشاملة للمنصة والمتاجر"
-            onExportPdf={() =>
-              setExportSpec(
-                buildAdminPlatformReportPdfSpec(
-                  orders,
-                  filteredTransactions,
-                  config,
-                  'تقرير المبيعات الشامل'
+          <Suspense fallback={<AdminPanelFallback />}>
+            <LazyComprehensiveSalesReportPanel
+              orders={orders}
+              products={products}
+              storageRequests={storageRequests}
+              stores={stores}
+              config={config}
+              activeCurrency={activeCurrency}
+              onChangeCurrency={onChangeCurrency}
+              allowStoreFilter
+              scopeTitle="تقارير المبيعات الشاملة للمنصة والمتاجر"
+              onExportPdf={() =>
+                setExportSpec(
+                  buildAdminPlatformReportPdfSpec(
+                    orders,
+                    filteredTransactions,
+                    config,
+                    'تقرير المبيعات الشامل'
+                  )
                 )
-              )
-            }
-          />
+              }
+            />
+          </Suspense>
 
           {/* Admin Storage Requests Assignment & Stock Fulfillment Queue */}
-          <AdminStorageQueuePanel
-            stores={stores}
-            products={products}
-            users={users}
-            storageRequests={storageRequests}
-            onCreateStorageRequest={onCreateStorageRequest}
-            onUpdateStorageRequest={onUpdateStorageRequest}
-            onStatusNote={(msg) => setStatusNote(msg)}
-            onErrorNote={(msg) => setErrorNote(msg)}
-          />
+          <Suspense fallback={<AdminPanelFallback />}>
+            <LazyAdminStorageQueuePanel
+              stores={stores}
+              products={products}
+              users={users}
+              storageRequests={storageRequests}
+              onCreateStorageRequest={onCreateStorageRequest}
+              onUpdateStorageRequest={onUpdateStorageRequest}
+              onStatusNote={(msg) => setStatusNote(msg)}
+              onErrorNote={(msg) => setErrorNote(msg)}
+            />
+          </Suspense>
 
           {/* 4-Party Financial Escrow Verification & Dispute Mediation Gate */}
           <div className="bg-white border border-[#E2DFD7] rounded-xl p-5 space-y-5">
@@ -7996,152 +7952,178 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
       {/* TAB: Live Operations Center */}
       {tab === 'live_ops' && (
-        <LiveOperationsPanel
-          users={users}
-          stores={stores}
-          orders={orders}
-          transportRequests={directTransportRequests}
-          governorates={governorates}
-          onInspectOrder={onInspectOrder}
-        />
+        <Suspense fallback={<AdminPanelFallback />}>
+          <LazyLiveOperationsPanel
+            users={users}
+            stores={stores}
+            orders={orders}
+            transportRequests={directTransportRequests}
+            governorates={governorates}
+            onInspectOrder={onInspectOrder}
+          />
+        </Suspense>
       )}
 
       {/* TAB: Dispute Resolution Hub */}
       {tab === 'disputes' && (canFinance || canSecurity) && (
-        <DisputeResolutionHub
-          orders={orders}
-          chatMessages={chatMessages}
-          onResolveDispute={async (orderId, resolution, note) => {
-            if (onResolveOrderDispute) {
-              await onResolveOrderDispute(orderId, resolution, note);
-            }
-          }}
-          onOpenTracking={onInspectOrder}
-        />
+        <Suspense fallback={<AdminPanelFallback />}>
+          <LazyDisputeResolutionHub
+            orders={orders}
+            chatMessages={chatMessages}
+            onResolveDispute={async (orderId, resolution, note) => {
+              if (onResolveOrderDispute) {
+                await onResolveOrderDispute(orderId, resolution, note);
+              }
+            }}
+            onOpenTracking={onInspectOrder}
+          />
+        </Suspense>
       )}
 
       {/* TAB: Payment Methods Manager, Tax & Financial Reports */}
       {tab === 'payment_methods' && (canFinance || canCommissions) && (
-        <PaymentMethodsManagerPanel
-          config={config}
-          orders={orders}
-          transactions={transactions}
-          onCreateMethod={async (method) => {
-            if (onCreatePaymentMethod) {
-              await onCreatePaymentMethod(method);
-            }
-          }}
-          onUpdateMethod={async (id, patch) => {
-            if (onUpdatePaymentMethod) {
-              await onUpdatePaymentMethod(id, patch);
-            }
-          }}
-          onDeleteMethod={async (id) => {
-            if (onDeletePaymentMethod) {
-              await onDeletePaymentMethod(id);
-            }
-          }}
-          onSaveTaxVat={async (taxVatPercent) => {
-            await onSaveConfig({ taxVatPercent });
-          }}
-          onExportPdfReport={() =>
-            setExportSpec(
-              buildAdminPlatformReportPdfSpec(
-                orders,
-                filteredTransactions,
-                config,
-                'تقرير الأرباح والضرائب وطرق الدفع'
+        <Suspense fallback={<AdminPanelFallback />}>
+          <LazyPaymentMethodsManagerPanel
+            config={config}
+            orders={orders}
+            transactions={transactions}
+            onCreateMethod={async (method) => {
+              if (onCreatePaymentMethod) {
+                await onCreatePaymentMethod(method);
+              }
+            }}
+            onUpdateMethod={async (id, patch) => {
+              if (onUpdatePaymentMethod) {
+                await onUpdatePaymentMethod(id, patch);
+              }
+            }}
+            onDeleteMethod={async (id) => {
+              if (onDeletePaymentMethod) {
+                await onDeletePaymentMethod(id);
+              }
+            }}
+            onSaveTaxVat={async (taxVatPercent) => {
+              await onSaveConfig({ taxVatPercent });
+            }}
+            onExportPdfReport={() =>
+              setExportSpec(
+                buildAdminPlatformReportPdfSpec(
+                  orders,
+                  filteredTransactions,
+                  config,
+                  'تقرير الأرباح والضرائب وطرق الدفع'
+                )
               )
-            )
-          }
-        />
+            }
+          />
+        </Suspense>
       )}
 
       {/* TAB: Full Site Content, Marketplace Styles, Banners & Interface Controls */}
       {(tab === 'content' || tab === 'marketplace_styles') && canManageSiteContent && (
-        <SiteContentManagerPanel
-          config={config}
-          initialSubTab={
-            tab === 'marketplace_styles' ? 'marketplace_styles' : 'brand'
-          }
-          onSaveSiteContent={async (siteContent) => {
-            await onSaveConfig({ siteContent });
-          }}
-          onPreviewStorefront={onPreviewStorefront}
-        />
+        <Suspense fallback={<AdminPanelFallback />}>
+          <LazySiteContentManagerPanel
+            config={config}
+            initialSubTab={
+              tab === 'marketplace_styles' ? 'marketplace_styles' : 'brand'
+            }
+            onSaveSiteContent={async (siteContent) => {
+              await onSaveConfig({ siteContent });
+            }}
+            onPreviewStorefront={onPreviewStorefront}
+          />
+        </Suspense>
       )}
 
       {/* TAB: AI Yemeni Voice & Persona Control */}
       {tab === 'ai_voice' && (
-        <AiVoiceControlPanel
-          settings={config.aiAssistantSettings}
-          onSaveSettings={async (aiAssistantSettings) => {
-            await onSaveConfig({ aiAssistantSettings });
-          }}
-        />
+        <Suspense fallback={<AdminPanelFallback />}>
+          <LazyAiVoiceControlPanel
+            settings={config.aiAssistantSettings}
+            onSaveSettings={async (aiAssistantSettings) => {
+              await onSaveConfig({ aiAssistantSettings });
+            }}
+          />
+        </Suspense>
       )}
 
       {/* TAB: Separate Per-Interface AI Libraries & Private Model Control */}
-      {tab === 'ai_libraries' && <PrivateAiLibrariesPanel />}
+      {tab === 'ai_libraries' && (
+        <Suspense fallback={<AdminPanelFallback />}>
+          <LazyPrivateAiLibrariesPanel />
+        </Suspense>
+      )}
 
       {/* TAB 8: Database Engine, File Path, Storage, Firestore & Backup/Restore Control */}
       {tab === 'database' && (
-        <DatabaseControlPanel
-          currentUser={currentUser}
-          onRefreshAppState={() => window.location.reload()}
-        />
+        <Suspense fallback={<AdminPanelFallback />}>
+          <LazyDatabaseControlPanel
+            currentUser={currentUser}
+            onRefreshAppState={() => window.location.reload()}
+          />
+        </Suspense>
       )}
 
       {/* TAB: VsCodroid Direct Sync & Pull Updates */}
       {tab === 'vscodroid_sync' && hasPermission(currentUser, 'admin_dashboard') && (
-        <VsCodroidSyncPanel
-          currentUser={currentUser}
-          onRefreshAppState={() => window.location.reload()}
-        />
+        <Suspense fallback={<AdminPanelFallback />}>
+          <LazyVsCodroidSyncPanel
+            currentUser={currentUser}
+            onRefreshAppState={() => window.location.reload()}
+          />
+        </Suspense>
       )}
 
       {/* TAB: Financial Reconciliation & Escrow Settlement Batches */}
       {tab === 'reconciliation' && (canFinance || hasPermission(currentUser, 'admin_dashboard')) && (
-        <FinancialReconciliationPanel />
+        <Suspense fallback={<AdminPanelFallback />}>
+          <LazyFinancialReconciliationPanel />
+        </Suspense>
       )}
 
       {/* TAB: Live Engagement Analytics & Conversion Funnel */}
       {tab === 'engagement' && hasPermission(currentUser, 'admin_dashboard') && (
-        <EngagementAnalyticsPanel />
+        <Suspense fallback={<AdminPanelFallback />}>
+          <LazyEngagementAnalyticsPanel />
+        </Suspense>
       )}
 
       {/* TAB: Unified Content Safety & Anti-Spam Moderation */}
       {tab === 'moderation' && (hasPermission(currentUser, 'admin_dashboard') || canCatalog || canSecurity) && (
-        <ContentModerationPanel
-          products={products}
-          harajListings={harajListings}
-          realEstateAds={realEstateAds}
-          contentReports={contentReports}
-          settings={config.moderationSettings}
-          onModerateItem={async (targetType, targetId, payload) => {
-            if (onModerateContentItem) {
-              await onModerateContentItem(targetType, targetId, payload);
-            }
-          }}
-          onResolveReport={async (reportId, payload) => {
-            if (onResolveContentReport) {
-              await onResolveContentReport(reportId, payload);
-            }
-          }}
-          onSaveSettings={async (next) => {
-            if (onSaveModerationSettings) {
-              await onSaveModerationSettings(next);
-            } else {
-              await onSaveConfig({ moderationSettings: next });
-            }
-          }}
-        />
+        <Suspense fallback={<AdminPanelFallback />}>
+          <LazyContentModerationPanel
+            products={products}
+            harajListings={harajListings}
+            realEstateAds={realEstateAds}
+            contentReports={contentReports}
+            settings={config.moderationSettings}
+            onModerateItem={async (targetType, targetId, payload) => {
+              if (onModerateContentItem) {
+                await onModerateContentItem(targetType, targetId, payload);
+              }
+            }}
+            onResolveReport={async (reportId, payload) => {
+              if (onResolveContentReport) {
+                await onResolveContentReport(reportId, payload);
+              }
+            }}
+            onSaveSettings={async (next) => {
+              if (onSaveModerationSettings) {
+                await onSaveModerationSettings(next);
+              } else {
+                await onSaveConfig({ moderationSettings: next });
+              }
+            }}
+          />
+        </Suspense>
       )}
 
       {/* TAB: Healthcare Facilities, Appointments, Jobs & Applications */}
       {tab === 'community_hub' &&
         (hasPermission(currentUser, 'admin_dashboard') || canCatalog) && (
-          <AdminCommunityHubPanel />
+          <Suspense fallback={<AdminPanelFallback />}>
+            <LazyAdminCommunityHubPanel />
+          </Suspense>
         )}
 
       {/* TAB: Development Notes recorded via Kanz Live or Admin Dashboard */}
@@ -8149,15 +8131,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         (currentUser?.role === 'admin' ||
           currentUser?.role === 'staff' ||
           hasPermission(currentUser, 'admin_dashboard')) && (
-          <DevNotesPanel
-            activeAdminTab={tab}
-            onNavigateAdminTab={(tabId) => {
-              if (availableTabs.some((t) => t.id === tabId)) {
-                setTab(tabId as AdminTab);
-              }
-            }}
-            onNavigateSection={onNavigateSection}
-          />
+          <Suspense fallback={<AdminPanelFallback />}>
+            <LazyDevNotesPanel
+              activeAdminTab={tab}
+              onNavigateAdminTab={(tabId) => {
+                if (availableTabs.some((t) => t.id === tabId)) {
+                  setTab(tabId as AdminTab);
+                }
+              }}
+              onNavigateSection={onNavigateSection}
+            />
+          </Suspense>
         )}
 
       {/* Full User & RBAC Permissions Editor Modal */}
@@ -8839,10 +8823,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
         </div>
       )}
-      <DocumentExportModal
-        spec={exportSpec}
-        onClose={() => setExportSpec(null)}
-      />
+      {exportSpec && (
+        <Suspense fallback={null}>
+          <LazyDocumentExportModal
+            spec={exportSpec}
+            onClose={() => setExportSpec(null)}
+          />
+        </Suspense>
+      )}
         </div>
       </div>
     </div>

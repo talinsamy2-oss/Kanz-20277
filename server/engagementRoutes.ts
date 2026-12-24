@@ -10,8 +10,10 @@ import {
   loyaltyLedger,
   merchantStories,
   notifications,
+  products as sqlProducts,
   recentlyViewed,
   savedSearches,
+  stores as sqlStores,
   storyInteractions,
   userEngagementStreaks,
   userFavorites,
@@ -221,13 +223,53 @@ async function ensureEngagementShowcaseSeeded(db: PlatformDatabase): Promise<voi
   const expiresIso = new Date(now + 7 * 86_400_000).toISOString();
   const createdIso = new Date(now).toISOString();
 
+  const HONEY_ASSET_URL = '/src/assets/images/store_sidr_honey_1794956799738.jpg';
+  const BAD_HONEY_URL_FRAGMENT = 'photo-1587049352846-4a222e784d38';
+
   try {
+    // Heal known mismatched watermelon URL on seeded Sidr honey store & product (both memory & SQL)
+    for (const s of db.stores || []) {
+      if (s.id === 'st-2' && (s.image || '').includes(BAD_HONEY_URL_FRAGMENT)) {
+        s.image = HONEY_ASSET_URL;
+      }
+    }
+    for (const p of db.products || []) {
+      if (p.id === 'prd-201' && (p.image || '').includes(BAD_HONEY_URL_FRAGMENT)) {
+        p.image = HONEY_ASSET_URL;
+      }
+    }
+    const sqlHoneyStore = await sqlDb
+      .select({ id: sqlStores.id, image: sqlStores.image })
+      .from(sqlStores)
+      .where(eq(sqlStores.id, 'st-2'))
+      .limit(1);
+    if (sqlHoneyStore[0] && (sqlHoneyStore[0].image || '').includes(BAD_HONEY_URL_FRAGMENT)) {
+      await sqlDb
+        .update(sqlStores)
+        .set({ image: HONEY_ASSET_URL })
+        .where(eq(sqlStores.id, 'st-2'));
+    }
+    const sqlHoneyProd = await sqlDb
+      .select({ id: sqlProducts.id, image: sqlProducts.image })
+      .from(sqlProducts)
+      .where(eq(sqlProducts.id, 'prd-201'))
+      .limit(1);
+    if (sqlHoneyProd[0] && (sqlHoneyProd[0].image || '').includes(BAD_HONEY_URL_FRAGMENT)) {
+      await sqlDb
+        .update(sqlProducts)
+        .set({ image: HONEY_ASSET_URL })
+        .where(eq(sqlProducts.id, 'prd-201'));
+    }
+
     const existingStories = await sqlDb.select({ id: merchantStories.id }).from(merchantStories).limit(1);
     if (existingStories.length === 0) {
       const seedStories: Array<typeof merchantStories.$inferInsert> = [];
       const openStores = (db.stores || []).filter((s) => s.isOpen).slice(0, 4);
       openStores.forEach((store, idx) => {
-        const linkedProd = (db.products || []).find((p) => p.storeId === store.id);
+        const storeProds = (db.products || []).filter((p) => p.storeId === store.id);
+        const linkedProd =
+          storeProds.find((p) => p.id === 'prd-201' || p.id.startsWith('prd-')) ||
+          storeProds[0];
         seedStories.push({
           id: `st-seed-${store.id}`,
           authorUserId: store.ownerId || 'system',
@@ -273,6 +315,36 @@ async function ensureEngagementShowcaseSeeded(db: PlatformDatabase): Promise<voi
       if (seedStories.length > 0) {
         await sqlDb.insert(merchantStories).values(seedStories).onConflictDoNothing();
       }
+    } else {
+      // Heal known bad honey showcase story (mismatched watermelon avatar / facial tissue photo)
+      const honeyStore = (db.stores || []).find((s) => s.id === 'st-2');
+      const honeyProd = (db.products || []).find((p) => p.id === 'prd-201');
+      if (honeyStore && honeyProd) {
+        const currentHoneyStory = await sqlDb
+          .select()
+          .from(merchantStories)
+          .where(eq(merchantStories.id, 'st-seed-st-2'))
+          .limit(1);
+        const row = currentHoneyStory[0];
+        if (
+          row &&
+          (row.linkedEntityId === 'prod-1795906668846-576' ||
+            (row.authorAvatar || '').includes(BAD_HONEY_URL_FRAGMENT) ||
+            (row.mediaUrl || '').includes(BAD_HONEY_URL_FRAGMENT))
+        ) {
+          await sqlDb
+            .update(merchantStories)
+            .set({
+              authorAvatar: HONEY_ASSET_URL,
+              mediaUrl: HONEY_ASSET_URL,
+              caption: `${honeyProd.title} — جاهز للطلب والتوصيل السريع من ${honeyStore.governorate}`,
+              linkedEntityType: 'product',
+              linkedEntityId: honeyProd.id,
+              ctaLabel: 'شاهد المنتج',
+            })
+            .where(eq(merchantStories.id, 'st-seed-st-2'));
+        }
+      }
     }
 
     const existingDeals = await sqlDb.select({ id: flashDeals.id }).from(flashDeals).limit(1);
@@ -302,6 +374,23 @@ async function ensureEngagementShowcaseSeeded(db: PlatformDatabase): Promise<voi
       });
       if (dealRows.length > 0) {
         await sqlDb.insert(flashDeals).values(dealRows).onConflictDoNothing();
+      }
+    } else {
+      // Heal known watermelon image on seeded honey flash deal
+      const currentHoneyDeal = await sqlDb
+        .select()
+        .from(flashDeals)
+        .where(eq(flashDeals.id, 'fd-seed-prd-201'))
+        .limit(1);
+      const dealRow = currentHoneyDeal[0];
+      if (dealRow && (dealRow.image || '').includes(BAD_HONEY_URL_FRAGMENT)) {
+        await sqlDb
+          .update(flashDeals)
+          .set({
+            image: HONEY_ASSET_URL,
+            updatedAt: new Date(now).toISOString(),
+          })
+          .where(eq(flashDeals.id, 'fd-seed-prd-201'));
       }
     }
   } catch {

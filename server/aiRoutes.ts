@@ -24,19 +24,9 @@ import {
 } from '../src/utils/kanzAiHelpers';
 import { YEMEN_GOVERNORATES } from '../src/data/yemenLocations';
 import {
-  PRODUCT_AI_IMAGE_MODEL,
-  PRODUCT_AI_VIDEO_MODEL,
-  buildProductAdImagePrompt,
-  buildProductAdVideoPrompt,
-  extensionFromMimeType,
   isValidGeneratedMediaFilename,
-  mapAiMediaError,
   mimeTypeFromFilename,
-  resolveImageModelForQuality,
-  validateProductAiMediaInput,
-  type ProductAiReferenceImage,
-  type ValidatedProductAiMediaInput,
-} from '../src/utils/productAiMedia';
+} from './mediaFileHelpers';
 import type {
   GeminiPrebuiltVoiceName,
   PlatformUser,
@@ -72,7 +62,6 @@ import {
 } from '../src/lib/ai/privateModelCore';
 import {
   invokePrivateAiChat,
-  invokePrivateAiMediaImage,
   probePrivateAiModelConnection,
   resolveEffectivePrivateAiState,
   resolveRoutingDecisionForDomain,
@@ -89,8 +78,6 @@ import {
   dismissSovereignKnowledgeGap,
   evaluateSovereignModelAccuracy,
   findTopSovereignKnowledgeContext,
-  generateSovereignAdPoster,
-  generateSovereignAdVideo,
   getSovereignModelSummary,
   listSovereignKnowledgeGaps,
   recordSovereignKnowledgeGap,
@@ -140,37 +127,6 @@ function getAudioAiClient(): GoogleGenAI | null {
   return cachedAudioAiOverride.client;
 }
 
-export interface ProductAiMediaGenerator {
-  generateProductImage(params: {
-    input: ValidatedProductAiMediaInput;
-    prompt: string;
-    referenceImage?: ProductAiReferenceImage;
-  }): Promise<{ bytes: Buffer; mimeType: string; model: string }>;
-
-  startProductVideoJob(params: {
-    input: ValidatedProductAiMediaInput;
-    prompt: string;
-    referenceImage?: ProductAiReferenceImage;
-  }): Promise<
-    | { status: 'processing'; interactionId: string; model: string }
-    | {
-        status: 'completed';
-        interactionId: string;
-        bytes: Buffer;
-        mimeType: string;
-        model: string;
-      }
-  >;
-
-  pollProductVideoJob(params: {
-    interactionId: string;
-  }): Promise<
-    | { status: 'processing'; upstreamStatus?: string }
-    | { status: 'completed'; bytes: Buffer; mimeType: string; model: string }
-    | { status: 'failed'; error: string }
-  >;
-}
-
 interface RegisterAiRoutesDeps {
   app: express.Express;
   db: PlatformDatabase;
@@ -196,7 +152,6 @@ interface RegisterAiRoutesDeps {
     severity?: 'info' | 'warning' | 'critical'
   ) => void;
   mediaDir?: string;
-  mediaGenerator?: ProductAiMediaGenerator;
   getCommunitySnapshot?: () => Promise<{
     facilities: HealthcareFacility[];
     jobs: JobListing[];
@@ -656,300 +611,6 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
   };
 }
 
-async function resolveInteractionVideoBytes(
-  interaction: {
-    output_video?: { data?: string; uri?: string; mime_type?: string };
-    steps?: Array<{
-      type?: string;
-      content?: Array<{
-        type?: string;
-        data?: string;
-        uri?: string;
-        mime_type?: string;
-      }>;
-    }>;
-  },
-  apiKey: string
-): Promise<{ bytes: Buffer; mimeType: string } | null> {
-  let videoPart = interaction.output_video;
-  if (!videoPart && Array.isArray(interaction.steps)) {
-    for (const step of interaction.steps) {
-      if (step?.type === 'model_output' && Array.isArray(step.content)) {
-        const found = step.content.find((c) => c?.type === 'video');
-        if (found) {
-          videoPart = found;
-          break;
-        }
-      }
-    }
-  }
-  if (!videoPart) return null;
-
-  const mimeType = videoPart.mime_type || 'video/mp4';
-  if (typeof videoPart.data === 'string' && videoPart.data.length > 0) {
-    const bytes = Buffer.from(videoPart.data, 'base64');
-    if (bytes.length > 256) {
-      return { bytes, mimeType };
-    }
-  }
-
-  if (typeof videoPart.uri === 'string' && videoPart.uri.startsWith('https://')) {
-    const parsedUrl = new URL(videoPart.uri);
-    const allowedHost =
-      parsedUrl.hostname === 'generativelanguage.googleapis.com' ||
-      parsedUrl.hostname.endsWith('.googleapis.com');
-    if (!allowedHost) {
-      throw new Error('UNSAFE_VIDEO_URI_HOST');
-    }
-    const dlRes = await fetch(videoPart.uri, {
-      method: 'GET',
-      headers: {
-        'x-goog-api-key': apiKey,
-        'User-Agent': 'aistudio-build',
-      },
-      signal: AbortSignal.timeout(60_000),
-    });
-    if (!dlRes.ok) {
-      throw new Error(`VIDEO_DOWNLOAD_HTTP_${dlRes.status}`);
-    }
-    const arrBuf = await dlRes.arrayBuffer();
-    const bytes = Buffer.from(arrBuf);
-    if (bytes.length > 256) {
-      return { bytes, mimeType: dlRes.headers.get('content-type') || mimeType };
-    }
-  }
-
-  return null;
-}
-
-function isFreeTierZeroLimitError(err: unknown): boolean {
-  const raw = err instanceof Error ? err.message : String(err || '');
-  const lower = raw.toLowerCase();
-  return (
-    lower.includes('limit: 0') ||
-    lower.includes('free_tier') ||
-    lower.includes('free tier') ||
-    lower.includes('billing details')
-  );
-}
-
-function isTransientRateOrServerError(err: unknown): boolean {
-  if (isFreeTierZeroLimitError(err)) return false;
-  const raw = err instanceof Error ? err.message : String(err || '');
-  const lower = raw.toLowerCase();
-  return (
-    lower.includes('429') ||
-    lower.includes('rate limit') ||
-    lower.includes('too many requests') ||
-    lower.includes('503') ||
-    lower.includes('overloaded') ||
-    lower.includes('unavailable')
-  );
-}
-
-async function withTransientRetry<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (err) {
-    if (!isTransientRateOrServerError(err)) {
-      throw err;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    return await fn();
-  }
-}
-
-function createDefaultGeminiProductMediaGenerator(): ProductAiMediaGenerator {
-  const getClient = () => {
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
-    if (!apiKey) {
-      throw new Error('MISSING_API_KEY');
-    }
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-    const interactionsAi = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        apiVersion: 'v1beta',
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-    return { ai, interactionsAi, apiKey };
-  };
-
-  return {
-    async generateProductImage({ input, prompt, referenceImage }) {
-      const { ai } = getClient();
-      const parts: Part[] = [];
-      if (referenceImage) {
-        parts.push({
-          inlineData: {
-            data: referenceImage.data,
-            mimeType: referenceImage.mimeType,
-          },
-        });
-      }
-      parts.push({ text: prompt });
-
-      const selectedModel = resolveImageModelForQuality(input.imageQuality);
-
-      const invokeImageModel = async (modelToUse: string) => {
-        const imageConfig: { aspectRatio: string; imageSize?: string } = {
-          aspectRatio: input.aspectRatio || '1:1',
-        };
-        if (modelToUse !== PRODUCT_AI_IMAGE_MODEL && input.imageQuality === 'hd_2k') {
-          imageConfig.imageSize = '2K';
-        }
-        const response = await withTransientRetry(() =>
-          ai.models.generateContent({
-            model: modelToUse,
-            contents: { parts },
-            config: {
-              abortSignal: AbortSignal.timeout(90_000),
-              imageConfig,
-            },
-          })
-        );
-        const responseParts = response.candidates?.[0]?.content?.parts ?? [];
-        for (const part of responseParts) {
-          if ((part as { thought?: boolean }).thought) continue;
-          if (part.inlineData?.data) {
-            const mimeType = part.inlineData.mimeType || 'image/png';
-            const bytes = Buffer.from(part.inlineData.data, 'base64');
-            if (bytes.length >= 128) {
-              return {
-                bytes,
-                mimeType,
-                model: modelToUse,
-              };
-            }
-          }
-        }
-        throw new Error('لم يُرجع نموذج الذكاء الاصطناعي بيانات صورة صالحة.');
-      };
-
-      try {
-        return await invokeImageModel(selectedModel);
-      } catch (primaryErr) {
-        if (
-          selectedModel !== PRODUCT_AI_IMAGE_MODEL &&
-          !isFreeTierZeroLimitError(primaryErr)
-        ) {
-          return await invokeImageModel(PRODUCT_AI_IMAGE_MODEL);
-        }
-        throw primaryErr;
-      }
-    },
-
-    async startProductVideoJob({ input, prompt, referenceImage }) {
-      const { interactionsAi, apiKey } = getClient();
-      const inputPayload = referenceImage
-        ? [
-            {
-              type: 'image' as const,
-              mime_type: referenceImage.mimeType,
-              data: referenceImage.data,
-            },
-            {
-              type: 'text' as const,
-              text: prompt,
-            },
-          ]
-        : prompt;
-
-      const interaction = await withTransientRetry(() =>
-        interactionsAi.interactions.create(
-          {
-            model: PRODUCT_AI_VIDEO_MODEL,
-            input: inputPayload,
-            background: true,
-            store: true,
-            stream: false,
-            response_format: {
-              type: 'video',
-              aspect_ratio: input.videoAspectRatio || '9:16',
-              duration: input.videoDuration || '5s',
-              resolution: input.videoResolution || '720p',
-            },
-          },
-          { timeout: 60_000 }
-        )
-      );
-
-      if (interaction.status === 'failed' || interaction.status === 'cancelled') {
-        throw new Error(`فشل بدء توليد الفيديو (${interaction.status}).`);
-      }
-
-      const immediateVideo = await resolveInteractionVideoBytes(interaction, apiKey);
-      if (immediateVideo) {
-        return {
-          status: 'completed',
-          interactionId: interaction.id,
-          bytes: immediateVideo.bytes,
-          mimeType: immediateVideo.mimeType,
-          model: PRODUCT_AI_VIDEO_MODEL,
-        };
-      }
-
-      if (!interaction.id) {
-        throw new Error('لم يُرجع نموذج الفيديو معرف متابعة للعملية غير المتزامنة.');
-      }
-
-      return {
-        status: 'processing',
-        interactionId: interaction.id,
-        model: PRODUCT_AI_VIDEO_MODEL,
-      };
-    },
-
-    async pollProductVideoJob({ interactionId }) {
-      const { interactionsAi, apiKey } = getClient();
-      const interaction = await interactionsAi.interactions.get(
-        interactionId,
-        {},
-        { timeout: 45_000 }
-      );
-
-      if (interaction.status === 'failed' || interaction.status === 'cancelled') {
-        return {
-          status: 'failed',
-          error: 'فشل توليد الفيديو الإعلاني في نموذج الذكاء الاصطناعي. يرجى المحاولة مرة أخرى.',
-        };
-      }
-
-      const resolvedVideo = await resolveInteractionVideoBytes(interaction, apiKey);
-      if (resolvedVideo) {
-        return {
-          status: 'completed',
-          bytes: resolvedVideo.bytes,
-          mimeType: resolvedVideo.mimeType,
-          model: PRODUCT_AI_VIDEO_MODEL,
-        };
-      }
-
-      if (interaction.status === 'completed') {
-        return {
-          status: 'failed',
-          error: 'اكتملت عملية توليد الفيديو لكن النموذج لم يُرجع ملف فيديو صالحاً.',
-        };
-      }
-
-      return {
-        status: 'processing',
-        upstreamStatus: interaction.status,
-      };
-    },
-  };
-}
-
 export function registerAiRoutes({
   app,
   db,
@@ -959,7 +620,6 @@ export function registerAiRoutes({
   checkRateLimit,
   appendAudit,
   mediaDir,
-  mediaGenerator,
   getCommunitySnapshot,
 }: RegisterAiRoutesDeps): void {
   const runLocked = async <T>(fn: () => T | Promise<T>): Promise<T> => {
@@ -971,115 +631,7 @@ export function registerAiRoutes({
   const resolvedMediaDir = path.resolve(
     mediaDir || path.resolve(process.cwd(), 'data', 'generated-media')
   );
-  const activeMediaGenerator =
-    mediaGenerator || createDefaultGeminiProductMediaGenerator();
 
-  interface TrackedVideoJob {
-    jobId: string;
-    ownerId: string;
-    interactionId: string;
-    status: 'processing' | 'completed' | 'failed';
-    model: string;
-    title: string;
-    videoUrl?: string;
-    mimeType?: string;
-    sizeBytes?: number;
-    error?: string;
-    createdAt: number;
-    updatedAt: number;
-  }
-
-  const videoJobs = new Map<string, TrackedVideoJob>();
-
-  function persistGeneratedMediaFile(
-    bytes: Buffer,
-    mimeType: string,
-    prefix: 'img' | 'vid'
-  ): { filename: string; url: string; sizeBytes: number; mimeType: string } {
-    if (!fs.existsSync(resolvedMediaDir)) {
-      fs.mkdirSync(resolvedMediaDir, { recursive: true });
-    }
-    const ext = extensionFromMimeType(mimeType);
-    const filename = `${prefix}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
-    const targetPath = path.resolve(resolvedMediaDir, filename);
-    if (!targetPath.startsWith(resolvedMediaDir + path.sep)) {
-      throw new Error('مسار حفظ الوسائط غير صالح.');
-    }
-    const tmpPath = `${targetPath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpPath, bytes);
-    fs.renameSync(tmpPath, targetPath);
-    return {
-      filename,
-      url: `/api/media/generated/${filename}`,
-      sizeBytes: bytes.length,
-      mimeType: mimeTypeFromFilename(filename),
-    };
-  }
-
-  function resolveStoredReferenceImage(
-    validated: ValidatedProductAiMediaInput
-  ): ProductAiReferenceImage | undefined {
-    if (validated.referenceImage) {
-      return validated.referenceImage;
-    }
-    if (!validated.localGeneratedFilename) return undefined;
-    const candidatePath = path.resolve(
-      resolvedMediaDir,
-      validated.localGeneratedFilename
-    );
-    if (
-      !candidatePath.startsWith(resolvedMediaDir + path.sep) ||
-      !fs.existsSync(candidatePath)
-    ) {
-      return undefined;
-    }
-    const buf = fs.readFileSync(candidatePath);
-    if (buf.length === 0 || buf.length > 3 * 1024 * 1024) {
-      return undefined;
-    }
-    const mime = mimeTypeFromFilename(validated.localGeneratedFilename);
-    if (mime !== 'image/jpeg' && mime !== 'image/png' && mime !== 'image/webp') {
-      return undefined;
-    }
-    return {
-      mimeType: mime,
-      data: buf.toString('base64'),
-      byteLength: buf.length,
-    };
-  }
-
-  function requireMerchantOrAdminMediaActor(
-    req: express.Request,
-    res: express.Response
-  ): PlatformUser | null {
-    const actor = requireActiveActor(req, res);
-    if (!actor) return null;
-    const hasStoreInventoryAccess = (db.storeMembers || []).some(
-      (m) =>
-        m.userId === actor.id &&
-        m.active &&
-        (m.storeRole === 'owner' ||
-          m.storeRole === 'manager' ||
-          hasStorePermission(m, 'manage_inventory'))
-    );
-    const allowed =
-      actor.role === 'merchant' ||
-      actor.role === 'craftsman' ||
-      actor.role === 'admin' ||
-      actor.role === 'staff' ||
-      hasStoreInventoryAccess ||
-      hasPermission(actor, 'merchant_portal') ||
-      hasPermission(actor, 'craftsman_portal') ||
-      hasPermission(actor, 'admin_dashboard');
-    if (!allowed) {
-      res.status(403).json({
-        error:
-          'توليد المواد الإعلانية بالذكاء الاصطناعي مخصص لحسابات التجار وموظفي المخزون وأصحاب المهن والإدارة.',
-      });
-      return null;
-    }
-    return actor;
-  }
   app.get('/api/ai/status', (req, res) => {
     const actor = requireActiveActor(req, res);
     if (!actor) return;
@@ -2471,11 +2023,16 @@ export function registerAiRoutes({
         actor.role === 'merchant' ||
         actor.role === 'craftsman' ||
         actor.role === 'admin' ||
-        actor.role === 'staff';
+        actor.role === 'staff' ||
+        actor.role === 'pharmacy' ||
+        actor.role === 'medical_wholesaler' ||
+        actor.role === 'clinic' ||
+        actor.role === 'hospital' ||
+        actor.role === 'doctor';
       if (!canMerchantAssist) {
         res.status(403).json({
           error:
-            'أداة صياغة العروض والأوصاف الذكية مخصصة للتجار والحرفيين والإدارة.',
+            'أداة صياغة العروض والأوصاف الذكية مخصصة للتجار والحرفيين والجهات الطبية والإدارة.',
         });
         return;
       }
@@ -2734,11 +2291,17 @@ export function registerAiRoutes({
         },
       ];
 
+      const merchantCopyHint =
+        mode === 'merchant_assist' && cleanTitle
+          ? '\nتعليمة خاصة: اكتب داخل generatedDescription وصفاً تسويقياً احترافياً جاهزاً للنشر مباشرة للمنتج/الخدمة المحددة فقط (2-4 جمل مقنعة، بدون مقدمات محادثة أو أقواس أو أسعار صرف عملات)، واكتب داخل promoOfferText عرضاً ترويجياً قصيراً وجذاباً.'
+          : '';
+      const effectiveSystemInstruction = `${systemInstruction}${merchantCopyHint}`;
+
       let response = await ai.models.generateContent({
         model: modelName,
         contents,
         config: {
-          systemInstruction,
+          systemInstruction: effectiveSystemInstruction,
           responseMimeType: 'application/json',
           tools: [{ functionDeclarations: COMPANION_TOOL_DECLARATIONS }],
         },
@@ -2812,429 +2375,26 @@ export function registerAiRoutes({
         spokenReply: formatReplyForVoiceSpeech(parsed.reply, activeDialect, 580),
       });
     } catch (err) {
+      if (mode === 'merchant_assist') {
+        const sovFallback = runSovereignLocalAssistant({
+          db,
+          actor,
+          interfaceDomain,
+          mode,
+          prompt: cleanPrompt,
+          productTitle: cleanTitle || undefined,
+          category: cleanCategory || undefined,
+          budget: budgetNum,
+          activeScreen: cleanScreen,
+          dialect: activeDialect,
+          personaName: activePersona.name,
+          hasImageAttachment: Boolean(imageAttachment),
+        });
+        res.json(sovFallback);
+        return;
+      }
       const mapped = mapGeminiError(err);
       res.status(mapped.status).json({
-        error: mapped.message,
-      });
-    }
-  });
-
-  app.post('/api/ai/generate-product-image', async (req, res) => {
-    const actor = requireMerchantOrAdminMediaActor(req, res);
-    if (!actor) return;
-    if (!checkRateLimit(req, res, 'ai_product_image', 12, 60_000, actor.id)) {
-      return;
-    }
-
-    const validation = validateProductAiMediaInput(req.body || {});
-    if (!validation.valid) {
-      res.status(400).json({ error: validation.error });
-      return;
-    }
-
-    try {
-      const refImage = resolveStoredReferenceImage(validation.data);
-      const prompt = buildProductAdImagePrompt(
-        validation.data,
-        Boolean(refImage)
-      );
-
-      const privateAiState = resolveEffectivePrivateAiState({
-        config: db.config,
-        dbSecret: db.privateAiSecret,
-      });
-      const mediaRouting = resolveRoutingDecisionForDomain({
-        state: privateAiState,
-        domain: 'media_studio',
-      });
-
-      let generated: { bytes: Buffer; mimeType: string; model: string };
-      let engineUsed: 'sovereign_local' | 'private_ai_model' | 'gemini_cloud' = 'gemini_cloud';
-
-      if (!mediaGenerator && mediaRouting.useSovereignLocal) {
-        generated = await generateSovereignAdPoster({
-          title: validation.data.title,
-          description: validation.data.description,
-          category: validation.data.category,
-          price: validation.data.price,
-          stylePreset: validation.data.stylePreset,
-          aspectRatio: validation.data.aspectRatio,
-          referenceImage: refImage,
-        });
-        engineUsed = 'sovereign_local';
-      } else if (
-        mediaRouting.usePrivateModel &&
-        privateAiState.publicConfig.imageEndpointPath
-      ) {
-        try {
-          generated = await invokePrivateAiMediaImage({
-            state: privateAiState,
-            prompt,
-            aspectRatio: validation.data.aspectRatio,
-          });
-          engineUsed = 'private_ai_model';
-        } catch (privImgErr) {
-          if (mediaRouting.requirePrivateOnly) {
-            throw privImgErr;
-          }
-          generated = await activeMediaGenerator.generateProductImage({
-            input: validation.data,
-            prompt,
-            referenceImage: refImage,
-          });
-        }
-      } else {
-        if (mediaRouting.requirePrivateOnly) {
-          res.status(503).json({
-            error:
-              'تم تقييد الاستوديو الإبداعي بالنموذج الخاص فقط، لكن مسار توليد الصور (Image Endpoint Path) غير مضبوط في إعدادات النموذج الخاص.',
-          });
-          return;
-        }
-        generated = await activeMediaGenerator.generateProductImage({
-          input: validation.data,
-          prompt,
-          referenceImage: refImage,
-        });
-      }
-
-      const saved = persistGeneratedMediaFile(
-        generated.bytes,
-        generated.mimeType,
-        'img'
-      );
-
-      appendAudit(
-        actor.name,
-        actor.role,
-        'توليد صورة إعلانية بالذكاء الاصطناعي',
-        validation.data.title.slice(0, 80),
-        'info'
-      );
-
-      res.json({
-        success: true,
-        imageUrl: saved.url,
-        mimeType: saved.mimeType,
-        sizeBytes: saved.sizeBytes,
-        model: generated.model,
-        engineUsed,
-        aspectRatio: validation.data.aspectRatio,
-        imageQuality: validation.data.imageQuality,
-        stylePreset: validation.data.stylePreset,
-        usedReferenceImage: Boolean(refImage),
-      });
-    } catch (err) {
-      const mapped = mapAiMediaError(err);
-      res.status(mapped.status).json({
-        error: mapped.message,
-        code: mapped.code,
-      });
-    }
-  });
-
-  app.post('/api/ai/generate-product-video', async (req, res) => {
-    const actor = requireMerchantOrAdminMediaActor(req, res);
-    if (!actor) return;
-    if (!checkRateLimit(req, res, 'ai_product_video', 6, 60_000, actor.id)) {
-      return;
-    }
-
-    const validation = validateProductAiMediaInput(req.body || {});
-    if (!validation.valid) {
-      res.status(400).json({ error: validation.error });
-      return;
-    }
-
-    try {
-      const refImage = resolveStoredReferenceImage(validation.data);
-      const privateAiState = resolveEffectivePrivateAiState({
-        config: db.config,
-        dbSecret: db.privateAiSecret,
-      });
-      const mediaRouting = resolveRoutingDecisionForDomain({
-        state: privateAiState,
-        domain: 'media_studio',
-      });
-
-      const jobId = `vidjob-${Date.now()}-${crypto.randomBytes(5).toString('hex')}`;
-      const now = Date.now();
-
-      if (!mediaGenerator && mediaRouting.useSovereignLocal) {
-        const generatedVid = await generateSovereignAdVideo({
-          title: validation.data.title,
-          description: validation.data.description,
-          category: validation.data.category,
-          price: validation.data.price,
-          stylePreset: validation.data.stylePreset,
-          videoAspectRatio: validation.data.videoAspectRatio,
-          videoDuration: validation.data.videoDuration,
-          videoResolution: validation.data.videoResolution,
-          referenceImage: refImage,
-        });
-
-        const saved = persistGeneratedMediaFile(
-          generatedVid.bytes,
-          generatedVid.mimeType,
-          'vid'
-        );
-        const completedJob: TrackedVideoJob = {
-          jobId,
-          ownerId: actor.id,
-          interactionId: 'sov-video-sync',
-          status: 'completed',
-          model: generatedVid.model,
-          title: validation.data.title,
-          videoUrl: saved.url,
-          mimeType: saved.mimeType,
-          sizeBytes: saved.sizeBytes,
-          createdAt: now,
-          updatedAt: now,
-        };
-        videoJobs.set(jobId, completedJob);
-
-        appendAudit(
-          actor.name,
-          actor.role,
-          'توليد فيديو إعلاني بالنموذج السيادي المحلي',
-          validation.data.title.slice(0, 80),
-          'info'
-        );
-
-        res.json({
-          success: true,
-          jobId,
-          status: 'completed',
-          videoUrl: saved.url,
-          mimeType: saved.mimeType,
-          sizeBytes: saved.sizeBytes,
-          model: generatedVid.model,
-          engineUsed: 'sovereign_local',
-          videoAspectRatio: validation.data.videoAspectRatio,
-          videoDuration: validation.data.videoDuration,
-          videoResolution: validation.data.videoResolution,
-          subjectType: validation.data.subjectType,
-          stylePreset: validation.data.stylePreset,
-          usedReferenceImage: Boolean(refImage),
-        });
-        return;
-      }
-
-      const prompt = buildProductAdVideoPrompt(
-        validation.data,
-        Boolean(refImage)
-      );
-      const started = await activeMediaGenerator.startProductVideoJob({
-        input: validation.data,
-        prompt,
-        referenceImage: refImage,
-      });
-
-      if (started.status === 'completed') {
-        const saved = persistGeneratedMediaFile(
-          started.bytes,
-          started.mimeType,
-          'vid'
-        );
-        const completedJob: TrackedVideoJob = {
-          jobId,
-          ownerId: actor.id,
-          interactionId: started.interactionId,
-          status: 'completed',
-          model: started.model,
-          title: validation.data.title,
-          videoUrl: saved.url,
-          mimeType: saved.mimeType,
-          sizeBytes: saved.sizeBytes,
-          createdAt: now,
-          updatedAt: now,
-        };
-        videoJobs.set(jobId, completedJob);
-
-        appendAudit(
-          actor.name,
-          actor.role,
-          'توليد فيديو إعلاني بالذكاء الاصطناعي',
-          validation.data.title.slice(0, 80),
-          'info'
-        );
-
-        res.json({
-          success: true,
-          jobId,
-          status: 'completed',
-          videoUrl: saved.url,
-          mimeType: saved.mimeType,
-          sizeBytes: saved.sizeBytes,
-          model: started.model,
-          videoAspectRatio: validation.data.videoAspectRatio,
-          videoDuration: validation.data.videoDuration,
-          videoResolution: validation.data.videoResolution,
-          subjectType: validation.data.subjectType,
-          stylePreset: validation.data.stylePreset,
-          usedReferenceImage: Boolean(refImage),
-        });
-        return;
-      }
-
-      const job: TrackedVideoJob = {
-        jobId,
-        ownerId: actor.id,
-        interactionId: started.interactionId,
-        status: 'processing',
-        model: started.model,
-        title: validation.data.title,
-        createdAt: now,
-        updatedAt: now,
-      };
-      videoJobs.set(jobId, job);
-
-      res.status(202).json({
-        success: true,
-        jobId,
-        status: 'processing',
-        model: started.model,
-        videoAspectRatio: validation.data.videoAspectRatio,
-        videoDuration: validation.data.videoDuration,
-        videoResolution: validation.data.videoResolution,
-        subjectType: validation.data.subjectType,
-        stylePreset: validation.data.stylePreset,
-        usedReferenceImage: Boolean(refImage),
-        message: `جارٍ توليد الفيديو الإعلاني (${validation.data.videoAspectRatio} · ${validation.data.videoDuration} · ${validation.data.videoResolution}) بالذكاء الاصطناعي...`,
-      });
-    } catch (err) {
-      const mapped = mapAiMediaError(err);
-      res.status(mapped.status).json({
-        error: mapped.message,
-        code: mapped.code,
-      });
-    }
-  });
-
-  app.get('/api/ai/video-jobs/:jobId', async (req, res) => {
-    const actor = requireMerchantOrAdminMediaActor(req, res);
-    if (!actor) return;
-
-    const job = videoJobs.get(req.params.jobId);
-    if (!job) {
-      res.status(404).json({
-        error: 'مهمة توليد الفيديو غير موجودة أو انتهت صلاحيتها.',
-      });
-      return;
-    }
-
-    if (
-      job.ownerId !== actor.id &&
-      actor.role !== 'admin' &&
-      actor.role !== 'staff'
-    ) {
-      res.status(403).json({
-        error: 'غير مصرح بمتابعة مهمة توليد الفيديو هذه.',
-      });
-      return;
-    }
-
-    if (job.status === 'completed') {
-      res.json({
-        success: true,
-        jobId: job.jobId,
-        status: 'completed',
-        videoUrl: job.videoUrl,
-        mimeType: job.mimeType || 'video/mp4',
-        sizeBytes: job.sizeBytes,
-        model: job.model,
-      });
-      return;
-    }
-
-    if (job.status === 'failed') {
-      res.status(502).json({
-        jobId: job.jobId,
-        status: 'failed',
-        error: job.error || 'فشل توليد الفيديو الإعلاني.',
-      });
-      return;
-    }
-
-    if (Date.now() - job.createdAt > 6 * 60_000) {
-      job.status = 'failed';
-      job.error = 'انتهت المهلة الزمنية لتوليد الفيديو الإعلاني. يرجى المحاولة مجدداً.';
-      job.updatedAt = Date.now();
-      res.status(504).json({
-        jobId: job.jobId,
-        status: 'failed',
-        code: 'AI_TIMEOUT',
-        error: job.error,
-      });
-      return;
-    }
-
-    try {
-      const polled = await activeMediaGenerator.pollProductVideoJob({
-        interactionId: job.interactionId,
-      });
-
-      if (polled.status === 'processing') {
-        job.updatedAt = Date.now();
-        res.json({
-          success: true,
-          jobId: job.jobId,
-          status: 'processing',
-          upstreamStatus: polled.upstreamStatus,
-          model: job.model,
-        });
-        return;
-      }
-
-      if (polled.status === 'failed') {
-        job.status = 'failed';
-        job.error = polled.error;
-        job.updatedAt = Date.now();
-        res.status(502).json({
-          jobId: job.jobId,
-          status: 'failed',
-          error: job.error,
-        });
-        return;
-      }
-
-      const saved = persistGeneratedMediaFile(
-        polled.bytes,
-        polled.mimeType,
-        'vid'
-      );
-      job.status = 'completed';
-      job.videoUrl = saved.url;
-      job.mimeType = saved.mimeType;
-      job.sizeBytes = saved.sizeBytes;
-      job.updatedAt = Date.now();
-
-      appendAudit(
-        actor.name,
-        actor.role,
-        'اكتمال توليد فيديو إعلاني بالذكاء الاصطناعي',
-        job.title.slice(0, 80),
-        'info'
-      );
-
-      res.json({
-        success: true,
-        jobId: job.jobId,
-        status: 'completed',
-        videoUrl: saved.url,
-        mimeType: saved.mimeType,
-        sizeBytes: saved.sizeBytes,
-        model: polled.model,
-      });
-    } catch (err) {
-      const mapped = mapAiMediaError(err);
-      job.status = 'failed';
-      job.error = mapped.message;
-      job.updatedAt = Date.now();
-      res.status(mapped.status).json({
-        jobId: job.jobId,
-        status: 'failed',
-        code: mapped.code,
         error: mapped.message,
       });
     }

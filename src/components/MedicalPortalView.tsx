@@ -142,7 +142,7 @@ export const MedicalPortalView: React.FC<MedicalPortalViewProps> = ({
   const isPharmacy = role === 'pharmacy';
   const isClinicOrHospital = role === 'hospital' || role === 'clinic';
 
-  const defaultTab: PortalTab = isWholesaler ? 'wholesale' : isPharmacy ? 'facility' : 'appointments';
+  const defaultTab: PortalTab = isClinicOrHospital ? 'appointments' : 'wholesale';
   const [tab, setTab] = useState<PortalTab>(defaultTab);
 
   const [loading, setLoading] = useState(true);
@@ -265,10 +265,10 @@ export const MedicalPortalView: React.FC<MedicalPortalViewProps> = ({
     const headers = getAuthBearerHeaders();
     try {
       const [facRes, apptRes, wsRes, ordersRes, statsRes] = await Promise.all([
-        !isWholesaler
+        isClinicOrHospital
           ? fetch('/api/healthcare/facilities?includeInactive=true', { credentials: 'include', headers })
           : Promise.resolve(null),
-        !isWholesaler
+        isClinicOrHospital
           ? fetch('/api/healthcare/appointments?scope=facility', { credentials: 'include', headers })
           : Promise.resolve(null),
         fetch('/api/medical/wholesalers', { credentials: 'include', headers }),
@@ -284,7 +284,7 @@ export const MedicalPortalView: React.FC<MedicalPortalViewProps> = ({
         );
       }
 
-      if (!owned && !isWholesaler && isMedicalRole(currentUser.role)) {
+      if (!owned && isClinicOrHospital && isMedicalRole(currentUser.role)) {
         const ensureRes = await fetch('/api/healthcare/my-facility/ensure', {
           method: 'POST',
           credentials: 'include',
@@ -859,24 +859,24 @@ export const MedicalPortalView: React.FC<MedicalPortalViewProps> = ({
       id: 'appointments',
       label: 'المواعيد والاستشارات',
       icon: <CalendarClock className="w-4 h-4" />,
-      show: !isWholesaler,
+      show: isClinicOrHospital,
       badge: appointmentStats.pending > 0 ? appointmentStats.pending : undefined,
     },
     {
       id: 'doctors',
       label: 'الأطباء والاستشارات عن بعد',
       icon: <Users className="w-4 h-4" />,
-      show: !isWholesaler,
+      show: isClinicOrHospital,
       badge: myFacility?.doctors?.length,
     },
-    { id: 'facility', label: isPharmacy ? 'ملف الصيدلية' : 'بيانات المنشأة', icon: <Building2 className="w-4 h-4" />, show: !isWholesaler },
+    { id: 'facility', label: 'بيانات المنشأة الطبية', icon: <Building2 className="w-4 h-4" />, show: isClinicOrHospital },
     {
       id: 'wholesale',
       label: isWholesaler ? 'طلبات التوريد الواردة (جملة)' : 'توريد الأدوية والمستلزمات',
       icon: <Truck className="w-4 h-4" />,
       show: true,
     },
-    { id: 'jobs', label: 'نشر وظائف طبية', icon: <Briefcase className="w-4 h-4" />, show: !isWholesaler },
+    { id: 'jobs', label: isPharmacy || isWholesaler ? 'نشر وظائف صيادلة ومندوبين' : 'نشر وظائف طبية', icon: <Briefcase className="w-4 h-4" />, show: true },
     { id: 'documents', label: 'الوثائق القانونية والاشتراك', icon: <ShieldCheck className="w-4 h-4" />, show: true },
   ];
 
@@ -913,14 +913,24 @@ export const MedicalPortalView: React.FC<MedicalPortalViewProps> = ({
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {(isPharmacy || isWholesaler) && (
-              <button
-                type="button"
-                onClick={() => onNavigateSection('merchant')}
-                className="min-h-[42px] inline-flex items-center gap-1.5 px-4 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-semibold cursor-pointer"
-              >
-                <Store className="w-4 h-4" />
-                <span>{isWholesaler ? 'إدارة كتالوج الجملة بالسوق' : 'إدارة متجر الصيدلية بالسوق'}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection('merchant')}
+                  className="min-h-[42px] inline-flex items-center gap-1.5 px-4 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Store className="w-4 h-4" />
+                  <span>{isWholesaler ? 'إدارة كتالوج الجملة والبيع' : 'إدارة المنتجات ومتجر الصيدلية'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection('business')}
+                  className="min-h-[42px] inline-flex items-center gap-1.5 px-4 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <ClipboardList className="w-4 h-4" />
+                  <span>المخزون والفواتير (ERP)</span>
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -1010,8 +1020,42 @@ export const MedicalPortalView: React.FC<MedicalPortalViewProps> = ({
         </div>
       )}
 
+      {/* Commerce Guidance Banner for Pharmacies & Wholesalers */}
+      {(isPharmacy || isWholesaler) && (
+        <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="text-sm font-bold text-[#121619]">
+              {isWholesaler
+                ? 'نشاط تاجر الجملة: عرض المنتجات والبيع بالجملة والتوريد'
+                : 'نشاط الصيدلية: عرض المنتجات والأدوية والبيع المباشر'}
+            </h2>
+            <p className="text-xs text-[#6B7280]">
+              {isWholesaler
+                ? 'هذه البوابة مخصصة لعرض كتالوج الجملة، تسعير طلبات المستشفيات والصيدليات، وإدارة المخزون والفواتير — بدون حجز مواعيد أو معاينة طبية.'
+                : 'أضف الأدوية والمستحضرات في متجرك للبيع المباشر للعملاء وأدر المخزون والفواتير، واطلب التوريد من تجار الجملة أدناه — بدون حجز مواعيد أو معاينة طبية.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigateSection('merchant')}
+              className="min-h-[38px] px-3.5 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-semibold cursor-pointer"
+            >
+              إضافة وعرض المنتجات
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateSection('business')}
+              className="min-h-[38px] px-3.5 rounded-xl border border-[#E2DFD7] bg-[#F7F6F2] hover:bg-[#ECE9E1] text-[#121619] text-xs font-semibold cursor-pointer"
+            >
+              نقطة البيع والجرد
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* TAB: APPOINTMENTS */}
-      {tab === 'appointments' && !isWholesaler && (
+      {tab === 'appointments' && isClinicOrHospital && (
         <div className="space-y-4">
           {/* KPI Summary */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -1434,7 +1478,7 @@ export const MedicalPortalView: React.FC<MedicalPortalViewProps> = ({
       )}
 
       {/* TAB: DOCTORS, SPECIALTIES & TELEHEALTH PRICING */}
-      {tab === 'doctors' && !isWholesaler && (
+      {tab === 'doctors' && isClinicOrHospital && (
         <div className="space-y-5">
           {!myFacility ? (
             <div className="bg-white border border-[#E2DFD7] rounded-2xl p-6 text-center text-xs text-[#6B7280]">
@@ -2248,7 +2292,7 @@ export const MedicalPortalView: React.FC<MedicalPortalViewProps> = ({
       )}
 
       {/* TAB: FACILITY PROFILE */}
-      {tab === 'facility' && !isWholesaler && (
+      {tab === 'facility' && isClinicOrHospital && (
         <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -2662,7 +2706,7 @@ export const MedicalPortalView: React.FC<MedicalPortalViewProps> = ({
       )}
 
       {/* TAB: QUICK MEDICAL JOB POST */}
-      {tab === 'jobs' && !isWholesaler && (
+      {tab === 'jobs' && (
         <form
           onSubmit={handlePostQuickJob}
           className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-4"

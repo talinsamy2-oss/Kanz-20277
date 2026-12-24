@@ -217,21 +217,40 @@ export function registerGrowthRoutes(deps: GrowthRouteDeps): void {
       code?: string;
       subtotalYer?: number;
       storeIds?: string[];
-      userId?: string;
     };
     const code = normalizeCouponCode(body.code || '');
     if (!code) {
       res.status(400).json({ valid: false, reason: 'يرجى إدخال كود الخصم.' });
       return;
     }
+    const rawSubtotal = Number(body.subtotalYer ?? 0);
+    if (!Number.isFinite(rawSubtotal) || rawSubtotal < 0 || rawSubtotal > 100_000_000) {
+      res.status(400).json({ valid: false, reason: 'قيمة السلة غير صالحة.' });
+      return;
+    }
 
     const coupon = await findCouponByCodeSafe(code);
+    // Derive userId only from an authenticated request actor when available
+    const maybeActor =
+      req.header('authorization') || req.header('cookie')
+        ? (() => {
+            try {
+              const fakeRes = {
+                status: () => fakeRes,
+                json: () => fakeRes,
+              } as unknown as Parameters<typeof requireActiveActor>[1];
+              return requireActiveActor(req, fakeRes);
+            } catch {
+              return null;
+            }
+          })()
+        : null;
     const userUsageCount =
-      coupon && body.userId ? await countUserCouponUsageSafe(coupon.id, String(body.userId)) : 0;
+      coupon && maybeActor ? await countUserCouponUsageSafe(coupon.id, maybeActor.id) : 0;
 
     const result = evaluateCouponEligibility({
       coupon,
-      subtotalYer: Number(body.subtotalYer) || 0,
+      subtotalYer: Math.round(rawSubtotal),
       storeIdsInCart: Array.isArray(body.storeIds) ? body.storeIds.map(String) : [],
       userUsageCount,
     });
@@ -271,15 +290,36 @@ export function registerGrowthRoutes(deps: GrowthRouteDeps): void {
     const body = req.body as Partial<CouponRecord>;
     const code = normalizeCouponCode(body.code || '');
     const title = String(body.title || '').trim();
-    const discountValue = Number(body.discountValue) || 0;
+    const discountValue = Number(body.discountValue);
     const discountType = body.discountType === 'fixed' ? 'fixed' : 'percent';
 
     if (!code || code.length < 3 || code.length > 24) {
       res.status(400).json({ error: 'يجب أن يكون كود الكوبون بين 3 و24 حرفاً أو رقماً.' });
       return;
     }
-    if (!title || discountValue <= 0 || (discountType === 'percent' && discountValue > 90)) {
+    if (
+      !title ||
+      !Number.isFinite(discountValue) ||
+      discountValue <= 0 ||
+      (discountType === 'percent' && discountValue > 90) ||
+      (discountType === 'fixed' && discountValue > 10_000_000)
+    ) {
       res.status(400).json({ error: 'بيانات قيمة الخصم أو العنوان غير صالحة.' });
+      return;
+    }
+
+    const rawMaxDiscount = body.maxDiscountYer != null ? Number(body.maxDiscountYer) : null;
+    const rawMinSubtotal = body.minSubtotalYer != null ? Number(body.minSubtotalYer) : 0;
+    const rawLimitTotal = body.usageLimitTotal != null ? Number(body.usageLimitTotal) : null;
+    const rawLimitPerUser = body.usageLimitPerUser != null ? Number(body.usageLimitPerUser) : 1;
+
+    if (
+      (rawMaxDiscount !== null && (!Number.isFinite(rawMaxDiscount) || rawMaxDiscount < 0 || rawMaxDiscount > 10_000_000)) ||
+      !Number.isFinite(rawMinSubtotal) || rawMinSubtotal < 0 || rawMinSubtotal > 100_000_000 ||
+      (rawLimitTotal !== null && (!Number.isFinite(rawLimitTotal) || rawLimitTotal < 1 || rawLimitTotal > 1_000_000)) ||
+      !Number.isFinite(rawLimitPerUser) || rawLimitPerUser < 1 || rawLimitPerUser > 1000
+    ) {
+      res.status(400).json({ error: 'حدود استخدام الكوبون أو المبالغ غير صالحة.' });
       return;
     }
 
@@ -300,11 +340,11 @@ export function registerGrowthRoutes(deps: GrowthRouteDeps): void {
       storeId: scopedStoreId,
       title,
       discountType,
-      discountValue,
-      maxDiscountYer: body.maxDiscountYer ? Math.max(0, Number(body.maxDiscountYer)) : null,
-      minSubtotalYer: Math.max(0, Number(body.minSubtotalYer) || 0),
-      usageLimitTotal: body.usageLimitTotal ? Math.max(1, Math.floor(Number(body.usageLimitTotal))) : null,
-      usageLimitPerUser: Math.max(1, Math.floor(Number(body.usageLimitPerUser) || 1)),
+      discountValue: Math.round(discountValue),
+      maxDiscountYer: rawMaxDiscount !== null ? Math.round(rawMaxDiscount) : null,
+      minSubtotalYer: Math.round(rawMinSubtotal),
+      usageLimitTotal: rawLimitTotal !== null ? Math.floor(rawLimitTotal) : null,
+      usageLimitPerUser: Math.floor(rawLimitPerUser),
       usedCount: 0,
       active: body.active !== false,
       startsAt: body.startsAt || now,
@@ -341,11 +381,16 @@ export function registerGrowthRoutes(deps: GrowthRouteDeps): void {
 
     if (isSqlConfigured()) {
       try {
-        await sqlDb
+        const updated = await sqlDb
           .update(coupons)
           .set({ ...(active !== undefined ? { active } : {}), updatedAt: now })
-          .where(eq(coupons.id, id));
-        res.json({ ok: true, id, active });
+          .where(eq(coupons.id, id))
+          .returning();
+        if (updated.length === 0) {
+          res.status(404).json({ error: 'الكوبون غير موجود.' });
+          return;
+        }
+        res.json({ ok: true, id, active: updated[0].active });
         return;
       } catch {
         res.status(500).json({ error: 'تعذر تحديث حالة الكوبون.' });
@@ -378,11 +423,22 @@ export function registerGrowthRoutes(deps: GrowthRouteDeps): void {
   app.post('/api/growth/loyalty/preview-redeem', async (req, res) => {
     const actor = requireActiveActor(req, res);
     if (!actor) return;
+    const requestedPoints = Number(req.body?.requestedPoints ?? 0);
+    const subtotalAfterCouponYer = Number(req.body?.subtotalAfterCouponYer ?? 0);
+    if (
+      !Number.isFinite(requestedPoints) ||
+      requestedPoints < 0 ||
+      !Number.isFinite(subtotalAfterCouponYer) ||
+      subtotalAfterCouponYer < 0
+    ) {
+      res.status(400).json({ error: 'قيمة النقاط أو إجمالي الطلب غير صالحة.' });
+      return;
+    }
     const state = await getUserLoyaltyStateSafe(actor.id, db.orders);
     const result = calculateLoyaltyRedemption({
       availablePoints: state.availablePoints,
-      requestedPoints: Number(req.body?.requestedPoints) || 0,
-      subtotalAfterCouponYer: Number(req.body?.subtotalAfterCouponYer) || 0,
+      requestedPoints: Math.floor(requestedPoints),
+      subtotalAfterCouponYer: Math.round(subtotalAfterCouponYer),
     });
     res.json({ ...result, availablePoints: state.availablePoints, tier: state.tier });
   });

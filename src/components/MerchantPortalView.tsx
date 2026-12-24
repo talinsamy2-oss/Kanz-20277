@@ -15,7 +15,6 @@ import {
   Briefcase,
   FileText,
   Video,
-  Film,
   Sparkles,
   MessageCircle,
   PackageCheck,
@@ -23,7 +22,16 @@ import {
   Clock,
   Boxes,
   BarChart3,
+  Copy,
 } from 'lucide-react';
+import { CollapsibleFormSection } from './ui/CollapsibleFormSection';
+import { ProductVariantsEditor } from './media/ProductVariantsEditor';
+import {
+  buildDuplicateProductDraft,
+  formatVariantCountLabel,
+  getProductDisplayPriceRange,
+  normalizeProductVariants,
+} from '../utils/productVariants';
 import type {
   BarcodeCatalogItem,
   BusinessOffer,
@@ -33,6 +41,7 @@ import type {
   PlatformOrder,
   PlatformUser,
   ProductItem,
+  ProductVariant,
   StockMovementType,
   StorageRequest,
   StorageRequestPriority,
@@ -77,7 +86,6 @@ import { BarcodeCameraModal } from './BarcodeCameraModal';
 import { DocumentExportModal } from './business/DocumentExportModal';
 import { ComprehensiveSalesReportPanel } from './business/ComprehensiveSalesReportPanel';
 import { AssortmentMediaControls } from './media/AssortmentMediaControls';
-import { ProductAiMediaStudioModal } from './media/ProductAiMediaStudioModal';
 import { WhatsAppGroupSyncModal } from './media/WhatsAppGroupSyncModal';
 import {
   RestaurantOrderStationModal,
@@ -154,6 +162,7 @@ interface MerchantPortalViewProps {
     subCategoryId?: string;
     image?: string;
     videoUrl?: string;
+    variants?: ProductVariant[];
     isService: boolean;
   }) => Promise<void>;
   onUpdateProduct: (
@@ -259,7 +268,6 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
   const [whatsappSyncOpen, setWhatsappSyncOpen] = useState(false);
   const [whatsappSyncTab, setWhatsappSyncTab] = useState<'import' | 'export'>('import');
   const [scannerOpen, setScannerOpen] = useState(false);
-  const [creativeStudioOpen, setCreativeStudioOpen] = useState(false);
 
   // Add Product State
   const [barcode, setBarcode] = useState('');
@@ -274,7 +282,9 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
   const [description, setDescription] = useState('');
   const [price, setPrice] = useState('');
   const [unitLabel, setUnitLabel] = useState('وجبة / صنف');
+  const [productVariants, setProductVariants] = useState<ProductVariant[]>([]);
   const [initialStockQty, setInitialStockQty] = useState('25');
+  const addFormRef = useRef<HTMLFormElement | null>(null);
   const [initialMinStock, setInitialMinStock] = useState('5');
   const [prodMainCatId, setProdMainCatId] = useState('');
   const [prodSubCatId, setProdSubCatId] = useState('');
@@ -306,6 +316,8 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
   const [editProdUnitLabel, setEditProdUnitLabel] = useState('وجبة / صنف');
   const [editProdDesc, setEditProdDesc] = useState('');
   const [editProdImage, setEditProdImage] = useState('');
+  const [editProdVideoUrl, setEditProdVideoUrl] = useState('');
+  const [editProdVariants, setEditProdVariants] = useState<ProductVariant[]>([]);
   const [prodSearch, setProdSearch] = useState('');
 
   // Payout State
@@ -511,11 +523,16 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
         subCategoryId: resolvedSubId,
         image: productImage.trim() || undefined,
         videoUrl: productVideoUrl.trim() || undefined,
+        variants: (() => {
+          const clean = normalizeProductVariants(productVariants, Number(price));
+          return clean.length > 0 ? clean : undefined;
+        })(),
         isService: isSvc,
       });
       setBarcode('');
       setProductImage('');
       setProductVideoUrl('');
+      setProductVariants([]);
       setBarcodeNotice(null);
       setTitle('');
       setDescription('');
@@ -576,6 +593,8 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
         unitLabel: editProdUnitLabel.trim() || 'وجبة / صنف',
         description: editProdDesc.trim(),
         image: editProdImage.trim(),
+        videoUrl: editProdVideoUrl.trim(),
+        variants: normalizeProductVariants(editProdVariants, Number(editProdPrice)),
       });
       setEditingProductId(null);
       setNotice('تم تعديل بيانات الصنف بنجاح.');
@@ -619,24 +638,32 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
     setErrorNotice('');
     setAiPromoHint('');
     try {
+      const selectedCategoryName =
+        categories.find((c) => c.id === prodMainCatId)?.name ||
+        activeStore?.category ||
+        undefined;
       const data = await merchantCatalogAiLib.draftProductCopy({
         productTitle: title.trim(),
         price: price ? Number(price) : undefined,
+        category: selectedCategoryName,
         storeName: activeStore?.name,
         vendorType: activeStore?.vendorType,
       });
-      if (data.generatedDescription) {
-        setDescription(String(data.generatedDescription));
+      const finalDescription = String(data.generatedDescription || '').trim();
+      if (finalDescription) {
+        setDescription(finalDescription);
       } else if (data.reply) {
-        setDescription(String(data.reply));
+        setDescription(String(data.reply).trim());
       }
       if (data.promoOfferText) {
         setAiPromoHint(String(data.promoOfferText));
       }
       setNotice(
         data.engineUsed === 'private_ai_model'
-          ? 'تم توليد وصف الصنف عبر النموذج الخاص المتطور (مكتبة بوابة التاجر).'
-          : 'تم توليد وصف احترافي للصنف عبر مكتبة بوابة التاجر الذكية.'
+          ? 'تم توليد وصف الصنف عبر النموذج الخاص المتطور.'
+          : data.engineUsed === 'gemini_cloud'
+            ? 'تم توليد وصف تسويقي احترافي للصنف بالذكاء الاصطناعي.'
+            : 'تم توليد وصف احترافي للصنف عبر المحرك المحلي الذكي.'
       );
     } catch (err) {
       setErrorNotice(err instanceof Error ? err.message : 'تعذر استخدام المساعد الذكي.');
@@ -765,16 +792,6 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
           >
             <Settings className="w-4 h-4 text-emerald-400" />
             <span>إعدادات المتجر والمحفظة</span>
-          </button>
-
-          {/* Creative AI Video & Image Studio */}
-          <button
-            type="button"
-            onClick={() => setCreativeStudioOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] text-xs font-bold border border-[#D4A459] bg-[#FEF3C7]/45 text-[#121619] rounded-xl hover:bg-[#FEF3C7]/75 cursor-pointer whitespace-nowrap"
-          >
-            <Film className="w-4 h-4 text-[#B4741E]" />
-            <span>الاستوديو الإبداعي (فيديو وصور)</span>
           </button>
 
           {/* WhatsApp Sync */}
@@ -1050,6 +1067,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
         {/* Left Column: Add Product / Dish / Service Form */}
         <div className="lg:col-span-5">
           <form
+            ref={addFormRef}
             onSubmit={handleCreateProduct}
             className="bg-white border border-[#E2DFD7] rounded-2xl p-6 space-y-5 shadow-xs"
           >
@@ -1061,60 +1079,6 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
                   ? 'خدمة مهنية جديدة'
                   : 'صنف / وجبة جديدة'}
               </h2>
-            </div>
-
-            {/* Barcode Camera Scan & DB Recall */}
-            <div className="pb-4 border-b border-[#E2DFD7] space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label
-                  htmlFor="prod-barcode"
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#121619]"
-                >
-                  <ScanBarcode className="w-4 h-4 text-[#0E7C5B]" />
-                  <span>باركود الصنف (اختياري)</span>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setScannerOpen(true)}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 bg-[#121619] text-white text-xs font-semibold rounded-xl hover:bg-[#272D33] cursor-pointer"
-                >
-                  <Camera className="w-3.5 h-3.5" />
-                  <span>مسح بالكاميرا</span>
-                </button>
-              </div>
-
-              <div className="flex gap-2">
-                <input
-                  id="prod-barcode"
-                  type="text"
-                  value={barcode}
-                  onChange={(e) => setBarcode(e.target.value)}
-                  placeholder="امسح أو أدخل رقم الباركود..."
-                  className="flex-1 min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
-                />
-                <button
-                  type="button"
-                  disabled={barcodeLookupBusy || !barcode.trim()}
-                  onClick={() => lookupBarcode(barcode)}
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 bg-[#0E7C5B] text-white text-xs font-semibold rounded-xl hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer"
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  <span>{barcodeLookupBusy ? 'بحث...' : 'استدعاء'}</span>
-                </button>
-              </div>
-
-              {barcodeNotice && (
-                <div
-                  role="status"
-                  className={`p-3 rounded-xl text-xs font-medium ${
-                    barcodeNotice.type === 'found'
-                      ? 'bg-[#0E7C5B]/10 border border-[#0E7C5B]/30 text-[#0B6449]'
-                      : 'bg-[#FAF9F6] border border-[#D1CEC5] text-[#4B5563]'
-                  }`}
-                >
-                  {barcodeNotice.text}
-                </div>
-              )}
             </div>
 
             <div>
@@ -1135,133 +1099,210 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label
-                  htmlFor="prod-price"
-                  className="block text-xs font-semibold text-[#121619] mb-1.5"
-                >
-                  السعر (ريال يمني)
-                </label>
-                <input
-                  id="prod-price"
-                  type="number"
-                  required
-                  min={100}
-                  value={price}
-                  onChange={(e) => setPrice(e.target.value)}
-                  placeholder="4500"
-                  className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="prod-unit"
-                  className="block text-xs font-semibold text-[#121619] mb-1.5"
-                >
-                  الوحدة / المقاس
-                </label>
-                <input
-                  id="prod-unit"
-                  type="text"
-                  value={unitLabel}
-                  onChange={(e) => setUnitLabel(e.target.value)}
-                  placeholder="نفر / وجبة / قطعة"
-                  className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl"
-                />
-              </div>
-              {activeStore.vendorType !== 'craftsman' && (
-                <>
-                  <div>
-                    <label
-                      htmlFor="prod-stock-qty"
-                      className="block text-xs font-semibold text-[#121619] mb-1.5"
-                    >
-                      الكمية الافتتاحية بالمخزون
-                    </label>
-                    <input
-                      id="prod-stock-qty"
-                      type="number"
-                      min={0}
-                      value={initialStockQty}
-                      onChange={(e) => setInitialStockQty(e.target.value)}
-                      className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="prod-min-stock"
-                      className="block text-xs font-semibold text-[#121619] mb-1.5"
-                    >
-                      حد التنبيه لنفاد المخزون
-                    </label>
-                    <input
-                      id="prod-min-stock"
-                      type="number"
-                      min={0}
-                      value={initialMinStock}
-                      onChange={(e) => setInitialMinStock(e.target.value)}
-                      className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
-                    />
-                  </div>
-                </>
-              )}
+            <div>
+              <label
+                htmlFor="prod-price"
+                className="block text-xs font-semibold text-[#121619] mb-1.5"
+              >
+                السعر (ريال يمني)
+              </label>
+              <input
+                id="prod-price"
+                type="number"
+                required
+                min={100}
+                value={price}
+                onChange={(e) => setPrice(e.target.value)}
+                placeholder="4500"
+                className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+              />
             </div>
 
-            {mainCategories.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
+            <div className="space-y-2.5">
+              {/* Barcode Camera Scan & DB Recall (Collapsible) */}
+              <CollapsibleFormSection
+                title="باركود الصنف واستدعاء البيانات"
+                icon={<ScanBarcode className="w-4 h-4" />}
+                summary={barcode ? `باركود: ${barcode}` : 'اختياري · مسح بالكاميرا أو استدعاء من الدليل'}
+                defaultOpen={Boolean(barcode)}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label
-                    htmlFor="prod-main-cat"
-                    className="block text-xs font-semibold text-[#121619] mb-1.5"
+                    htmlFor="prod-barcode"
+                    className="text-xs font-semibold text-[#4B5563]"
                   >
-                    القسم الرئيسي للصنف
+                    رقم الباركود
                   </label>
-                  <select
-                    id="prod-main-cat"
-                    value={prodMainCatId}
-                    onChange={(e) => {
-                      setProdMainCatId(e.target.value);
-                      setProdSubCatId('');
-                    }}
-                    className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                  <button
+                    type="button"
+                    onClick={() => setScannerOpen(true)}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 bg-[#121619] text-white text-xs font-semibold rounded-xl hover:bg-[#272D33] cursor-pointer"
                   >
-                    <option value="">تلقائي (قسم المتجر)</option>
-                    {mainCategories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>مسح بالكاميرا</span>
+                  </button>
                 </div>
-                <div>
-                  <label
-                    htmlFor="prod-sub-cat"
-                    className="block text-xs font-semibold text-[#121619] mb-1.5"
+
+                <div className="flex gap-2">
+                  <input
+                    id="prod-barcode"
+                    type="text"
+                    value={barcode}
+                    onChange={(e) => setBarcode(e.target.value)}
+                    placeholder="امسح أو أدخل رقم الباركود..."
+                    className="flex-1 min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                  />
+                  <button
+                    type="button"
+                    disabled={barcodeLookupBusy || !barcode.trim()}
+                    onClick={() => lookupBarcode(barcode)}
+                    className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 bg-[#0E7C5B] text-white text-xs font-semibold rounded-xl hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer"
                   >
-                    القسم الفرعي للصنف
-                  </label>
-                  <select
-                    id="prod-sub-cat"
-                    value={prodSubCatId}
-                    onChange={(e) => setProdSubCatId(e.target.value)}
-                    disabled={prodSubCategories.length === 0}
-                    className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl disabled:bg-[#F7F6F2]"
-                  >
-                    <option value="">
-                      {prodSubCategories.length > 0
-                        ? 'بدون قسم فرعي'
-                        : 'لا توجد أقسام فرعية'}
-                    </option>
-                    {prodSubCategories.map((sub) => (
-                      <option key={sub.id} value={sub.id}>
-                        {sub.name}
-                      </option>
-                    ))}
-                  </select>
+                    <Search className="w-3.5 h-3.5" />
+                    <span>{barcodeLookupBusy ? 'بحث...' : 'استدعاء'}</span>
+                  </button>
                 </div>
-              </div>
-            )}
+
+                {barcodeNotice && (
+                  <div
+                    role="status"
+                    className={`p-3 rounded-xl text-xs font-medium ${
+                      barcodeNotice.type === 'found'
+                        ? 'bg-[#0E7C5B]/10 border border-[#0E7C5B]/30 text-[#0B6449]'
+                        : 'bg-[#FAF9F6] border border-[#D1CEC5] text-[#4B5563]'
+                    }`}
+                  >
+                    {barcodeNotice.text}
+                  </div>
+                )}
+              </CollapsibleFormSection>
+
+              {/* Secondary Stock / Unit / Category Options (Collapsible) */}
+              <CollapsibleFormSection
+                title="خيارات إضافية (الوحدة، المخزون والتصنيف)"
+                icon={<Boxes className="w-4 h-4" />}
+                summary={[
+                  unitLabel ? `الوحدة: ${unitLabel}` : '',
+                  activeStore.vendorType !== 'craftsman' ? `كمية: ${initialStockQty || 0}` : '',
+                  prodMainCatId
+                    ? mainCategories.find((c) => c.id === prodMainCatId)?.name
+                    : 'تصنيف تلقائي',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+                defaultOpen={false}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label
+                      htmlFor="prod-unit"
+                      className="block text-xs font-semibold text-[#121619] mb-1.5"
+                    >
+                      الوحدة / المقاس
+                    </label>
+                    <input
+                      id="prod-unit"
+                      type="text"
+                      value={unitLabel}
+                      onChange={(e) => setUnitLabel(e.target.value)}
+                      placeholder="نفر / وجبة / قطعة"
+                      className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                    />
+                  </div>
+                  {activeStore.vendorType !== 'craftsman' && (
+                    <>
+                      <div>
+                        <label
+                          htmlFor="prod-stock-qty"
+                          className="block text-xs font-semibold text-[#121619] mb-1.5"
+                        >
+                          الكمية الافتتاحية بالمخزون
+                        </label>
+                        <input
+                          id="prod-stock-qty"
+                          type="number"
+                          min={0}
+                          value={initialStockQty}
+                          onChange={(e) => setInitialStockQty(e.target.value)}
+                          className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="prod-min-stock"
+                          className="block text-xs font-semibold text-[#121619] mb-1.5"
+                        >
+                          حد التنبيه لنفاد المخزون
+                        </label>
+                        <input
+                          id="prod-min-stock"
+                          type="number"
+                          min={0}
+                          value={initialMinStock}
+                          onChange={(e) => setInitialMinStock(e.target.value)}
+                          className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {mainCategories.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label
+                        htmlFor="prod-main-cat"
+                        className="block text-xs font-semibold text-[#121619] mb-1.5"
+                      >
+                        القسم الرئيسي للصنف
+                      </label>
+                      <select
+                        id="prod-main-cat"
+                        value={prodMainCatId}
+                        onChange={(e) => {
+                          setProdMainCatId(e.target.value);
+                          setProdSubCatId('');
+                        }}
+                        className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl"
+                      >
+                        <option value="">تلقائي (قسم المتجر)</option>
+                        {mainCategories.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="prod-sub-cat"
+                        className="block text-xs font-semibold text-[#121619] mb-1.5"
+                      >
+                        القسم الفرعي للصنف
+                      </label>
+                      <select
+                        id="prod-sub-cat"
+                        value={prodSubCatId}
+                        onChange={(e) => setProdSubCatId(e.target.value)}
+                        disabled={prodSubCategories.length === 0}
+                        className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-[#D1CEC5] rounded-xl disabled:bg-[#F7F6F2]"
+                      >
+                        <option value="">
+                          {prodSubCategories.length > 0
+                            ? 'بدون قسم فرعي'
+                            : 'لا توجد أقسام فرعية'}
+                        </option>
+                        {prodSubCategories.map((sub) => (
+                          <option key={sub.id} value={sub.id}>
+                            {sub.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+              </CollapsibleFormSection>
+            </div>
 
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
@@ -1307,10 +1348,14 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
               onImageChange={setProductImage}
               videoValue={productVideoUrl}
               onVideoChange={setProductVideoUrl}
-              onApplyCopy={(copy) => {
-                if (copy.description) setDescription(copy.description);
-                if (copy.promoHint) setAiPromoHint(copy.promoHint);
-              }}
+              onErrorToast={(msg) => setErrorNotice(msg)}
+            />
+
+            {/* Product Sizes / Weights / Options */}
+            <ProductVariantsEditor
+              variants={productVariants}
+              onChange={setProductVariants}
+              fallbackPrice={Number(price) || 0}
               onErrorToast={(msg) => setErrorNotice(msg)}
             />
 
@@ -1425,6 +1470,29 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
                               className="w-full px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl"
                             />
                           </div>
+                          <AssortmentMediaControls
+                            key={`merchant-edit-media-${p.id}`}
+                            subjectType="product"
+                            itemTitle={editProdTitle}
+                            itemDescription={editProdDesc}
+                            itemCategory={resolveItemCategoryLabels(p, categories).mainName}
+                            itemPrice={Number(editProdPrice) || undefined}
+                            imageValue={editProdImage}
+                            onImageChange={setEditProdImage}
+                            videoValue={editProdVideoUrl}
+                            onVideoChange={setEditProdVideoUrl}
+                            defaultVideoExpanded
+                            compact
+                            onErrorToast={(msg) => setErrorNotice(msg)}
+                          />
+                          <ProductVariantsEditor
+                            key={`merchant-edit-variants-${p.id}`}
+                            variants={editProdVariants}
+                            onChange={setEditProdVariants}
+                            fallbackPrice={Number(editProdPrice) || p.price}
+                            defaultOpen={editProdVariants.length > 0}
+                            onErrorToast={(msg) => setErrorNotice(msg)}
+                          />
                           <div className="flex flex-wrap items-center gap-2 pt-1">
                             <button
                               type="button"
@@ -1461,6 +1529,11 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
                                   <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 text-[#0E7C5B] text-[10px] font-bold shrink-0">
                                     <Video className="w-3 h-3" />
                                     فيديو
+                                  </span>
+                                )}
+                                {p.variants && p.variants.length > 0 && (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold shrink-0">
+                                    {formatVariantCountLabel(p.variants)}
                                   </span>
                                 )}
                                 {p.moderationStatus && p.moderationStatus !== 'approved' && (
@@ -1507,7 +1580,12 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
                           </div>
                           <div className="flex items-center gap-2">
                             <span className="font-mono-num font-extrabold text-[#121619] text-base">
-                              {fmtPrice(p.price)}
+                              {(() => {
+                                const pr = getProductDisplayPriceRange(p);
+                                return pr.hasRange
+                                  ? `${fmtPrice(pr.min)} – ${fmtPrice(pr.max)}`
+                                  : fmtPrice(pr.min);
+                              })()}
                             </span>
                             <button
                               type="button"
@@ -1520,6 +1598,29 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
                             </button>
                             <button
                               type="button"
+                              title="نسخ كحجم أو مقاس آخر"
+                              aria-label={`نسخ ${p.title} كحجم أو مقاس آخر`}
+                              onClick={() => {
+                                const draft = buildDuplicateProductDraft(p);
+                                setTitle(draft.title);
+                                setDescription(draft.description);
+                                setPrice(draft.price);
+                                setUnitLabel(draft.unitLabel);
+                                setProdMainCatId(draft.categoryId);
+                                setProdSubCatId(draft.subCategoryId);
+                                setProductImage(draft.image);
+                                setProductVideoUrl(draft.videoUrl);
+                                setProductVariants([]);
+                                setBarcode('');
+                                setNotice('تم نسخ بيانات الصنف والصورة — غيّر الحجم أو المقاس والسعر ثم اضغط نشر.');
+                                addFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                              }}
+                              className="min-h-[40px] min-w-[40px] flex items-center justify-center text-[#0E7C5B] hover:bg-[#E6F4EF] rounded-lg cursor-pointer"
+                            >
+                              <Copy className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
                               aria-label={`تعديل ${p.title}`}
                               onClick={() => {
                                 setEditingProductId(p.id);
@@ -1528,6 +1629,8 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
                                 setEditProdUnitLabel(p.unitLabel || 'وجبة / صنف');
                                 setEditProdDesc(p.description || '');
                                 setEditProdImage(p.image || '');
+                                setEditProdVideoUrl(p.videoUrl || '');
+                                setEditProdVariants(p.variants ? [...p.variants] : []);
                               }}
                               className="min-h-[40px] min-w-[40px] flex items-center justify-center text-[#4B5563] hover:text-[#121619] hover:bg-[#F7F6F2] rounded-lg cursor-pointer"
                             >
@@ -1818,18 +1921,6 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
         onStoreUpdated={async () => {
           await onRefreshState?.();
         }}
-      />
-
-      <ProductAiMediaStudioModal
-        isOpen={creativeStudioOpen}
-        initialMode="video"
-        subjectType="blog_post"
-        editableContent
-        availableProducts={storeProducts}
-        itemTitle={title || activeStore.name}
-        itemDescription={description}
-        itemCategory={activeStore.category}
-        onClose={() => setCreativeStudioOpen(false)}
       />
     </div>
   );

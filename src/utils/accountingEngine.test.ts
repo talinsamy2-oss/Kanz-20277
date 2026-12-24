@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { WalletTransaction } from '../types/platform';
 import {
   INITIAL_ORDERS,
   INITIAL_STORES,
@@ -9,12 +8,10 @@ import {
 } from '../data/seedData';
 import {
   buildOrderRouteCoordinates,
-  buildWalletAccountRegister,
   calculateDistanceKm,
   computePlatformLedgerSummary,
   distributeDriverRemittedSettlement,
   estimateDeliveryEtaMinutes,
-  getTransactionsForAccount,
   getTransactionsForUser,
   refundCancelledOrder,
   settleOrderOnDelivery,
@@ -296,82 +293,4 @@ test('computePlatformLedgerSummary & getTransactionsForUser report accurate escr
   );
   assert.equal(customerTxs.length, 2);
   assert.equal(customerTxs[0].id, 'tx-1');
-  assert.deepEqual(
-    getTransactionsForAccount(
-      users.find((u) => u.id === 'usr-customer-1')!,
-      txs,
-      stores
-    ).map((tx) => tx.id),
-    customerTxs.map((tx) => tx.id)
-  );
-});
-
-test('buildWalletAccountRegister lists all roles and keeps pending movements separate from verified totals', () => {
-  const customer = {
-    ...structuredClone(INITIAL_USERS.find((user) => user.role === 'customer')!),
-    walletBalance: 1200,
-  };
-  const hospital = {
-    ...customer,
-    id: 'usr-hospital-ledger',
-    name: 'مستشفى النور',
-    role: 'hospital' as const,
-    walletBalance: 5000,
-  };
-  const transactions: WalletTransaction[] = [
-    {
-      id: 'ledger-customer-payment',
-      actorUserId: customer.id,
-      fromUser: customer.name,
-      toUser: 'منصة كنز اليمن',
-      walletProvider: 'jaib',
-      referenceCode: 'MED-101',
-      amount: 500,
-      txType: 'customer_payment',
-      status: 'verified',
-      createdAt: '2026-12-20T10:00:00.000Z',
-    },
-    {
-      id: 'ledger-customer-topup',
-      actorUserId: customer.id,
-      fromUser: 'جيب',
-      toUser: customer.name,
-      walletProvider: 'jaib',
-      referenceCode: 'TOP-101',
-      amount: 200,
-      txType: 'wallet_topup',
-      status: 'verified',
-      createdAt: '2026-12-20T11:00:00.000Z',
-    },
-    {
-      id: 'ledger-hospital-payout',
-      targetUserId: hospital.id,
-      fromUser: 'خزينة كنز اليمن',
-      toUser: hospital.name,
-      walletProvider: 'jaib',
-      referenceCode: 'MED-PAYOUT-101',
-      amount: 450,
-      txType: 'merchant_payout',
-      status: 'pending',
-      createdAt: '2026-12-20T12:00:00.000Z',
-    },
-  ];
-
-  const register = buildWalletAccountRegister({
-    users: [customer, hospital],
-    transactions,
-  });
-  const hospitalAccount = register.find((account) => account.userId === hospital.id)!;
-  const customerAccount = register.find((account) => account.userId === customer.id)!;
-
-  assert.equal(register.length, 2);
-  assert.equal(hospitalAccount.role, 'hospital');
-  assert.equal(hospitalAccount.walletBalance, 5000);
-  assert.equal(hospitalAccount.pendingCount, 1);
-  assert.equal(hospitalAccount.pendingAmount, 450);
-  assert.equal(hospitalAccount.verifiedCredits, 0);
-  assert.equal(customerAccount.walletBalance, 1200);
-  assert.equal(customerAccount.verifiedDebits, 500);
-  assert.equal(customerAccount.verifiedCredits, 200);
-  assert.equal(customerAccount.transactionCount, 2);
 });

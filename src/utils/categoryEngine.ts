@@ -83,6 +83,7 @@ const BUILTIN_CATEGORY_IMAGE_BY_ID: Record<string, string> = {
   'cat-clothing': '/src/assets/images/cat_yemen_fashion_1797884525081.jpg',
   'cat-restaurants': '/src/assets/images/cat_yemen_restaurant_1797884523549.jpg',
   'cat-perfumes': '/src/assets/images/cat_yemen_perfume_1797884523899.jpg',
+  'cat-fashion': '/src/assets/images/cat_yemen_perfume_1797884523899.jpg',
   'cat-grocery': '/src/assets/images/cat_yemen_grocery_1797884524113.jpg',
   'cat-library': '/src/assets/images/hero_yemen_commerce_1794956798825.jpg',
 };
@@ -477,10 +478,8 @@ export function resolveCategoryLiveImage(
   products: ProductItem[] = [],
   allCategories: PlatformCategory[] = []
 ): string {
-  const rawImageUrl = typeof category.imageUrl === 'string' ? category.imageUrl.trim() : '';
-  const explicit = sanitizeSafeMediaUrl(rawImageUrl, '');
+  const explicit = sanitizeSafeMediaUrl(category.imageUrl, '');
   if (explicit) return explicit;
-  if (rawImageUrl) return DEFAULT_CATEGORY_FALLBACK_IMAGE;
 
   const byId = BUILTIN_CATEGORY_IMAGE_BY_ID[category.id];
   if (byId) return byId;
@@ -491,6 +490,7 @@ export function resolveCategoryLiveImage(
   const subId = category.parentId ? category.id : 'all';
 
   const byKeyword = resolveKeywordCategoryImage(category.name);
+  if (byKeyword) return byKeyword;
 
   for (const prod of products) {
     if (matchesCategorySelection(prod, catScope, mainId, subId, storeById.get(prod.storeId))) {
@@ -505,8 +505,6 @@ export function resolveCategoryLiveImage(
       if (safeStoreImg && safeStoreImg !== DEFAULT_CATEGORY_FALLBACK_IMAGE) return safeStoreImg;
     }
   }
-
-  if (byKeyword) return byKeyword;
 
   return DEFAULT_CATEGORY_FALLBACK_IMAGE;
 }

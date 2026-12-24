@@ -30,9 +30,6 @@ export type ApiStateSectionScope =
   | 'transport'
   | 'haraj'
   | 'real_estate'
-  | 'healthcare'
-  | 'jobs'
-  | 'medical'
   | 'tracking'
   | 'driver'
   | 'merchant'
@@ -47,9 +44,6 @@ const VALID_SCOPES = new Set<ApiStateSectionScope>([
   'transport',
   'haraj',
   'real_estate',
-  'healthcare',
-  'jobs',
-  'medical',
   'tracking',
   'driver',
   'merchant',
@@ -94,12 +88,6 @@ export function resolveSectionsForUiRoute(
       return ['core', 'haraj'];
     case 'real_estate':
       return ['core', 'real_estate'];
-    case 'healthcare':
-      return ['core', 'healthcare', 'medical'];
-    case 'jobs':
-      return ['core', 'jobs'];
-    case 'medical':
-      return ['core', 'medical'];
     case 'tracking':
       return ['core', 'tracking'];
     case 'driver':
@@ -113,7 +101,7 @@ export function resolveSectionsForUiRoute(
     case 'admin':
       return ['all'];
     default:
-      return ['core'];
+      return ['core', 'storefront'];
   }
 }
 

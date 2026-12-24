@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { getAuthBearerHeaders } from '../../services/localAppStorage';
 import {
   Activity,
   AlertTriangle,
@@ -158,14 +159,7 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
   const [lastPullReport, setLastPullReport] = useState<PullResultSummary | null>(null);
   const [copiedField, setCopiedField] = useState<'cmd' | 'webhook' | null>(null);
 
-  const getAuthHeaders = (): Record<string, string> => {
-    const token =
-      typeof window !== 'undefined'
-        ? window.localStorage.getItem('kanz_session_token') ||
-          window.localStorage.getItem('wasla_session_token')
-        : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  };
+  const getAuthHeaders = (): Record<string, string> => getAuthBearerHeaders();
 
   const fetchStatus = useCallback(async (isManualCheck = false) => {
     if (isManualCheck) {

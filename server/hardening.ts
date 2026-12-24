@@ -48,9 +48,23 @@ export function isAllowedMutationOrigin(params: {
 
   if (allowedHosts.has(sourceHost)) return true;
 
-  // Allow localhost / 127.0.0.1 pairing in local dev
-  const localLoopbacks = new Set(['localhost:3000', '127.0.0.1:3000', '0.0.0.0:3000']);
-  if (localLoopbacks.has(sourceHost) && Array.from(allowedHosts).some((h) => localLoopbacks.has(h))) {
+  // Allow loopback hostnames (localhost / 127.0.0.1 / 0.0.0.0 / [::1]) across ports
+  // (e.g. nginx preview proxy on :8080 forwarding to Node dev server on :3000)
+  const extractHostname = (hostOrPort: string): string => {
+    const clean = hostOrPort.trim().toLowerCase();
+    if (clean.startsWith('[')) {
+      const endBracket = clean.indexOf(']');
+      return endBracket > 0 ? clean.slice(0, endBracket + 1) : clean;
+    }
+    const colonIdx = clean.indexOf(':');
+    return colonIdx > 0 ? clean.slice(0, colonIdx) : clean;
+  };
+  const loopbackHostnames = new Set(['localhost', '127.0.0.1', '0.0.0.0', '[::1]']);
+  const sourceHostname = extractHostname(sourceHost);
+  if (
+    loopbackHostnames.has(sourceHostname) &&
+    Array.from(allowedHosts).some((h) => loopbackHostnames.has(extractHostname(h)))
+  ) {
     return true;
   }
 

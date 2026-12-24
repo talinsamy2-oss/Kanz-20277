@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getAuthSessionToken } from '../services/localAppStorage';
 import {
   ArrowLeft,
   BellRing,
@@ -115,16 +116,7 @@ interface LiveAssistantPanelProps {
 }
 
 function getSessionToken(): string {
-  if (typeof window === 'undefined') return '';
-  try {
-    return (
-      window.localStorage.getItem('kanz_session_token') ||
-      window.localStorage.getItem('wasla_session_token') ||
-      ''
-    ).trim();
-  } catch {
-    return '';
-  }
+  return (getAuthSessionToken() || '').trim();
 }
 
 function resampleTo16kHz(input: Float32Array, sourceRate: number): Float32Array {
@@ -132,9 +124,25 @@ function resampleTo16kHz(input: Float32Array, sourceRate: number): Float32Array 
   const ratio = sourceRate / 16000;
   const outLength = Math.max(1, Math.floor(input.length / ratio));
   const out = new Float32Array(outLength);
+  if (ratio > 1) {
+    for (let i = 0; i < outLength; i += 1) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(input.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+      let sum = 0;
+      for (let j = start; j < end; j += 1) {
+        sum += input[j];
+      }
+      out[i] = sum / (end - start);
+    }
+    return out;
+  }
   for (let i = 0; i < outLength; i += 1) {
-    const srcIdx = Math.min(input.length - 1, Math.floor(i * ratio));
-    out[i] = input[srcIdx];
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const s0 = input[Math.min(input.length - 1, idx)];
+    const s1 = input[Math.min(input.length - 1, idx + 1)];
+    out[i] = s0 + (s1 - s0) * frac;
   }
   return out;
 }
@@ -202,6 +210,13 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const draftRef = useRef<LiveActionDraft | null>(null);
   const selectedPersonaIdRef = useRef(selectedPersonaId);
+  const isSpeakingRef = useRef(false);
+  const hasGreetedRef = useRef(false);
+  const actionAbortRef = useRef<AbortController | null>(null);
+  const latestActionSeqRef = useRef(0);
+  const lastContextSentRef = useRef('');
+  const vadRafRef = useRef<number | null>(null);
+  const vadCtxRef = useRef<AudioContext | null>(null);
 
   const onStateMutatedRef = useRef(onStateMutated);
   const onNavigateSectionRef = useRef(onNavigateSection);
@@ -231,10 +246,27 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
   const [, setLastUiActionBadge] = useState('');
   const spotlightTimerRef = useRef<number | null>(null);
   const lastNarrateSentAtRef = useRef<number>(0);
+  const lastAssistantAudioAtRef = useRef<number>(0);
+  const lastMicVoiceAtRef = useRef<number>(0);
+  const outputTurnActiveRef = useRef<boolean>(false);
   const speakFallbackRef = useRef<(text: string) => Promise<void> | void>(async () => {});
   const runLiveUiDirectiveRef = useRef<
     (directive: LiveUiActionDirective, waitMs: number) => Promise<void>
   >(async () => {});
+
+  const updateSpeakingState = useCallback((next: boolean) => {
+    if (!next && isSpeakingRef.current) {
+      lastAssistantAudioAtRef.current = Date.now();
+    }
+    if (isSpeakingRef.current === next) return;
+    isSpeakingRef.current = next;
+    if (next) {
+      lastAssistantAudioAtRef.current = Date.now();
+    }
+    if (mountedRef.current) {
+      setIsSpeaking(next);
+    }
+  }, []);
 
   const appendLog = useCallback((role: 'user' | 'assistant', text: string) => {
     const clean = text.trim();
@@ -301,19 +333,26 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
   }, [onStateMutated, onNavigateSection, onNavigateAdminTab, onCloseDrawer, welcomeMessage]);
 
   useEffect(() => {
-    if (cloudLiveReady && wsRef.current?.readyState === WebSocket.OPEN && activeScreen) {
-      try {
-        wsRef.current.send(
-          JSON.stringify({
-            type: 'context_update',
-            activeSection: activeScreen,
-            activeAdminTab: activeAdminTab || undefined,
-          })
-        );
-      } catch {
-        // Ignore transient WS send error
+    if (!cloudLiveReady || !activeScreen) return;
+    const contextKey = `${activeScreen}|${activeAdminTab || ''}`;
+    if (lastContextSentRef.current === contextKey) return;
+    const timer = window.setTimeout(() => {
+      if (wsRef.current?.readyState === WebSocket.OPEN && cloudLiveReadyRef.current) {
+        try {
+          lastContextSentRef.current = contextKey;
+          wsRef.current.send(
+            JSON.stringify({
+              type: 'context_update',
+              activeSection: activeScreen,
+              activeAdminTab: activeAdminTab || undefined,
+            })
+          );
+        } catch {
+          // Ignore transient WS send error
+        }
       }
-    }
+    }, 280);
+    return () => window.clearTimeout(timer);
   }, [cloudLiveReady, activeScreen, activeAdminTab]);
 
   useEffect(() => {
@@ -400,8 +439,8 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
         window.speechSynthesis.cancel();
       } catch {}
     }
-    setIsSpeaking(false);
-  }, []);
+    updateSpeakingState(false);
+  }, [updateSpeakingState]);
 
   const clearQueuedPlayback = useCallback(() => {
     for (const src of activeSourcesRef.current) {
@@ -411,7 +450,8 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
     }
     activeSourcesRef.current.clear();
     nextStartTimeRef.current = 0;
-  }, []);
+    updateSpeakingState(false);
+  }, [updateSpeakingState]);
 
   useEffect(() => {
     speakerMutedRef.current = speakerMuted;
@@ -436,7 +476,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
       stopFallbackSpeech();
       const controller = new AbortController();
       ttsAbortRef.current = controller;
-      setIsSpeaking(true);
+      updateSpeakingState(true);
 
       try {
         await playArabicSpeech({
@@ -456,17 +496,17 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
             ttsAudioRef.current = el;
           },
           onStart: () => {
-            if (mountedRef.current) setIsSpeaking(true);
+            if (mountedRef.current) updateSpeakingState(true);
           },
           onEnded: () => {
             if (mountedRef.current) {
-              setIsSpeaking(false);
+              updateSpeakingState(false);
               if (drivingModeRef.current && !micMutedRef.current && !cloudLiveReadyRef.current) {
                 window.setTimeout(() => {
                   if (mountedRef.current && drivingModeRef.current) {
                     startSpeechRecognitionRef.current?.();
                   }
-                }, 260);
+                }, 180);
               }
             }
           },
@@ -478,10 +518,12 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
           ttsAbortRef.current = null;
         }
         ttsAudioRef.current = null;
-        if (mountedRef.current) setIsSpeaking(false);
+        if (mountedRef.current && activeSourcesRef.current.size === 0) {
+          updateSpeakingState(false);
+        }
       }
     },
-    [activeAiSettings, activeDialect, activePersona, stopFallbackSpeech]
+    [activeAiSettings, activeDialect, activePersona, stopFallbackSpeech, updateSpeakingState]
   );
 
   useEffect(() => {
@@ -555,20 +597,34 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(ctx.destination);
-    const startAt = Math.max(ctx.currentTime + 0.015, nextStartTimeRef.current);
+    const startAt = Math.max(ctx.currentTime + 0.008, nextStartTimeRef.current);
     nextStartTimeRef.current = startAt + buffer.duration;
     activeSourcesRef.current.add(source);
-    setIsSpeaking(true);
+    updateSpeakingState(true);
     source.onended = () => {
       activeSourcesRef.current.delete(source);
       if (activeSourcesRef.current.size === 0 && mountedRef.current) {
-        setIsSpeaking(false);
+        updateSpeakingState(false);
       }
     };
     source.start(startAt);
+  }, [updateSpeakingState]);
+
+  const cleanupRecorderVad = useCallback(() => {
+    if (vadRafRef.current !== null) {
+      window.cancelAnimationFrame(vadRafRef.current);
+      vadRafRef.current = null;
+    }
+    if (vadCtxRef.current) {
+      try {
+        void vadCtxRef.current.close();
+      } catch {}
+      vadCtxRef.current = null;
+    }
   }, []);
 
   const stopServerRecorderFallback = useCallback(() => {
+    cleanupRecorderVad();
     if (recorderTimerRef.current !== null) {
       window.clearTimeout(recorderTimerRef.current);
       recorderTimerRef.current = null;
@@ -587,7 +643,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
       recorderStreamRef.current = null;
     }
     setIsRecorderActive(false);
-  }, []);
+  }, [cleanupRecorderVad]);
 
   const stopLiveVoiceSession = useCallback(() => {
     if (recognitionRef.current) {
@@ -681,14 +737,29 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
         await captureCtx.resume().catch(() => undefined);
       }
       const source = captureCtx.createMediaStreamSource(stream);
-      const processor = captureCtx.createScriptProcessor(4096, 1, 1);
+      const processor = captureCtx.createScriptProcessor(1024, 1, 1);
       processorRef.current = processor;
 
       processor.onaudioprocess = (audioEvent) => {
         if (micMutedRef.current) return;
         if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+        const now = Date.now();
+        // Echo gate: avoid feeding assistant speaker audio back into Gemini Live VAD
+        if (isSpeakingRef.current || now - lastAssistantAudioAtRef.current < 280) {
+          return;
+        }
         const rawPcm = audioEvent.inputBuffer.getChannelData(0);
         const pcm16k = resampleTo16kHz(rawPcm, captureCtx.sampleRate);
+        let sumSq = 0;
+        for (let i = 0; i < pcm16k.length; i += 1) {
+          sumSq += pcm16k[i] * pcm16k[i];
+        }
+        const rms = Math.sqrt(sumSq / Math.max(1, pcm16k.length));
+        if (rms > 0.008) {
+          lastMicVoiceAtRef.current = now;
+        } else if (now - lastMicVoiceAtRef.current > 420) {
+          return;
+        }
         const b64 = pcm16FloatToBase64(pcm16k);
         if (b64) {
           wsRef.current.send(JSON.stringify({ type: 'audio', data: b64 }));
@@ -754,10 +825,8 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
     setVoiceHint('جاري الاتصال بالصوت المباشر...');
 
     try {
-      const token = getSessionToken();
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const qs = new URLSearchParams();
-      if (token) qs.set('token', token);
       if (selectedPersonaIdRef.current) qs.set('personaId', selectedPersonaIdRef.current);
       const wsUrl = `${proto}//${window.location.host}/ws/ai-live${qs.toString() ? `?${qs.toString()}` : ''}`;
       const ws = new WebSocket(wsUrl);
@@ -789,6 +858,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
           };
           if (msg.type === 'live_ready') {
             cloudLiveReadyRef.current = true;
+            hasGreetedRef.current = true;
             setCloudLiveReady(true);
             setEngineBadge('gemini_live');
             setConnState('live');
@@ -801,23 +871,31 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
           } else if (msg.type === 'persona_switched') {
             setVoiceHint('تم تبديل الشخصية واللهجة داخل الجلسة مباشرة');
           } else if (msg.type === 'audio' && msg.data) {
+            lastAssistantAudioAtRef.current = Date.now();
             void play24kPcmChunkRef.current(msg.data);
           } else if (msg.type === 'interrupted') {
+            outputTurnActiveRef.current = false;
             clearQueuedPlaybackRef.current();
-            setIsSpeaking(false);
+          } else if (msg.type === 'turn_complete') {
+            outputTurnActiveRef.current = false;
           } else if (msg.type === 'input_transcript' && msg.text) {
+            outputTurnActiveRef.current = false;
             setLastUserUtterance(msg.text.trim());
           } else if (msg.type === 'output_transcript' && msg.text) {
             // Suppress immediate TTS narration echoes when a deterministic action caption was just rendered
             if (Date.now() - lastNarrateSentAtRef.current < 5500) {
               return;
             }
-            const currentWelcome = welcomeMessageRef.current;
-            setAssistantCaption((prev) =>
-              prev && prev !== currentWelcome && msg.text!.length < 40
-                ? `${prev} ${msg.text}`.trim()
-                : msg.text!.trim()
-            );
+            const chunk = msg.text;
+            const isContinuation = outputTurnActiveRef.current;
+            outputTurnActiveRef.current = true;
+            setAssistantCaption((prev) => {
+              if (!isContinuation || !prev) {
+                return chunk.trim();
+              }
+              const sep = /^\s/.test(chunk) || /\s$/.test(prev) ? '' : ' ';
+              return `${prev}${sep}${chunk}`.replace(/\s+/g, ' ').trim();
+            });
           } else if (msg.type === 'live_draft' && msg.draft) {
             hydrateDraftIntoFormRef.current(msg.draft);
             if (msg.reply) setAssistantCaption(msg.reply);
@@ -846,7 +924,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
               }
             }
             if (msg.reply) setAssistantCaption(msg.reply);
-            void runLiveUiDirectiveRef.current(msg.uiAction, didNavigate ? 380 : 60);
+            void runLiveUiDirectiveRef.current(msg.uiAction, didNavigate ? 140 : 0);
           } else if (msg.type === 'live_navigate' && msg.navigationTarget) {
             if (msg.navigationTarget.section === 'admin' && msg.navigationTarget.adminTab && onNavigateAdminTabRef.current) {
               onNavigateAdminTabRef.current(msg.navigationTarget.adminTab);
@@ -871,6 +949,10 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
             setEngineBadge('sovereign_continuous');
             setConnState('idle');
             setVoiceHint('الوضع السيادي المستمر (مجاني) — تكلّم أو اكتب');
+            if (!hasGreetedRef.current) {
+              hasGreetedRef.current = true;
+              void speakFallbackArabicRef.current(welcomeMessageRef.current);
+            }
           } else if (msg.type === 'live_closed') {
             cloudLiveReadyRef.current = false;
             setCloudLiveReady(false);
@@ -910,22 +992,26 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
   // Auto-open live voice and greet once on mount without tearing down on parent polls
   useEffect(() => {
     mountedRef.current = true;
+    hasGreetedRef.current = false;
     void startLiveVoiceSession();
     const greetTimer = window.setTimeout(() => {
-      if (mountedRef.current && !cloudLiveReadyRef.current) {
+      if (mountedRef.current && !cloudLiveReadyRef.current && !hasGreetedRef.current) {
+        hasGreetedRef.current = true;
         void speakFallbackArabicRef.current(welcomeMessageRef.current);
       }
-    }, 850);
+    }, 1600);
 
     return () => {
       mountedRef.current = false;
       window.clearTimeout(greetTimer);
+      actionAbortRef.current?.abort();
+      actionAbortRef.current = null;
       stopLiveVoiceSessionRef.current();
     };
   }, [startLiveVoiceSession]);
 
   const callLiveActionApi = useCallback(
-    async (payload: Record<string, unknown>) => {
+    async (payload: Record<string, unknown>, signal?: AbortSignal) => {
       const token = getSessionToken();
       const res = await fetch('/api/ai/live/action', {
         method: 'POST',
@@ -934,6 +1020,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         credentials: 'include',
+        signal,
         body: JSON.stringify({
           currencyCode: activeCurrency,
           personaId: activePersona.id,
@@ -1000,7 +1087,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
         if (typeof data.walletBalance === 'number') {
           setWalletBalanceYer(data.walletBalance);
         }
-        await onStateMutated?.();
+        void onStateMutated?.();
       }
       if (data.uiAction) {
         setLiveDisplayMode('minimized');
@@ -1025,7 +1112,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
             onNavigateSection?.(data.navigationTarget.section as AppSection);
           }
         }
-        await runLiveUiDirective(data.uiAction, didNavigate ? 380 : 60);
+        await runLiveUiDirective(data.uiAction, didNavigate ? 140 : 0);
         return;
       }
       if (data.navigationTarget) {
@@ -1199,7 +1286,17 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
   const handleSubmitCommand = useCallback(
     async (rawCommand: string) => {
       const clean = rawCommand.trim();
-      if (!clean || actionBusy) return;
+      if (!clean) return;
+      hasGreetedRef.current = true;
+      // Instant barge-in & stale request cancellation so follow-up commands feel immediate
+      actionAbortRef.current?.abort();
+      const controller = new AbortController();
+      actionAbortRef.current = controller;
+      const seq = ++latestActionSeqRef.current;
+      outputTurnActiveRef.current = false;
+      clearQueuedPlayback();
+      stopFallbackSpeech();
+
       setCommandInput('');
       setActionError('');
       setLastUserUtterance(clean);
@@ -1259,15 +1356,26 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
                   }
                 : {};
 
-        const data = await callLiveActionApi({
-          action: 'interpret_and_prepare',
-          command: clean,
-          activeDraftKind: currentDraft?.kind || '',
-          ...draftConfirmPayload,
-        });
+        const data = await callLiveActionApi(
+          {
+            action: 'interpret_and_prepare',
+            command: clean,
+            activeDraftKind: currentDraft?.kind || '',
+            ...draftConfirmPayload,
+          },
+          controller.signal
+        );
 
+        if (seq !== latestActionSeqRef.current || !mountedRef.current) return;
         await applyActionResult(data);
       } catch (err) {
+        if (
+          (err instanceof DOMException && err.name === 'AbortError') ||
+          controller.signal.aborted ||
+          seq !== latestActionSeqRef.current
+        ) {
+          return;
+        }
         const msg = err instanceof Error ? err.message : 'حدث خطأ أثناء معالجة طلبك.';
         setActionError(msg);
         setAssistantCaption(msg);
@@ -1275,13 +1383,16 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
           void speakFallbackArabic(msg);
         }
       } finally {
-        setActionBusy(false);
+        if (seq === latestActionSeqRef.current && mountedRef.current) {
+          setActionBusy(false);
+        }
       }
     },
     [
-      actionBusy,
+      appendLog,
       applyActionResult,
       callLiveActionApi,
+      clearQueuedPlayback,
       craftDesc,
       craftPrefDate,
       craftPrefSlot,
@@ -1295,6 +1406,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
       paymentRef,
       selectedPayMethod,
       speakFallbackArabic,
+      stopFallbackSpeech,
       trCargoTitle,
       trDropoffAddr,
       trDropoffDist,
@@ -1383,7 +1495,8 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
           void speakFallbackArabic(result.reply);
         }
       }
-      await onStateMutated?.();
+      await Promise.resolve();
+      void onStateMutated?.();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'تعذر إتمام التأكيد، يرجى مراجعة البيانات.';
       setActionError(msg);
@@ -1413,7 +1526,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
           void speakFallbackArabic(data.reply);
         }
       }
-      await onStateMutated?.();
+      void onStateMutated?.();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'تعذر تحديث الحالة الآن.');
     } finally {
@@ -1460,6 +1573,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
       };
 
       recorder.onstop = () => {
+        cleanupRecorderVad();
         if (recorderTimerRef.current !== null) {
           window.clearTimeout(recorderTimerRef.current);
           recorderTimerRef.current = null;
@@ -1472,11 +1586,11 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
         const blob = new Blob(recorderChunksRef.current, { type: mimeType });
         recorderChunksRef.current = [];
         if (blob.size < 256 || !mountedRef.current) {
-          setVoiceHint('الوضع الذكي المستمر (مجاني) — لم يُلتقط صوت كافٍ');
+          setVoiceHint('الوضع السيادي المستمر (مجاني) — لم يُلتقط صوت كافٍ');
           return;
         }
 
-        setVoiceHint('جاري تحليل صوتك عبر الخادم...');
+        setVoiceHint('جاري تحليل صوتك بسرعة...');
         const reader = new FileReader();
         reader.onloadend = async () => {
           if (!mountedRef.current) return;
@@ -1496,12 +1610,12 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
             if (!res.ok || !json.transcript) {
               throw new Error(json.error || 'لم ألتقط كلاماً واضحاً، حاول مجدداً أو اكتب طلبك.');
             }
-            setVoiceHint('الوضع الذكي المستمر (مجاني)');
+            setVoiceHint('الوضع السيادي المستمر (مجاني)');
             void handleSubmitCommand(json.transcript);
           } catch (err) {
             const msg = err instanceof Error ? err.message : 'تعذر تحويل التسجيل الصوتي.';
             setActionError(msg);
-            setVoiceHint('الوضع الذكي المستمر (مجاني) — اكتب طلبك أو أعد المحاولة');
+            setVoiceHint('الوضع السيادي المستمر (مجاني) — اكتب طلبك أو أعد المحاولة');
           }
         };
         reader.readAsDataURL(blob);
@@ -1509,21 +1623,66 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
 
       setIsRecorderActive(true);
       setActionError('');
-      setVoiceHint('أستمع إليك الآن... اضغط الميكروفون للإرسال');
+      setVoiceHint('أستمع إليك الآن — يتوقف تلقائياً عند انتهاء كلامك');
       recorder.start();
+
+      // Lightweight silence VAD auto-stop so users don't wait 7.5s after finishing a sentence
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const vadCtx = new AudioCtx();
+        vadCtxRef.current = vadCtx;
+        const vadSrc = vadCtx.createMediaStreamSource(stream);
+        const analyser = vadCtx.createAnalyser();
+        analyser.fftSize = 512;
+        vadSrc.connect(analyser);
+        const timeData = new Float32Array(analyser.fftSize);
+        let speechDetected = false;
+        let silenceStartedAt = 0;
+        const startedAt = performance.now();
+
+        const monitorVad = () => {
+          if (mediaRecorderRef.current?.state !== 'recording') return;
+          analyser.getFloatTimeDomainData(timeData);
+          let sumSq = 0;
+          for (let i = 0; i < timeData.length; i += 1) {
+            sumSq += timeData[i] * timeData[i];
+          }
+          const rms = Math.sqrt(sumSq / timeData.length);
+          const now = performance.now();
+          if (rms > 0.022) {
+            speechDetected = true;
+            silenceStartedAt = 0;
+          } else if (speechDetected && now - startedAt > 900) {
+            if (silenceStartedAt === 0) {
+              silenceStartedAt = now;
+            } else if (now - silenceStartedAt > 1050) {
+              mediaRecorderRef.current?.stop();
+              return;
+            }
+          }
+          vadRafRef.current = window.requestAnimationFrame(monitorVad);
+        };
+        vadRafRef.current = window.requestAnimationFrame(monitorVad);
+      } catch {
+        // Ignore if AudioContext VAD isn't available; fallback timer below handles stop
+      }
+
       recorderTimerRef.current = window.setTimeout(() => {
         if (mediaRecorderRef.current?.state === 'recording') {
           mediaRecorderRef.current.stop();
         }
-      }, 9000);
+      }, 7500);
     } catch (err) {
+      cleanupRecorderVad();
       const rawErr =
         err instanceof DOMException ? err.name : err instanceof Error ? err.message : '';
       const info = classifyLiveVoiceError(rawErr);
       setVoiceHint(info.hintAr);
       setActionError(info.messageAr);
     }
-  }, [handleSubmitCommand, stopFallbackSpeech]);
+  }, [cleanupRecorderVad, handleSubmitCommand, stopFallbackSpeech]);
 
   const startBrowserSpeechRecognition = useCallback(() => {
     const win = window as unknown as {
@@ -2041,7 +2200,16 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
         >
           <div
             data-testid="live-voice-orb"
+            onClick={() => {
+              if (isSpeaking) {
+                clearQueuedPlayback();
+                stopFallbackSpeech();
+              }
+            }}
+            title={isSpeaking ? 'اضغط لمقاطعة الصوت وإسكاته فوراً' : undefined}
             className={`relative flex items-center justify-center transition-all duration-300 ${
+              isSpeaking ? 'cursor-pointer' : ''
+            } ${
               hasOverlayCard ? 'w-14 h-14' : 'w-32 h-32 sm:w-40 sm:h-40'
             }`}
           >
@@ -2117,32 +2285,48 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
               hasOverlayCard ? 'text-xs sm:text-sm max-w-xl' : 'text-base sm:text-xl max-w-xl'
             }`}
           >
-            {actionBusy ? 'لحظة واحدة، أنفّذ طلبك الآن...' : assistantCaption}
+            {actionBusy ? 'جاري التنفيذ...' : assistantCaption}
           </p>
 
-          {lastUserUtterance && !actionBusy && (
-            <div className="flex items-center justify-center gap-2 pt-0.5">
-              <button
-                type="button"
-                data-testid="live-feedback-btn"
-                disabled={feedbackState === 'sending' || feedbackState === 'sent'}
-                onClick={() => void handleReportFeedback()}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/8 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-emerald-100/90 cursor-pointer disabled:opacity-60 whitespace-nowrap"
-              >
-                {feedbackState === 'sent' ? (
-                  <>
-                    <Check className="w-3 h-3 text-emerald-300" />
-                    <span>تم إرسال الملاحظة لتطوير النموذج</span>
-                  </>
-                ) : feedbackState === 'error' ? (
-                  <span>تعذر الإرسال — حاول مجدداً</span>
-                ) : (
-                  <>
-                    <ThumbsDown className="w-3 h-3 text-amber-300" />
-                    <span>تحسين هذه الإجابة</span>
-                  </>
-                )}
-              </button>
+          {(isSpeaking || (lastUserUtterance && !actionBusy)) && (
+            <div className="flex items-center justify-center gap-2 pt-0.5 flex-wrap">
+              {isSpeaking && (
+                <button
+                  type="button"
+                  data-testid="live-barge-in-btn"
+                  onClick={() => {
+                    clearQueuedPlayback();
+                    stopFallbackSpeech();
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/20 hover:bg-amber-500/35 border border-amber-300/40 text-[11px] font-bold text-amber-200 cursor-pointer whitespace-nowrap"
+                >
+                  <VolumeX className="w-3 h-3" />
+                  <span>إيقاف الصوت</span>
+                </button>
+              )}
+              {lastUserUtterance && !actionBusy && (
+                <button
+                  type="button"
+                  data-testid="live-feedback-btn"
+                  disabled={feedbackState === 'sending' || feedbackState === 'sent'}
+                  onClick={() => void handleReportFeedback()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/8 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-emerald-100/90 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                >
+                  {feedbackState === 'sent' ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-300" />
+                      <span>تم إرسال الملاحظة لتطوير النموذج</span>
+                    </>
+                  ) : feedbackState === 'error' ? (
+                    <span>تعذر الإرسال — حاول مجدداً</span>
+                  ) : (
+                    <>
+                      <ThumbsDown className="w-3 h-3 text-amber-300" />
+                      <span>تحسين هذه الإجابة</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           )}
 
@@ -2152,7 +2336,6 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
               <button
                 key={chip.cmd}
                 type="button"
-                disabled={actionBusy}
                 onClick={() => {
                   if (chip.cmd.endsWith(' ')) {
                     setCommandInput(chip.cmd);
@@ -2966,7 +3149,6 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
             data-testid="live-command-input"
             value={commandInput}
             onChange={(e) => setCommandInput(e.target.value)}
-            disabled={actionBusy}
             placeholder="تحدث أو اكتب ما تريده مباشرة..."
             aria-label="أمر المساعد لايف"
             className="flex-1 min-w-0 bg-transparent px-3.5 py-2 text-xs sm:text-sm text-white placeholder:text-white/55 focus:outline-none"
@@ -2974,11 +3156,15 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
           <button
             type="submit"
             data-testid="live-command-submit-btn"
-            disabled={actionBusy || !commandInput.trim()}
+            disabled={!commandInput.trim()}
             aria-label="إرسال للمساعد لايف"
             className="w-10 h-10 rounded-full bg-[#0E7C5B] hover:bg-[#10906A] disabled:opacity-40 text-white flex items-center justify-center cursor-pointer shrink-0 transition-colors"
           >
-            <Send className="w-4 h-4" />
+            {actionBusy ? (
+              <RefreshCw className="w-4 h-4 animate-spin" />
+            ) : (
+              <Send className="w-4 h-4" />
+            )}
           </button>
         </form>
 

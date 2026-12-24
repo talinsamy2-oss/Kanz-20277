@@ -94,15 +94,31 @@ export const AppAutoUpdateWatcher: React.FC<{ enableGuestStream?: boolean }> = (
   const applyUpdateRef = useRef(applyUpdate);
   applyUpdateRef.current = applyUpdate;
 
-  // Lightweight SSE listener for guest/unauthenticated visitors so redeploys apply immediately
+  // Lightweight SSE listener for production guest visitors; stops cleanly if proxy closes SSE to avoid rate-limit storms
   useEffect(() => {
-    if (!enableGuestStream || typeof window === 'undefined' || typeof EventSource === 'undefined') {
+    if (
+      !enableGuestStream ||
+      !import.meta.env.PROD ||
+      typeof window === 'undefined' ||
+      typeof EventSource === 'undefined'
+    ) {
       return;
     }
     let initialBuildId: string | null = null;
     let source: EventSource | null = null;
+    let sseErrors = 0;
     try {
       source = new EventSource('/api/events/stream');
+      source.onopen = () => {
+        sseErrors = 0;
+      };
+      source.onerror = () => {
+        sseErrors += 1;
+        if (sseErrors >= 2 && source) {
+          source.close();
+          source = null;
+        }
+      };
       source.addEventListener('sync', (evt: MessageEvent) => {
         const payload = parseSyncEventPayload(String(evt.data || ''));
         if (!payload?.buildId) return;
@@ -128,7 +144,7 @@ export const AppAutoUpdateWatcher: React.FC<{ enableGuestStream?: boolean }> = (
   }, [enableGuestStream]);
 
   useEffect(() => {
-    if (!updateAvailable || applying) return;
+    if (!updateAvailable || applying || !import.meta.env.PROD) return;
 
     const tryAutoApply = () => {
       if (canSafelyAutoReloadNow(latestBuildId)) {

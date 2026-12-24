@@ -8,6 +8,11 @@ const { Pool } = pkg;
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { YEMEN_GOVERNORATES } from '../src/data/yemenLocations';
 import {
+  isVariantAvailable,
+  normalizeProductVariants,
+  resolveProductVariant,
+} from '../src/utils/productVariants';
+import {
   INITIAL_AUDIT_LOGS,
   INITIAL_BARCODE_CATALOG,
   INITIAL_CATEGORIES,
@@ -141,7 +146,6 @@ import {
   sanitizeRegistrationText,
 } from '../src/utils/registrationValidation';
 import {
-  buildWalletAccountRegister,
   buildOrderRouteCoordinates,
   computeDriverTier,
   computeLiveDriverProgressAndRemainingKm,
@@ -151,7 +155,6 @@ import {
   evaluateCustomerCodEligibility,
   generateSecurityPin,
   getTransactionsForUser,
-  getTransactionsForAccount,
   openOrderDispute,
   refundCancelledOrder,
   resolveOrderDispute,
@@ -194,6 +197,7 @@ import {
   generateOtpCode,
   hashOtpCode,
   hashPassword,
+  hashPasswordAsync,
   sanitizeInputDeep,
   sanitizePlainText,
   setSessionCookie,
@@ -203,8 +207,18 @@ import {
   verifyMetaWebhookSignature,
   verifyOtpCodeHash,
   verifyPassword,
+  verifyPasswordAsync,
 } from './security';
-import { validateSqlRestoreScript } from './hardening';
+import {
+  buildIdIndex,
+  escapeSqlComment,
+  escapeSqlIdentifier,
+  escapeSqlLiteral,
+  isAllowedMutationOrigin,
+  resolveSafeBackupPath,
+  tailLinesFromFile,
+  validateSqlRestoreScript,
+} from './hardening';
 import {
   buildAdminOtpCodeReplyUrl,
   buildTelegramBotStartUrl,
@@ -243,10 +257,7 @@ import {
 } from './businessRoutes';
 import { registerTransportHarajRoutes } from './transportHarajRoutes';
 import { registerRealEstateRoutes } from './realEstateRoutes';
-import {
-  registerAiRoutes,
-  type ProductAiMediaGenerator,
-} from './aiRoutes';
+import { registerAiRoutes } from './aiRoutes';
 import {
   createLiveAiUpgradeHandler,
   registerLiveAiRoutes,
@@ -289,7 +300,7 @@ import {
 import {
   extensionFromMimeType,
   mimeTypeFromFilename,
-} from '../src/utils/productAiMedia';
+} from './mediaFileHelpers';
 import { sanitizeWhatsAppGroupUrl } from '../src/utils/whatsappCatalogImport';
 import {
   DEFAULT_SITE_CONTENT,
@@ -442,7 +453,6 @@ export interface CreatePlatformAppOptions {
   pushKeysFilePath?: string;
   apkPublicDir?: string;
   mediaDir?: string;
-  mediaGenerator?: ProductAiMediaGenerator;
   sessionSecret?: string;
   firebaseTokenVerifier?: (idToken: string) => Promise<{
     uid: string;
@@ -524,6 +534,28 @@ function saveDbAtomic(dbFile: string, database: PlatformDatabase): void {
   const tmpFile = `${dbFile}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(database), 'utf-8');
   fs.renameSync(tmpFile, dbFile);
+}
+
+function saveDbAtomicAsync(
+  dbFile: string,
+  serialized: string,
+  chainRef: { current: Promise<void> }
+): Promise<void> {
+  const task = chainRef.current.then(async () => {
+    const dir = path.dirname(dbFile);
+    const tmpFile = `${dbFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
+    try {
+      await fs.promises.mkdir(dir, { recursive: true });
+      await fs.promises.writeFile(tmpFile, serialized, 'utf-8');
+      await fs.promises.rename(tmpFile, dbFile);
+    } catch (err: any) {
+      await fs.promises.unlink(tmpFile).catch(() => {});
+      if (err?.code === 'ENOENT') return;
+      console.error('Async DB write failed:', err);
+    }
+  });
+  chainRef.current = task;
+  return task;
 }
 
 function healLegacyAssetUrl(
@@ -614,6 +646,18 @@ function migrateAndSanitizeDb(parsed: PlatformDatabase): PlatformDatabase {
           : 0;
     const baseInv = {
       ...withBarcode,
+      variants:
+        Array.isArray(withBarcode.variants) && withBarcode.variants.length > 0
+          ? withBarcode.variants
+          : seedMatch?.variants
+            ? structuredClone(seedMatch.variants)
+            : undefined,
+      unitConversions:
+        Array.isArray(withBarcode.unitConversions) && withBarcode.unitConversions.length > 0
+          ? withBarcode.unitConversions
+          : seedMatch?.unitConversions
+            ? structuredClone(seedMatch.unitConversions)
+            : withBarcode.unitConversions,
       isService: isSvc,
       trackInventory,
       baseUnit: withBarcode.baseUnit || withBarcode.unitLabel || (isSvc ? 'خدمة' : 'قطعة'),
@@ -1147,26 +1191,28 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     options.dbFilePath || path.resolve(process.cwd(), 'data', 'platform-db.json');
   const storefrontAnalyticsFile = path.resolve(path.dirname(dbFile), 'storefront-analytics.jsonl');
   const backupPathConfigFile = path.resolve(path.dirname(dbFile), 'backup-path.json');
+  const defaultBackupsDir = path.resolve(path.dirname(dbFile), 'backups');
   const getBackupsDir = (): string => {
     try {
       if (fs.existsSync(backupPathConfigFile)) {
         const content = JSON.parse(fs.readFileSync(backupPathConfigFile, 'utf-8'));
         if (content && typeof content.path === 'string' && content.path.trim()) {
-          const customPath = path.resolve(content.path.trim());
-          if (!fs.existsSync(customPath)) {
-            fs.mkdirSync(customPath, { recursive: true });
+          const check = resolveSafeBackupPath(content.path.trim(), defaultBackupsDir);
+          if (check.ok) {
+            if (!fs.existsSync(check.resolved)) {
+              fs.mkdirSync(check.resolved, { recursive: true });
+            }
+            return check.resolved;
           }
-          return customPath;
         }
       }
     } catch {}
-    const defaultDir = path.resolve(path.dirname(dbFile), 'backups');
-    if (!fs.existsSync(defaultDir)) {
+    if (!fs.existsSync(defaultBackupsDir)) {
       try {
-        fs.mkdirSync(defaultDir, { recursive: true });
+        fs.mkdirSync(defaultBackupsDir, { recursive: true });
       } catch {}
     }
-    return defaultDir;
+    return defaultBackupsDir;
   };
   const backupsDir = getBackupsDir();
   const hadExistingDbFile = fs.existsSync(dbFile);
@@ -1253,7 +1299,10 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
   }
 
   if (hadExistingDbFile && !options.disableRateLimit) {
-    writeAutoSafetySnapshot('نسخة أمان تلقائية عند تشغيل الخادم');
+    const startupSnapshotTimer = setTimeout(() => {
+      writeAutoSafetySnapshot('نسخة أمان تلقائية عند تشغيل الخادم');
+    }, 15_000);
+    startupSnapshotTimer.unref?.();
   }
 
   let lockChain: Promise<void> = Promise.resolve();
@@ -1531,13 +1580,15 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     }
   }
 
+  const dbWriteChainRef = { current: Promise.resolve() };
   async function saveDb(): Promise<void> {
-    saveDbAtomic(dbFile, db);
+    const serialized = JSON.stringify(db);
+    stateRevision += 1;
+    broadcastSyncRevision();
+    await saveDbAtomicAsync(dbFile, serialized, dbWriteChainRef);
     if (!options.disableRateLimit && Date.now() - lastAutoSnapshotMs >= 6 * 3600_000) {
       writeAutoSafetySnapshot('نسخة احتياطية دورية تلقائية (كل 6 ساعات)');
     }
-    stateRevision += 1;
-    broadcastSyncRevision();
     if (useSql) {
       const snapshot = structuredClone(toSqlSnapshot(db));
       const syncTask = sqlSyncChain.then(() => sqlSyncTracker.syncChanges(snapshot));
@@ -1563,7 +1614,8 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
 
   function sanitizeOrderForActor(
     order: PlatformOrder,
-    actor: PlatformUser | null
+    actor: PlatformUser | null,
+    storesById?: Map<string, StoreVendor>
   ): PlatformOrder {
     const isAdminOrStaff =
       actor?.role === 'admin' ||
@@ -1571,7 +1623,9 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       hasPermission(actor, 'manage_finance_wallets') ||
       hasPermission(actor, 'admin_dashboard');
     const isCustomerOwner = actor?.id === order.customerId;
-    const store = db.stores.find((s) => s.id === order.storeId);
+    const store = storesById
+      ? storesById.get(order.storeId)
+      : db.stores.find((s) => s.id === order.storeId);
     const isMerchantOwner = Boolean(
       actor && (store?.ownerId === actor.id || order.sellerUserId === actor.id)
     );
@@ -1802,6 +1856,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
   }
 
   const app = express();
+  app.set('trust proxy', true);
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1818,7 +1873,35 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       },
     })
   );
-  app.use('/api', (req, _res, next) => {
+  const configuredAllowedOrigins = [
+    process.env.APP_URL,
+    process.env.SHARED_APP_URL,
+  ]
+    .map((v) => (typeof v === 'string' ? v.trim() : ''))
+    .filter(Boolean);
+  app.use('/api', (req, res, next) => {
+    const isMutation =
+      req.method === 'POST' ||
+      req.method === 'PUT' ||
+      req.method === 'PATCH' ||
+      req.method === 'DELETE';
+    if (isMutation && !req.path.startsWith('/webhooks/')) {
+      const hasBearerOrCustomHeader = Boolean(
+        req.header('authorization') || req.header('x-requested-with')
+      );
+      const allowed = isAllowedMutationOrigin({
+        origin: req.header('origin'),
+        referer: req.header('referer'),
+        host: req.header('host'),
+        forwardedHost: req.header('x-forwarded-host'),
+        hasCustomHeader: hasBearerOrCustomHeader,
+        extraAllowedOrigins: configuredAllowedOrigins,
+      });
+      if (!allowed) {
+        res.status(403).json({ error: 'تم رفض الطلب لعدم تطابق مصدر الطلب.' });
+        return;
+      }
+    }
     if (
       req.body &&
       typeof req.body === 'object' &&
@@ -1990,7 +2073,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     }
   });
 
-  app.get('/api/admin/analytics/storefront', (req, res) => {
+  app.get('/api/admin/analytics/storefront', async (req, res) => {
     const actor = requireActiveActor(req, res);
     if (!actor) return;
     if (!hasPermission(actor, 'admin_dashboard') && actor.role !== 'admin') {
@@ -2002,7 +2085,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         res.json({ ok: true, events: {}, searches: [], totalEvents: 0, lastUpdatedAt: null });
         return;
       }
-      const lines = fs.readFileSync(storefrontAnalyticsFile, 'utf8').trim().split('\n').slice(-5000);
+      const lines = await tailLinesFromFile(storefrontAnalyticsFile, 5000);
       const eventCounts: Record<string, number> = {};
       const searchCounts: Record<string, number> = {};
       let lastUpdatedAt: string | null = null;
@@ -2308,6 +2391,11 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         ({ purchasePrice: _unitPurchase, ...safeUnit }) => safeUnit
       );
     }
+    if (Array.isArray(publicProduct.variants)) {
+      publicProduct.variants = publicProduct.variants.map(
+        ({ purchasePrice: _varPurchase, ...safeVar }) => safeVar
+      );
+    }
     return publicProduct;
   }
 
@@ -2454,19 +2542,18 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         actor.role === 'admin' ||
         actor.role === 'staff' ||
         hasPermission(actor, 'admin_dashboard');
-      const canViewFinancialAccounts =
-        isAdminOrStaff || hasPermission(actor, 'manage_finance_wallets');
 
+      const storesById = buildIdIndex(db.stores);
       const visibleOrdersAll = isAdminOrStaff
         ? db.orders
         : getVisibleOrdersForUser(actor, db.orders, db.stores);
       const pagedOrders = visibleOrdersAll
         .slice(offset, offset + limit)
-        .map((o) => sanitizeOrderForActor(o, actor));
+        .map((o) => sanitizeOrderForActor(o, actor, storesById));
 
       const visibleOrderIds = new Set(visibleOrdersAll.map((o) => o.id));
       const scopedTransactions = (
-        canViewFinancialAccounts
+        isAdminOrStaff
           ? db.transactions
           : getTransactionsForUser(actor, db.transactions, db.stores)
       ).slice(offset, offset + limit);
@@ -2475,7 +2562,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         ? db.chatMessages.slice(-limit)
         : db.chatMessages.filter((m) => visibleOrderIds.has(m.orderId));
 
-      const scopedUsers = canViewFinancialAccounts
+      const scopedUsers = isAdminOrStaff
         ? db.users.map(sanitizeUser)
         : [sanitizeUser(actor)];
 
@@ -2724,42 +2811,6 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       omitStatic,
     });
     negotiateAndSendCachedPayload(req, res, entry, responseCache);
-  });
-
-  app.get('/api/admin/finance/accounts', (req, res) => {
-    const actor = enforcePermission(req, res, 'manage_finance_wallets');
-    if (!actor) return;
-    const accounts = buildWalletAccountRegister({
-      users: db.users,
-      transactions: db.transactions,
-      stores: db.stores,
-    });
-    res.json({
-      accounts,
-      totalAccounts: accounts.length,
-      totalTransactions: db.transactions.length,
-      asOf: new Date().toISOString(),
-    });
-  });
-
-  app.get('/api/admin/finance/accounts/:userId/transactions', (req, res) => {
-    const actor = enforcePermission(req, res, 'manage_finance_wallets');
-    if (!actor) return;
-    const account = db.users.find((user) => user.id === req.params.userId);
-    if (!account) {
-      res.status(404).json({ error: 'الحساب المالي غير موجود.' });
-      return;
-    }
-    const accountTransactions = getTransactionsForAccount(
-      account,
-      db.transactions,
-      db.stores
-    );
-    res.json({
-      accountId: account.id,
-      transactions: accountTransactions,
-      total: accountTransactions.length,
-    });
   });
 
   // Web Push & Synchronized Cross-Section Notifications
@@ -3269,7 +3320,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       return;
     }
 
-    await withDbLock(() => {
+    await withDbLock(async () => {
       if (!identifier || !identifier.trim()) {
         res.status(401).json({
           error: 'بيانات المصادقة غير مكتملة. يرجى إدخال اسم المستخدم أو رقم الجوال وكلمة المرور.',
@@ -3339,18 +3390,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         authenticated = true;
       } else if (password && password.trim()) {
         const candidatePass = password.trim();
-        authenticated = verifyPassword(candidatePass, user.passwordHash);
-        if (!authenticated && user.role === 'admin') {
-          if (
-            candidatePass === 'AaZzz245222' ||
-            candidatePass === 'AdminPass#2026'
-          ) {
-            authenticated = true;
-            user.passwordHash = hashPassword('AaZzz245222');
-            user.mustResetPassword = false;
-            saveDb();
-          }
-        }
+        authenticated = await verifyPasswordAsync(candidatePass, user.passwordHash);
         if (!authenticated) {
           if (!user.passwordHash) {
             res.status(401).json({
@@ -4440,26 +4480,18 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     res.send(JSON.stringify(exportPayload, null, 2));
   });
 
-  app.get('/api/admin/database/export-sql', (req, res) => {
+  app.get('/api/admin/database/export-sql', async (req, res) => {
     const actor = requireActiveActor(req, res);
     if (!actor) return;
-    if (!hasPermission(actor, 'admin_dashboard') && actor.role !== 'admin') {
-      res.status(403).json({ error: 'غير مصرح بتصدير قاعدة بيانات SQL.' });
+    if (actor.role !== 'admin') {
+      res.status(403).json({ error: 'تصدير قاعدة بيانات SQL متاح للمدير الرئيسي فقط.' });
       return;
     }
 
-    const escapeSqlVal = (val: unknown): string => {
-      if (val === null || val === undefined) return 'NULL';
-      if (typeof val === 'boolean') return val ? 'TRUE' : 'FALSE';
-      if (typeof val === 'number') return String(val);
-      if (typeof val === 'object') return `'${JSON.stringify(val).replace(/'/g, "''")}'`;
-      return `'${String(val).replace(/'/g, "''")}'`;
-    };
-
     let sqlDump = `-- ==========================================================\n`;
     sqlDump += `-- Kanz Al-Yemen Complete SQL Database Dump\n`;
-    sqlDump += `-- Exported At: ${new Date().toISOString()}\n`;
-    sqlDump += `-- Exported By: ${actor.name} (${actor.phone})\n`;
+    sqlDump += `-- Exported At: ${escapeSqlComment(new Date().toISOString())}\n`;
+    sqlDump += `-- Exported By: ${escapeSqlComment(actor.name)} (${escapeSqlComment(actor.phone)})\n`;
     sqlDump += `-- ==========================================================\n\n`;
 
     const tablesToDump = [
@@ -4501,12 +4533,14 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
 
     for (const t of tablesToDump) {
       if (!Array.isArray(t.rows) || t.rows.length === 0) continue;
-      sqlDump += `-- Table: ${t.name} (${t.rows.length} rows)\n`;
-      sqlDump += `DELETE FROM "${t.name}";\n`;
+      const safeTable = escapeSqlIdentifier(t.name);
+      sqlDump += `-- Table: ${escapeSqlComment(t.name)} (${t.rows.length} rows)\n`;
+      sqlDump += `DELETE FROM ${safeTable};\n`;
       for (const row of t.rows) {
-        const keys = Object.keys(row as object);
-        const vals = Object.values(row as object).map(escapeSqlVal);
-        sqlDump += `INSERT INTO "${t.name}" ("${keys.join('", "')}") VALUES (${vals.join(', ')});\n`;
+        const entries = Object.entries(row as object);
+        const cols = entries.map(([k]) => escapeSqlIdentifier(k));
+        const vals = entries.map(([, v]) => escapeSqlLiteral(v));
+        sqlDump += `INSERT INTO ${safeTable} (${cols.join(', ')}) VALUES (${vals.join(', ')});\n`;
       }
       sqlDump += `\n`;
     }
@@ -4518,7 +4552,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       'قاعدة البيانات',
       'info'
     );
-    saveDb();
+    await saveDb();
 
     const ts = new Date().toISOString().replace(/[:.]/g, '-');
     const filename = `kanz-database-dump-${ts}.sql`;
@@ -4531,8 +4565,8 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
   app.post('/api/admin/database/import-sql', async (req, res) => {
     const actor = requireActiveActor(req, res);
     if (!actor) return;
-    if (!hasPermission(actor, 'admin_dashboard') && actor.role !== 'admin') {
-      res.status(403).json({ error: 'غير مصرح باستعادة قاعدة بيانات SQL.' });
+    if (actor.role !== 'admin') {
+      res.status(403).json({ error: 'استعادة قاعدة بيانات SQL متاحة للمدير الرئيسي فقط.' });
       return;
     }
     if (!isSqlConfigured()) {
@@ -4541,7 +4575,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     }
 
     const sqlText = typeof req.body?.sql === 'string' ? req.body.sql : '';
-    const filename = typeof req.body?.filename === 'string' ? req.body.filename : 'restore.sql';
+    const filename = typeof req.body?.filename === 'string' ? path.basename(req.body.filename) : 'restore.sql';
     if (!sqlText.trim()) {
       res.status(400).json({ error: 'ملف SQL فارغ أو غير صالح.' });
       return;
@@ -4561,7 +4595,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       let preRestoreFile: string | undefined;
       try {
         preRestoreFile = `pre-sql-restore-${Date.now()}.json`;
-        fs.writeFileSync(
+        await fs.promises.writeFile(
           path.join(backupsDir, preRestoreFile),
           JSON.stringify({
             schemaVersion: 2,
@@ -4569,8 +4603,8 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
             createdAt: new Date().toISOString(),
             createdBy: actor.name,
             description: `نسخة أمان تلقائية قبل استعادة SQL ${filename}`,
-            data: structuredClone(db),
-          }, null, 2),
+            data: db,
+          }),
           'utf-8'
         );
       } catch (error) {
@@ -4582,8 +4616,8 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       try {
         await client.query('BEGIN');
         await client.query("SET LOCAL statement_timeout = '60s'");
-        for (const statement of validation.statements) {
-          await client.query(statement);
+        for (const stmt of validation.statements) {
+          await client.query(stmt);
         }
         await client.query('COMMIT');
 
@@ -4596,7 +4630,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           Object.keys(db).forEach((key) => delete (db as any)[key]);
           Object.assign(db, merged);
           stateRevision += 1;
-          saveDb();
+          await saveDb();
         }
 
         appendAudit(
@@ -4917,25 +4951,28 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     });
   });
 
-  app.post('/api/admin/database/backup-path', (req, res) => {
+  app.post('/api/admin/database/backup-path', async (req, res) => {
     const actor = requireActiveActor(req, res);
     if (!actor) return;
-    if (!hasPermission(actor, 'admin_dashboard') && actor.role !== 'admin') {
-      res.status(403).json({ error: 'غير مصرح بتعديل مسار النسخ الاحتياطية.' });
+    if (actor.role !== 'admin') {
+      res.status(403).json({ error: 'تعديل مسار النسخ الاحتياطية متاح للمدير الرئيسي فقط.' });
       return;
     }
     const { path: newPath } = (req.body || {}) as { path?: string };
-    if (!newPath || typeof newPath !== 'string' || !newPath.trim()) {
-      res.status(400).json({ error: 'يرجى إدخال مسار مجلد صالح.' });
+    const safeCheck = resolveSafeBackupPath(String(newPath || ''), defaultBackupsDir);
+    if (!safeCheck.ok) {
+      res.status(400).json({ error: safeCheck.error });
       return;
     }
     try {
-      const resolved = path.resolve(newPath.trim());
-      if (!fs.existsSync(resolved)) {
-        fs.mkdirSync(resolved, { recursive: true });
-      }
-      fs.writeFileSync(backupPathConfigFile, JSON.stringify({ path: resolved, updatedAt: new Date().toISOString() }, null, 2), 'utf-8');
-      appendAudit(actor.name, actor.role, `تحديث مسار حفظ النسخ الاحتياطية وقاعدة البيانات إلى: ${resolved}`, 'قاعدة البيانات', 'info');
+      const resolved = safeCheck.resolved;
+      await fs.promises.mkdir(resolved, { recursive: true });
+      await fs.promises.writeFile(
+        backupPathConfigFile,
+        JSON.stringify({ path: resolved, updatedAt: new Date().toISOString() }, null, 2),
+        'utf-8'
+      );
+      appendAudit(actor.name, actor.role, `تحديث مسار حفظ النسخ الاحتياطية إلى: ${resolved}`, 'قاعدة البيانات', 'info');
       res.json({
         ok: true,
         message: `تم تحديث واعتماد مسار حفظ النسخ الاحتياطية بنجاح إلى: ${resolved}`,
@@ -5066,7 +5103,16 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     }
 
     const cleanFilename = path.basename(req.params.filename);
-    const targetPath = path.join(backupsDir, cleanFilename);
+    if (!/\.(json|json\.gz)$/i.test(cleanFilename) || cleanFilename.includes('\0')) {
+      res.status(400).json({ error: 'اسم ملف النسخة الاحتياطية غير صالح.' });
+      return;
+    }
+    const resolvedBackupsDir = path.resolve(backupsDir);
+    const targetPath = path.resolve(backupsDir, cleanFilename);
+    if (!targetPath.startsWith(resolvedBackupsDir + path.sep)) {
+      res.status(403).json({ error: 'مسار النسخة الاحتياطية غير مسموح به.' });
+      return;
+    }
     if (!fs.existsSync(targetPath)) {
       res.status(404).json({ error: 'ملف النسخة الاحتياطية غير موجود.' });
       return;
@@ -5084,7 +5130,16 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     }
 
     const cleanFilename = path.basename(req.params.filename);
-    const targetPath = path.join(backupsDir, cleanFilename);
+    if (!/\.(json|json\.gz)$/i.test(cleanFilename) || cleanFilename.includes('\0')) {
+      res.status(400).json({ error: 'اسم ملف النسخة الاحتياطية غير صالح.' });
+      return;
+    }
+    const resolvedBackupsDir = path.resolve(backupsDir);
+    const targetPath = path.resolve(backupsDir, cleanFilename);
+    if (!targetPath.startsWith(resolvedBackupsDir + path.sep)) {
+      res.status(403).json({ error: 'مسار النسخة الاحتياطية غير مسموح به.' });
+      return;
+    }
     if (!fs.existsSync(targetPath)) {
       res.status(404).json({ error: 'ملف النسخة الاحتياطية غير موجود.' });
       return;
@@ -5153,7 +5208,16 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     }
 
     const cleanFilename = path.basename(req.params.filename);
-    const targetPath = path.join(backupsDir, cleanFilename);
+    if (!/\.(json|json\.gz)$/i.test(cleanFilename) || cleanFilename.includes('\0')) {
+      res.status(400).json({ error: 'اسم ملف النسخة الاحتياطية غير صالح.' });
+      return;
+    }
+    const resolvedBackupsDir = path.resolve(backupsDir);
+    const targetPath = path.resolve(backupsDir, cleanFilename);
+    if (!targetPath.startsWith(resolvedBackupsDir + path.sep)) {
+      res.status(403).json({ error: 'مسار النسخة الاحتياطية غير مسموح به.' });
+      return;
+    }
     if (!fs.existsSync(targetPath)) {
       res.status(404).json({ error: 'الملف غير موجود.' });
       return;
@@ -5286,7 +5350,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       return;
     }
 
-    await withDbLock(() => {
+    await withDbLock(async () => {
       const cleanUsername = body.username?.trim();
       if (
         cleanUsername &&
@@ -5502,7 +5566,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       const newUser: PlatformUser = {
         id: `usr-${Date.now()}`,
         username: cleanUsername || undefined,
-        passwordHash: hashPassword(body.password!.trim()),
+        passwordHash: await hashPasswordAsync(body.password!.trim()),
         mustResetPassword: false,
         tokenVersion: 1,
         name: body.name!.trim(),
@@ -6735,6 +6799,8 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           qty: number;
           unitPrice: number;
           offerId?: string;
+          variantId?: string;
+          variantLabel?: string;
         }[];
         paymentMethod?: WalletProvider;
         paymentReference?: string;
@@ -6800,7 +6866,14 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           });
           return;
         }
-        const cleanQty = Math.min(99, Math.max(1, Math.round(Number(item.qty || 1))));
+        const rawQty = item.qty === undefined ? 1 : Number(item.qty);
+        if (!Number.isFinite(rawQty) || rawQty <= 0) {
+          res.status(400).json({
+            error: `الكمية المطلوبة للصنف (${product.title}) غير صالحة.`,
+          });
+          return;
+        }
+        const cleanQty = Math.min(99, Math.max(1, Math.round(rawQty)));
 
         if (product.trackInventory !== false && !product.isService) {
           const prevReq = requestedStockByProduct.get(product.id) || 0;
@@ -6817,6 +6890,32 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
 
         let unitPrice = product.price;
         let verifiedOfferId: string | undefined;
+        let verifiedVariantId: string | undefined;
+        let verifiedVariantLabel: string | undefined;
+        let verifiedImage = product.image;
+        let verifiedUnitLabel = product.unitLabel;
+
+        if (item.variantId && Array.isArray(product.variants) && product.variants.length > 0) {
+          const matchedVariant = resolveProductVariant(product, item.variantId);
+          if (!matchedVariant) {
+            res.status(400).json({
+              error: `الحجم أو المقاس المختار للصنف (${product.title}) غير متاح حالياً.`,
+            });
+            return;
+          }
+          if (!isVariantAvailable(matchedVariant, product.inStock) && !allowNegativeStock) {
+            res.status(400).json({
+              error: `المقاس/الحجم (${matchedVariant.label}) من الصنف (${product.title}) نفذت كميته حالياً.`,
+            });
+            return;
+          }
+          unitPrice = matchedVariant.price;
+          verifiedVariantId = matchedVariant.id;
+          verifiedVariantLabel = matchedVariant.label;
+          verifiedUnitLabel = matchedVariant.label;
+          if (matchedVariant.image) verifiedImage = matchedVariant.image;
+        }
+
         if (item.offerId) {
           const offer = db.businessOffers.find(
             (o) => o.id === item.offerId && o.storeId === store.id && o.productId === product.id
@@ -6846,12 +6945,14 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
 
         verifiedItems.push({
           productId: product.id,
-          title: product.title,
+          title: verifiedVariantLabel ? `${product.title} (${verifiedVariantLabel})` : product.title,
           qty: cleanQty,
           unitPrice,
           offerId: verifiedOfferId,
-          image: product.image,
-          unitLabel: product.unitLabel,
+          variantId: verifiedVariantId,
+          variantLabel: verifiedVariantLabel,
+          image: verifiedImage,
+          unitLabel: verifiedUnitLabel,
         });
       }
 
@@ -7019,8 +7120,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       });
 
       const requiresHighValueOtp =
-        isCodOrder &&
-        codEligibility.requiresHighValueConfirmation;
+        isCodOrder && codEligibility.requiresHighValueConfirmation;
       const deliveryPin = generateSecurityPin();
       const pickupPin = generateSecurityPin();
 
@@ -7366,6 +7466,19 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         res.status(400).json({
           error:
             'لا يمكن تجهيز الطلب أو تسليمه قبل اعتماد حوالة العميل الحقيقية من قسم المالية لضمان حق التاجر والسائق.',
+        });
+        return;
+      }
+
+      if (
+        status !== 'cancelled' &&
+        order.paymentMethod === 'cod' &&
+        !order.paidFromWallet &&
+        order.highValueConfirmed === false
+      ) {
+        res.status(400).json({
+          error:
+            'الطلب النقدي مرتفع القيمة بانتظار تأكيد واعتماد الإدارة أو التحقق قبل بدء التجهيز والتوصيل.',
         });
         return;
       }
@@ -8405,8 +8518,15 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       const isAdmin =
         hasPermission(actor, 'admin_dashboard') ||
         hasPermission(actor, 'manage_finance_wallets');
-      if (actor.id !== order.customerId && !isAdmin) {
-        res.status(403).json({ error: 'غير مصرح بتأكيد هذا الطلب.' });
+      if (!isAdmin) {
+        res.status(403).json({
+          error: 'اعتماد الطلب النقدي المرتفع القيمة يتطلب موافقة الإدارة أو المالية بعد التحقق من جدية الطلب.',
+        });
+        return;
+      }
+
+      if (order.status === 'cancelled') {
+        res.status(400).json({ error: 'لا يمكن تأكيد طلب ملغي.' });
         return;
       }
 
@@ -8622,6 +8742,11 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         return;
       }
 
+      if (order.disputeStatus === 'open' || order.escrowStage === 'disputed') {
+        res.status(400).json({ error: 'الطلب مجمد لوجود نزاع مفتوح ولا يمكن تسويته حالياً.' });
+        return;
+      }
+
       if (
         order.paymentVerificationStatus === 'pending_transfer_check' ||
         order.paymentVerificationStatus === 'rejected'
@@ -8632,19 +8757,43 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         return;
       }
 
+      if (body.amount !== undefined) {
+        if (
+          typeof body.amount !== 'number' ||
+          !Number.isFinite(body.amount) ||
+          body.amount <= 0 ||
+          Math.round(body.amount) < Math.round(order.financials.totalCustomerPayable)
+        ) {
+          res.status(400).json({
+            error: 'المبلغ المسدد عبر البوابة غير صالح أو أقل من قيمة الطلب المستحقة.',
+          });
+          return;
+        }
+      }
+
       if (
-        typeof body.amount === 'number' &&
-        (!Number.isFinite(body.amount) ||
-          Math.round(body.amount) < Math.round(order.financials.totalCustomerPayable))
+        order.doorstepPaymentRef &&
+        body.reference &&
+        body.reference.trim() !== order.doorstepPaymentRef
       ) {
         res.status(400).json({
-          error: 'المبلغ المسدد عبر البوابة أقل من قيمة الطلب المستحقة.',
+          error: 'المرجع المرسل من بوابة الدفع لا يطابق مرجع السداد المسجل للطلب.',
         });
         return;
       }
 
-      if (body.status && body.status.toUpperCase() === 'FAILED') {
-        res.status(400).json({ error: 'أبلغت بوابة الدفع عن فشل العملية.' });
+      const normalizedWebhookStatus = String(body.status || '').trim().toUpperCase();
+      const ALLOWED_SUCCESS_WEBHOOK_STATUSES = new Set([
+        'PAID',
+        'COMPLETED',
+        'SUCCESS',
+        'SUCCEEDED',
+        'VERIFIED',
+      ]);
+      if (!ALLOWED_SUCCESS_WEBHOOK_STATUSES.has(normalizedWebhookStatus)) {
+        res.status(400).json({
+          error: 'حالة عملية الدفع الواردة من البوابة غير مؤكدة أو لم تكتمل بنجاح.',
+        });
         return;
       }
 
@@ -8653,11 +8802,6 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         (body.reference || order.doorstepPaymentRef || '').trim() ||
         `WH-${provider.toUpperCase().slice(0, 3)}-${Date.now()}`;
 
-      order.doorstepPaymentMethod = provider;
-      order.doorstepPaymentRef = ref;
-      order.paymentVerificationStatus = 'verified_transfer';
-      order.customerConfirmedReceipt = true;
-
       const assignedDriverUser = order.driverId
         ? db.users.find((u) => u.id === order.driverId)
         : undefined;
@@ -8665,6 +8809,8 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         ? getOrCreateDriverWallet(assignedDriverUser)
         : undefined;
 
+      const prevVerificationStatus = order.paymentVerificationStatus;
+      order.paymentVerificationStatus = 'verified_transfer';
       const release = confirmDeliveryWithEscrowRelease({
         order,
         users: db.users,
@@ -8674,6 +8820,18 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         actorRole: 'admin',
         now,
       });
+
+      if (!release.ok) {
+        order.paymentVerificationStatus = prevVerificationStatus;
+        res.status(400).json({
+          error: release.error || 'تعذر تحرير الضمان وتسوية الطلب عبر بوابة الدفع.',
+        });
+        return;
+      }
+
+      order.doorstepPaymentMethod = provider;
+      order.doorstepPaymentRef = ref;
+      order.customerConfirmedReceipt = true;
 
       if (release.transactions.length > 0) {
         db.transactions.unshift(...release.transactions);
@@ -8803,15 +8961,32 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         return;
       }
       const wallet = getOrCreateDriverWallet(driver);
+      const currentCustody = Math.max(0, Math.round(wallet.currentCashCustody || 0));
+      if (currentCustody <= 0) {
+        res.status(400).json({ error: 'لا توجد عهدة نقدية مستحقة على هذا الكابتن للتصفية.' });
+        return;
+      }
       const body = (req.body || {}) as { remittedAmount?: number; newCreditLimit?: number };
+      if (
+        body.remittedAmount !== undefined &&
+        (typeof body.remittedAmount !== 'number' ||
+          !Number.isFinite(body.remittedAmount) ||
+          body.remittedAmount <= 0 ||
+          Math.round(body.remittedAmount) > currentCustody)
+      ) {
+        res.status(400).json({
+          error: 'مبلغ التوريد غير صالح أو يتجاوز العهدة النقدية المسجلة على الكابتن.',
+        });
+        return;
+      }
       const remitted =
-        typeof body.remittedAmount === 'number' && Number.isFinite(body.remittedAmount) && body.remittedAmount > 0
+        typeof body.remittedAmount === 'number'
           ? Math.round(body.remittedAmount)
-          : wallet.currentCashCustody;
+          : currentCustody;
       const now = new Date().toISOString();
 
-      wallet.currentCashCustody = Math.max(0, Math.round(wallet.currentCashCustody - remitted));
-      if (typeof body.newCreditLimit === 'number' && body.newCreditLimit >= 10000) {
+      wallet.currentCashCustody = Math.max(0, Math.round(currentCustody - remitted));
+      if (typeof body.newCreditLimit === 'number' && Number.isFinite(body.newCreditLimit) && body.newCreditLimit >= 10000) {
         wallet.creditLimit = Math.round(body.newCreditLimit);
       }
       wallet.status =
@@ -9114,16 +9289,6 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
             finiteOr(
               incoming.craftsmanCommissionPercent,
               db.config.craftsmanCommissionPercent
-            )
-          )
-        ),
-        healthcareCommissionPercent: Math.min(
-          50,
-          Math.max(
-            0,
-            finiteOr(
-              incoming.healthcareCommissionPercent,
-              db.config.healthcareCommissionPercent ?? db.config.craftsmanCommissionPercent
             )
           )
         ),
@@ -10434,6 +10599,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         unitLabel,
         baseUnit,
         unitConversions,
+        variants,
         stockQty,
         minStock,
         supplierId,
@@ -10534,6 +10700,12 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         unitLabel: unitLabel || resolvedBaseUnit,
         baseUnit: resolvedBaseUnit,
         unitConversions: Array.isArray(unitConversions) ? unitConversions : undefined,
+        variants: Array.isArray(variants)
+          ? (() => {
+              const normalized = normalizeProductVariants(variants, priceCheck.value);
+              return normalized.length > 0 ? normalized : undefined;
+            })()
+          : undefined,
         stockQty: initialStock,
         minStock:
           typeof minStock === 'number' && minStock >= 0
@@ -11117,6 +11289,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         unitLabel,
         baseUnit,
         unitConversions,
+        variants,
         inStock,
         barcode,
         image,
@@ -11156,6 +11329,10 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       if (unitLabel) product.unitLabel = unitLabel.trim();
       if (baseUnit) product.baseUnit = baseUnit.trim();
       if (Array.isArray(unitConversions)) product.unitConversions = unitConversions;
+      if (variants !== undefined) {
+        const normalized = normalizeProductVariants(variants, product.price);
+        product.variants = normalized.length > 0 ? normalized : undefined;
+      }
       if (typeof inStock === 'boolean') product.inStock = inStock;
       if (typeof estimatedDurationMinutes === 'number') {
         product.estimatedDurationMinutes = Math.max(
@@ -11300,6 +11477,10 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       const now = new Date().toISOString();
       let creditedUser: PlatformUser | undefined;
       if (tx.txType === 'wallet_topup') {
+        if (!Number.isFinite(tx.amount) || tx.amount <= 0) {
+          res.status(400).json({ error: 'قيمة طلب الشحن غير صالحة.' });
+          return;
+        }
         const refCheck = validateRealTransferReference(tx.referenceCode);
         if (!refCheck.ok) {
           res.status(400).json({
@@ -11318,7 +11499,19 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         );
       } else if (tx.txType === 'customer_payment' && tx.orderId) {
         const ord = db.orders.find((o) => o.id === tx.orderId);
-        if (ord && ord.paymentVerificationStatus === 'pending_transfer_check') {
+        if (!ord) {
+          res.status(404).json({ error: 'الطلب المرتبط بهذه الحوالة غير موجود.' });
+          return;
+        }
+        if (ord.status === 'cancelled' || ord.settlementStatus === 'refunded') {
+          res.status(400).json({ error: 'لا يمكن اعتماد حوالة لطلب ملغي أو مسترد.' });
+          return;
+        }
+        if (ord.paymentVerificationStatus === 'rejected') {
+          res.status(400).json({ error: 'تم رفض التحقق من حوالة هذا الطلب مسبقاً.' });
+          return;
+        }
+        if (ord.paymentVerificationStatus === 'pending_transfer_check') {
           const escRes = verifyIncomingEscrowPayment({
             order: ord,
             transactions: db.transactions,
@@ -11333,7 +11526,15 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         }
       } else if (tx.txType === 'delivery_transfer' && tx.orderId) {
         const ord = db.orders.find((o) => o.id === tx.orderId);
-        if (ord && ord.settlementStatus === 'driver_remitted') {
+        if (!ord) {
+          res.status(404).json({ error: 'الطلب المرتبط بتحويل التوصيل غير موجود.' });
+          return;
+        }
+        if (ord.status === 'cancelled' || ord.settlementStatus === 'refunded') {
+          res.status(400).json({ error: 'لا يمكن اعتماد تسوية لطلب ملغي أو مسترد.' });
+          return;
+        }
+        if (ord.settlementStatus === 'driver_remitted') {
           const dist = distributeDriverRemittedSettlement({
             order: ord,
             users: db.users,
@@ -11342,7 +11543,11 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
             actorName: actor.name,
             now,
           });
-          if (dist.ok && dist.transactions.length > 0) {
+          if (!dist.ok) {
+            res.status(400).json({ error: dist.error || 'تعذر توزيع مستحقات التسوية.' });
+            return;
+          }
+          if (dist.transactions.length > 0) {
             db.transactions.unshift(...dist.transactions);
           }
         }
@@ -12799,7 +13004,6 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     checkRateLimit,
     appendAudit,
     mediaDir: options.mediaDir,
-    mediaGenerator: options.mediaGenerator,
     getCommunitySnapshot: getCommunityLiveSnapshot,
   });
 
@@ -12999,92 +13203,8 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         return { ok: true as const, newBalance: payer.walletBalance };
       });
     },
-    getHealthcareCommissionPercent: () => {
-      const configured = db.config.healthcareCommissionPercent;
-      return Number.isFinite(configured)
-        ? Number(configured)
-        : db.config.craftsmanCommissionPercent;
-    },
-    chargeHealthcareAppointmentFee: async ({ userId, amountYer, referenceCode, note }) => {
-      return withDbLock(() => {
-        const payer = db.users.find((u) => u.id === userId);
-        if (!payer) return { ok: false as const, error: 'تعذر العثور على حساب المريض.' };
-        const safeAmount = Math.max(0, Math.round(amountYer));
-        const priorPayment = db.transactions.find((tx) => tx.referenceCode === referenceCode);
-        if (priorPayment) {
-          if (
-            priorPayment.actorUserId === payer.id &&
-            priorPayment.amount === safeAmount &&
-            priorPayment.txType === 'customer_payment'
-          ) {
-            return { ok: true as const, newBalance: Math.round(payer.walletBalance || 0) };
-          }
-          return { ok: false as const, error: 'مرجع دفع الحجز مستخدم مسبقاً.' };
-        }
-        if ((payer.walletBalance || 0) < safeAmount) {
-          return {
-            ok: false as const,
-            error: `رصيد محفظة كنز غير كافٍ (${Math.round(payer.walletBalance || 0).toLocaleString('en-US')} ر.ي). الرسوم المطلوبة: ${safeAmount.toLocaleString('en-US')} ر.ي.`,
-          };
-        }
-        payer.walletBalance = Math.round((payer.walletBalance || 0) - safeAmount);
-        db.transactions.unshift({
-          id: `tx-med-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          actorUserId: payer.id,
-          fromUser: payer.name,
-          toUser: 'منصة كنز اليمن (ضمان الحجز الطبي)',
-          walletProvider: payer.preferredWallet || 'jaib',
-          referenceCode,
-          amount: safeAmount,
-          txType: 'customer_payment',
-          status: 'verified',
-          note,
-          createdAt: new Date().toISOString(),
-        });
-        saveDb();
-        return { ok: true as const, newBalance: payer.walletBalance };
-      });
-    },
-    refundHealthcareAppointmentFee: async ({ userId, amountYer, paymentReference, bookingCode }) => {
-      return withDbLock(() => {
-        const payer = db.users.find((u) => u.id === userId);
-        if (!payer) return { ok: false as const, error: 'تعذر العثور على حساب المريض للاسترداد.' };
-        const refundReference = `REF-${paymentReference}`;
-        const priorRefund = db.transactions.find((tx) => tx.referenceCode === refundReference);
-        if (priorRefund) {
-          return { ok: true as const, newBalance: Math.round(payer.walletBalance || 0) };
-        }
-        const originalPayment = db.transactions.find(
-          (tx) =>
-            tx.referenceCode === paymentReference &&
-            tx.actorUserId === payer.id &&
-            tx.txType === 'customer_payment'
-        );
-        const safeAmount = Math.max(0, Math.round(amountYer));
-        if (!originalPayment || originalPayment.amount !== safeAmount) {
-          return { ok: false as const, error: 'لم يتم العثور على عملية الدفع الأصلية للحجز.' };
-        }
-        payer.walletBalance = Math.round((payer.walletBalance || 0) + safeAmount);
-        db.transactions.unshift({
-          id: `tx-med-refund-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          actorUserId: payer.id,
-          fromUser: 'منصة كنز اليمن (استرداد حجز طبي)',
-          toUser: payer.name,
-          walletProvider: payer.preferredWallet || 'jaib',
-          referenceCode: refundReference,
-          amount: safeAmount,
-          txType: 'order_refund',
-          status: 'verified',
-          note: `استرداد كامل رسوم الموعد الملغي ${bookingCode}.`,
-          createdAt: new Date().toISOString(),
-        });
-        saveDb();
-        return { ok: true as const, newBalance: payer.walletBalance };
-      });
-    },
     appendAudit,
     dispatchNotification: (n) => {
-      if (!n.userId) return;
       dispatchPlatformNotification({
         section: 'storefront',
         eventType: n.type as any,
