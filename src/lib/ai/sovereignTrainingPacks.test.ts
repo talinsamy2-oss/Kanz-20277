@@ -626,7 +626,7 @@ test('HTTP Integration: Sovereign export, import, evaluate, and knowledge gaps e
 });
 
 
-test('Legacy db.json with older sov-pack-* entries auto-merges newly upgraded Sovereign AI seeds on startup', () => {
+test('Legacy db.json with older sov-pack-* entries auto-merges newly upgraded Sovereign AI seeds on startup', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanz-sov-upgrade-'));
   const dbPath = path.join(tmpDir, 'db.json');
   try {
@@ -650,7 +650,7 @@ test('Legacy db.json with older sov-pack-* entries auto-merges newly upgraded So
         createdAt: '2026-12-01T00:00:00.000Z',
       },
     ];
-    first.saveDb();
+    await first.saveDb();
 
     const reloaded = createPlatformApp({
       dbFilePath: dbPath,

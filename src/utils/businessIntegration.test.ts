@@ -118,7 +118,12 @@ async function startBusinessTestServer() {
     cleanup: () =>
       new Promise<void>((resolve) => {
         server.close(() => {
-          fs.rmSync(tmpDir, { recursive: true, force: true });
+          fs.rmSync(tmpDir, {
+            recursive: true,
+            force: true,
+            maxRetries: 10,
+            retryDelay: 50,
+          });
           resolve();
         });
       }),
@@ -1803,6 +1808,5 @@ test('Merchant Business Vouchers: Receipt (سند توريد) and Withdrawal (س
   assert.equal(auditLogs.length, 2);
   assert.ok(auditLogs[0].summary.includes('سند توريد') || auditLogs[0].summary.includes('سند سحب'));
 });
-
 
 

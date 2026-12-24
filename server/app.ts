@@ -1771,10 +1771,9 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     suffix = ''
   ): boolean {
     if (options.disableRateLimit) return true;
-    const ip =
-      req.ip ||
-      req.header('x-forwarded-for')?.split(',')[0].trim() ||
-      'unknown';
+    // req.ip is trusted only according to the proxy policy configured below.
+    // Never read X-Forwarded-For directly because clients can spoof it.
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
     const key = `${bucket}:${ip}:${suffix}`;
     if (!rateLimiter.consume(key, maxRequests, windowMs)) {
       res.status(429).json({
@@ -1856,7 +1855,13 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
   }
 
   const app = express();
-  app.set('trust proxy', true);
+  const configuredProxyHops = Number.parseInt(process.env.TRUST_PROXY_HOPS || '', 10);
+  app.set(
+    'trust proxy',
+    Number.isInteger(configuredProxyHops) && configuredProxyHops >= 1
+      ? configuredProxyHops
+      : false
+  );
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1867,7 +1872,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
   });
   app.use(
     express.json({
-      limit: '25mb',
+      limit: '2mb',
       verify: (req, _res, buf) => {
         (req as RequestWithRawBody).rawBody = buf;
       },
@@ -3165,6 +3170,18 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
   // One-Time Initial Admin Password Setup (Permanently locks after first admin password exists)
   app.post('/api/auth/bootstrap-admin', async (req, res) => {
     if (!checkRateLimit(req, res, 'bootstrap', 10, 60_000)) return;
+    const configuredBootstrapSecret = process.env.ADMIN_BOOT_PASSWORD?.trim();
+    const suppliedBootstrapSecret =
+      typeof req.body?.bootstrapSecret === 'string' ? req.body.bootstrapSecret.trim() : '';
+    if (
+      process.env.NODE_ENV === 'production' &&
+      (!configuredBootstrapSecret || suppliedBootstrapSecret !== configuredBootstrapSecret)
+    ) {
+      res.status(403).json({
+        error: 'تهيئة المدير العام تتطلب سر التهيئة الإداري المعرّف في إعدادات الخادم.',
+      });
+      return;
+    }
     await withDbLock(() => {
       const hasAdminWithPassword = db.users.some(
         (u) =>
@@ -8810,6 +8827,12 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         : undefined;
 
       const prevVerificationStatus = order.paymentVerificationStatus;
+      const prevDoorstepPaymentMethod = order.doorstepPaymentMethod;
+      const prevDoorstepPaymentRef = order.doorstepPaymentRef;
+      // Set the payment mode before escrow release so custody logic recognizes
+      // this as a digital doorstep payment rather than cash collection.
+      order.doorstepPaymentMethod = provider;
+      order.doorstepPaymentRef = ref;
       order.paymentVerificationStatus = 'verified_transfer';
       const release = confirmDeliveryWithEscrowRelease({
         order,
@@ -8823,14 +8846,14 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
 
       if (!release.ok) {
         order.paymentVerificationStatus = prevVerificationStatus;
+        order.doorstepPaymentMethod = prevDoorstepPaymentMethod;
+        order.doorstepPaymentRef = prevDoorstepPaymentRef;
         res.status(400).json({
           error: release.error || 'تعذر تحرير الضمان وتسوية الطلب عبر بوابة الدفع.',
         });
         return;
       }
 
-      order.doorstepPaymentMethod = provider;
-      order.doorstepPaymentRef = ref;
       order.customerConfirmedReceipt = true;
 
       if (release.transactions.length > 0) {
