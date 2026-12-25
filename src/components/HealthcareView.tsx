@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { getAuthBearerHeaders } from '../services/localAppStorage';
 import {
+  ArrowUpDown,
   BadgeCheck,
   Calendar,
   CheckCircle2,
@@ -8,12 +9,14 @@ import {
   ExternalLink,
   FileText,
   Hospital,
+  LocateFixed,
   MapPin,
   MessageSquare,
   Navigation,
   Paperclip,
   Phone,
   Plus,
+  RotateCcw,
   Search,
   Siren,
   Star,
@@ -54,8 +57,15 @@ import {
 } from './maps/NearbyDiscoveryMapModal';
 import {
   buildGoogleMapsDirectionsUrl,
+  doesGovernorateMatch,
+  getGovernorateCenter,
   isValidLatLng,
+  requestBrowserGeoPosition,
+  resolveNearestGovernorate,
+  sortItemsByNearestLocation,
+  type GeoPoint,
 } from '../utils/geoLocationEngine';
+import { notifySystem } from '../utils/systemNotifications';
 import { AppointmentChatDrawer } from './healthcare/AppointmentChatDrawer';
 import { TelehealthVideoModal } from './healthcare/TelehealthVideoModal';
 import { uploadHealthcareAttachment } from './healthcare/healthcareAttachmentUpload';
@@ -65,6 +75,16 @@ export interface HealthcareViewProps {
   governorates?: Array<{ id: string; name: string }>;
   mapsApiKey?: string;
   onOpenAuth: () => void;
+  externalSearchQuery?: string;
+  onExternalSearchChange?: (q: string) => void;
+  externalSortBy?: 'default' | 'rating' | 'emergency' | 'nearest';
+  onExternalSortChange?: (s: 'default' | 'rating' | 'emergency' | 'nearest') => void;
+  externalGov?: string;
+  onExternalGovChange?: (gov: string) => void;
+  userGeoPoint?: GeoPoint | null;
+  onUserGeoPointChange?: (pt: GeoPoint) => void;
+  hideInnerSearch?: boolean;
+  hideInnerGovFilter?: boolean;
 }
 
 const DEFAULT_FALLBACK_IMG =
@@ -90,6 +110,16 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
   governorates = [],
   mapsApiKey = '',
   onOpenAuth,
+  externalSearchQuery,
+  onExternalSearchChange,
+  externalSortBy,
+  onExternalSortChange,
+  externalGov,
+  onExternalGovChange,
+  userGeoPoint: externalUserGeoPoint,
+  onUserGeoPointChange,
+  hideInnerSearch = false,
+  hideInnerGovFilter = false,
 }) => {
   const [activeTab, setActiveTab] = useState<'directory' | 'my_bookings' | 'incoming'>('directory');
   const [facilities, setFacilities] = useState<HealthcareFacility[]>([]);
@@ -98,11 +128,49 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
 
   // Filters
-  const [searchQuery, setSearchQuery] = useState('');
+  const [localSearchQuery, setLocalSearchQuery] = useState('');
+  const [localSortBy, setLocalSortBy] = useState<'default' | 'rating' | 'emergency' | 'nearest'>('default');
   const [selectedType, setSelectedType] = useState<'all' | HealthcareFacilityType>('all');
-  const [selectedGov, setSelectedGov] = useState('all');
+  const [localSelectedGov, setLocalSelectedGov] = useState('all');
+  const [localUserGeoPoint, setLocalUserGeoPoint] = useState<GeoPoint | null>(null);
+  const [nearbyBusy, setNearbyBusy] = useState(false);
   const [selectedSpecialty, setSelectedSpecialty] = useState('all');
   const [emergencyOnly, setEmergencyOnly] = useState(false);
+
+  const searchQuery = externalSearchQuery !== undefined ? externalSearchQuery : localSearchQuery;
+  const setSearchQuery = onExternalSearchChange || setLocalSearchQuery;
+  const sortBy = externalSortBy !== undefined ? externalSortBy : localSortBy;
+  const setSortBy = onExternalSortChange || setLocalSortBy;
+  const selectedGov = externalGov !== undefined ? externalGov : localSelectedGov;
+  const setSelectedGov = onExternalGovChange || setLocalSelectedGov;
+  const activeGeoPoint = externalUserGeoPoint !== undefined ? externalUserGeoPoint : localUserGeoPoint;
+  const updateGeoPoint = (pt: GeoPoint) => {
+    setLocalUserGeoPoint(pt);
+    onUserGeoPointChange?.(pt);
+  };
+
+  const handleLocateNearby = async () => {
+    setNearbyBusy(true);
+    const res = await requestBrowserGeoPosition({ timeoutMs: 10000 });
+    setNearbyBusy(false);
+    if (!res.ok) {
+      notifySystem(res.message, 'info');
+      return;
+    }
+    updateGeoPoint(res.coords);
+    const resolved = resolveNearestGovernorate(
+      res.coords,
+      governorates.length > 0 ? governorates : govOptions
+    );
+    setSelectedGov(resolved.governorate);
+    setSortBy('nearest');
+    notifySystem(
+      resolved.insideYemen
+        ? `تم تحديد منطقتك الفعلية: ${resolved.governorate} وفرز الأقرب`
+        : `موقعك خارج اليمن — عرض أقرب محافظة: ${resolved.governorate}`,
+      'success'
+    );
+  };
 
   // Facility Details (Doctors & Prices Modal)
   const [detailFacility, setDetailFacility] = useState<HealthcareFacility | null>(null);
@@ -280,9 +348,9 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
 
   const filteredFacilities = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return facilities.filter((f) => {
+    const list = facilities.filter((f) => {
       if (selectedType !== 'all' && f.facilityType !== selectedType) return false;
-      if (selectedGov !== 'all' && f.governorate !== selectedGov) return false;
+      if (selectedGov !== 'all' && !doesGovernorateMatch(f.governorate, selectedGov)) return false;
       if (selectedSpecialty !== 'all') {
         const hasSp =
           f.specialties.includes(selectedSpecialty) ||
@@ -306,7 +374,25 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
       }
       return true;
     });
-  }, [facilities, selectedType, selectedGov, selectedSpecialty, emergencyOnly, searchQuery]);
+    if (sortBy === 'nearest') {
+      const origin =
+        activeGeoPoint ||
+        (selectedGov !== 'all' ? getGovernorateCenter(selectedGov) : null);
+      if (origin) {
+        return sortItemsByNearestLocation(list, origin);
+      }
+    }
+    if (sortBy === 'rating') {
+      return [...list].sort((a, b) => (b.rating || 0) - (a.rating || 0));
+    }
+    if (sortBy === 'emergency') {
+      return [...list].sort((a, b) => {
+        if (Boolean(a.emergency24h) !== Boolean(b.emergency24h)) return a.emergency24h ? -1 : 1;
+        return (b.rating || 0) - (a.rating || 0);
+      });
+    }
+    return list;
+  }, [facilities, selectedType, selectedGov, selectedSpecialty, emergencyOnly, searchQuery, sortBy, activeGeoPoint]);
 
   const emergencyCount = useMemo(
     () => facilities.filter((f) => f.emergency24h).length,
@@ -540,6 +626,110 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
       data-testid="healthcare-view"
       className="max-w-[1440px] mx-auto px-3.5 sm:px-6 py-4 sm:py-6 space-y-5"
     >
+      {/* Sticky Unified Obsidian Top Search, Governorate & Sort Bar (Standalone / Logged-in mode) */}
+      {!hideInnerSearch && (
+        <div
+          data-testid="healthcare-top-search-sort-bar"
+          className="sticky top-14 md:top-16 z-30 -mx-3.5 sm:-mx-6 -mt-4 sm:-mt-6 bg-[#171614]/95 backdrop-blur-md border-b border-[#2D2922] shadow-sm"
+        >
+          <div className="max-w-[1440px] mx-auto px-2.5 sm:px-6 py-2.5 flex flex-nowrap items-center gap-1.5 sm:gap-2">
+            <div className="relative flex-1 min-w-0 flex items-center bg-white rounded-xl ring-1 ring-white/10 focus-within:ring-2 focus-within:ring-[#C8A24D]">
+              <Search className="w-4 h-4 text-[#78716C] absolute right-2.5 sm:right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="ابحث باسم المستشفى، الطبيب، أو التخصص..."
+                aria-label="بحث في القطاع الصحي"
+                className="w-full min-h-[42px] rounded-xl bg-transparent pr-8 sm:pr-10 pl-8 text-xs sm:text-sm text-[#1C1917] placeholder:text-[#8C8478] focus:outline-none truncate"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="مسح البحث"
+                  className="absolute left-2 w-7 h-7 rounded-lg inline-flex items-center justify-center text-[#78716C] hover:text-[#1C1917] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div className="relative flex items-center shrink-0">
+                <MapPin className="w-3.5 h-3.5 text-[#D4AF5A] absolute right-2 sm:right-2.5 pointer-events-none" />
+                <select
+                  value={selectedGov}
+                  onChange={(e) => setSelectedGov(e.target.value)}
+                  aria-label="فرز حسب المحافظة"
+                  className="min-h-[42px] max-w-[92px] sm:max-w-[160px] rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-6 sm:pr-7 pl-1.5 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer"
+                >
+                  <option value="all" className="text-[#121619] bg-white">كل المحافظات</option>
+                  {govOptions.map((g) => (
+                    <option key={g} value={g} className="text-[#121619] bg-white">
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                data-testid="healthcare-top-nearby-btn"
+                onClick={handleLocateNearby}
+                disabled={nearbyBusy}
+                aria-label="تحديد الأقرب مني"
+                title="تحديد منطقتي الحالية وفرز الأقرب"
+                className="min-h-[42px] w-[38px] sm:w-auto sm:px-3 rounded-xl border border-[#C8A24D]/45 bg-[#25211A] hover:bg-[#312B22] text-[#E5C97B] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                <LocateFixed className={`w-3.5 h-3.5 shrink-0 ${nearbyBusy ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline whitespace-nowrap">الأقرب</span>
+              </button>
+            </div>
+            <div className="relative flex items-center shrink-0">
+              <ArrowUpDown className="w-3.5 h-3.5 text-[#D4AF5A] absolute right-2 sm:right-3 pointer-events-none" />
+              <select
+                value={sortBy}
+                onChange={(e) => {
+                  const next = e.target.value as 'default' | 'rating' | 'emergency' | 'nearest';
+                  setSortBy(next);
+                  if (next === 'nearest' && !activeGeoPoint) {
+                    void handleLocateNearby();
+                  }
+                }}
+                aria-label="ترتيب المنشآت الطبية"
+                className="min-h-[42px] max-w-[84px] sm:max-w-none rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-6 sm:pr-8 pl-1.5 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer"
+              >
+                <option value="default" className="text-[#121619] bg-white">الافتراضي</option>
+                <option value="nearest" className="text-[#121619] bg-white">الأقرب لموقعي</option>
+                <option value="rating" className="text-[#121619] bg-white">الأعلى تقييماً</option>
+                <option value="emergency" className="text-[#121619] bg-white">الطوارئ أولاً</option>
+              </select>
+            </div>
+            {(searchQuery.trim() ||
+              sortBy !== 'default' ||
+              selectedType !== 'all' ||
+              selectedGov !== 'all' ||
+              selectedSpecialty !== 'all' ||
+              emergencyOnly) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSortBy('default');
+                  setSelectedType('all');
+                  setSelectedGov('all');
+                  setSelectedSpecialty('all');
+                  setEmergencyOnly(false);
+                }}
+                className="min-h-[42px] px-3 rounded-xl bg-[#C8A24D] text-[#171614] hover:bg-[#B89038] text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>إعادة ضبط</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Header Banner */}
       <div className="rounded-2xl bg-gradient-to-l from-[#0B5A44] via-[#0E7C5B] to-[#0F766E] text-white p-5 sm:p-7 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-2 max-w-2xl">
@@ -666,24 +856,31 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
       {/* Directory Tab */}
       {activeTab === 'directory' && (
         <div className="space-y-4">
-          {/* Filters */}
-          <div className="rounded-2xl bg-white border border-[#E2DFD7] p-3.5 sm:p-4 space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
-              <div className="relative md:col-span-5">
-                <Search className="w-4 h-4 text-[#6B7280] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="ابحث باسم المستشفى، الطبيب، التخصص أو الفحص..."
-                  className="w-full min-h-[44px] pr-10 pl-3 rounded-xl border border-[#D1CEC5] text-sm bg-[#FAF9F6] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0E7C5B]"
-                />
-              </div>
+          {/* Slim Single-Row Hairline Filter Bar (no duplicate search box or stacked card) */}
+          <div
+            id="healthcare-filters-bar"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-[#E2DFD7] pb-3 scroll-mt-20"
+          >
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
+              <select
+                value={selectedType}
+                onChange={(e) => setSelectedType(e.target.value as 'all' | HealthcareFacilityType)}
+                aria-label="تصفية حسب نوع المنشأة"
+                className="min-h-[38px] px-3 rounded-lg border border-[#D1CEC5] text-xs font-semibold bg-white text-[#121619] cursor-pointer shrink-0"
+              >
+                <option value="all">كل المنشآت ({facilities.length})</option>
+                {(Object.keys(HEALTHCARE_TYPE_LABELS) as HealthcareFacilityType[]).map((key) => (
+                  <option key={key} value={key}>
+                    {HEALTHCARE_TYPE_LABELS[key]}
+                  </option>
+                ))}
+              </select>
+
               <select
                 value={selectedSpecialty}
                 onChange={(e) => setSelectedSpecialty(e.target.value)}
                 aria-label="تصفية حسب التخصص الطبي"
-                className="md:col-span-3 min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm bg-[#FAF9F6]"
+                className="min-h-[38px] px-3 rounded-lg border border-[#D1CEC5] text-xs font-semibold bg-white text-[#121619] cursor-pointer shrink-0"
               >
                 <option value="all">جميع التخصصات</option>
                 {specialtyOptions.map((sp) => (
@@ -692,60 +889,41 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
                   </option>
                 ))}
               </select>
-              <select
-                value={selectedGov}
-                onChange={(e) => setSelectedGov(e.target.value)}
-                aria-label="تصفية حسب المحافظة"
-                className="md:col-span-2 min-h-[44px] px-3 rounded-xl border border-[#D1CEC5] text-sm bg-[#FAF9F6]"
-              >
-                <option value="all">كل المحافظات</option>
-                {govOptions.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-              </select>
+
+              {!hideInnerGovFilter && hideInnerSearch && (
+                <select
+                  value={selectedGov}
+                  onChange={(e) => setSelectedGov(e.target.value)}
+                  aria-label="تصفية حسب المحافظة"
+                  className="min-h-[38px] px-3 rounded-lg border border-[#D1CEC5] text-xs font-semibold bg-white text-[#121619] cursor-pointer shrink-0"
+                >
+                  <option value="all">كل المحافظات</option>
+                  {govOptions.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setEmergencyOnly((v) => !v)}
                 aria-pressed={emergencyOnly}
-                className={`md:col-span-2 min-h-[44px] px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                className={`min-h-[38px] px-3.5 rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
                   emergencyOnly
                     ? 'bg-rose-600 text-white border-rose-600'
                     : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
                 }`}
               >
-                <Siren className="w-4 h-4" />
+                <Siren className="w-3.5 h-3.5" />
                 <span>طوارئ 24 ساعة</span>
               </button>
-            </div>
-
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-              <button
-                type="button"
-                onClick={() => setSelectedType('all')}
-                className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold border whitespace-nowrap shrink-0 cursor-pointer ${
-                  selectedType === 'all'
-                    ? 'bg-[#121619] text-white border-[#121619]'
-                    : 'bg-white text-[#4B5563] border-[#D1CEC5] hover:bg-[#FAF9F6]'
-                }`}
-              >
-                الكل ({facilities.length})
-              </button>
-              {(Object.keys(HEALTHCARE_TYPE_LABELS) as HealthcareFacilityType[]).map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setSelectedType(key)}
-                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold border whitespace-nowrap shrink-0 cursor-pointer ${
-                    selectedType === key
-                      ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
-                      : 'bg-white text-[#4B5563] border-[#D1CEC5] hover:bg-[#FAF9F6]'
-                  }`}
-                >
-                  {HEALTHCARE_TYPE_LABELS[key]}
-                </button>
-              ))}
+              <span className="text-xs text-[#6B7280] font-mono-num tabular-nums whitespace-nowrap">
+                · {filteredFacilities.length} نتيجة
+              </span>
             </div>
           </div>
 
@@ -2123,7 +2301,18 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
         onClose={() => setNearbyMapOpen(false)}
         apiKey={mapsApiKey}
         defaultFilter="healthcare"
-        defaultGovernorate={currentUser?.governorate || 'أمانة العاصمة'}
+        defaultGovernorate={selectedGov !== 'all' ? selectedGov : currentUser?.governorate || 'أمانة العاصمة'}
+        initialUserLocation={activeGeoPoint}
+        onUserLocationChange={(pt) => {
+          updateGeoPoint(pt);
+          const matched = resolveNearestGovernorate(
+            pt,
+            governorates.length > 0 ? governorates : govOptions
+          );
+          if (matched.insideYemen) {
+            setSelectedGov(matched.governorate);
+          }
+        }}
         items={facilities.map((fac): NearbyPlaceItem => ({
           id: fac.id,
           type: fac.facilityType === 'pharmacy' ? 'pharmacy' : 'healthcare',

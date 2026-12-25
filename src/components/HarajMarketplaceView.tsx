@@ -20,6 +20,11 @@ import {
   List,
   LayoutTemplate,
   Camera,
+  Heart,
+  Eye,
+  Share2,
+  Clock,
+  Navigation,
 } from 'lucide-react';
 import type {
   CommissionConfig,
@@ -61,6 +66,37 @@ import {
   resolveAppShellMode,
   resolveHarajLayoutMode,
 } from '../utils/storefrontLayoutEngine';
+import {
+  doesGovernorateMatch,
+  getGovernorateCenter,
+  requestBrowserGeoPosition,
+  resolveNearestGovernorate,
+  sortItemsByNearestLocation,
+  type GeoPoint,
+} from '../utils/geoLocationEngine';
+import {
+  CURRENCY_META,
+  SUPPORTED_CURRENCY_CODES,
+} from '../utils/currencyEngine';
+import {
+  HARAJ_FAVORITES_STORAGE_KEY,
+  formatHarajPrice,
+  formatRelativeTimeAr,
+  getHarajCategoryCounts,
+  getHarajGovernorateCounts,
+  getHarajMessageCounts,
+  getHarajShortCode,
+  getSellerAvatarTone,
+  getSellerInitials,
+  isListingFresh,
+  matchesHarajSearch,
+  toggleFavoriteId,
+} from '../utils/harajUiHelpers';
+import {
+  countUserHarajListings,
+  getHarajPostingEligibility,
+} from '../utils/harajSubscriptionEngine';
+import { HarajSidebar } from './haraj/HarajSidebar';
 import { InterfacePromoBanners } from './SiteChromeBanners';
 import {
   UnifiedFilterBar,
@@ -130,6 +166,7 @@ interface HarajMarketplaceViewProps {
   }) => void;
   onInspectOrder: (orderId: string) => void;
   onNavigateSection?: (section: AppSection) => void;
+  onActivateSubscription?: () => Promise<void>;
   activeCurrency?: SupportedCurrencyCode;
   onChangeCurrency?: (currency: SupportedCurrencyCode) => void;
 }
@@ -192,7 +229,40 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
   onRequestCraftsmanService,
   onInspectOrder,
   onNavigateSection,
+  onActivateSubscription,
+  activeCurrency: activeCurrencyProp,
+  onChangeCurrency,
 }) => {
+  const [showSubModal, setShowSubModal] = useState(false);
+  const [subBusy, setSubBusy] = useState(false);
+  const [subError, setSubError] = useState('');
+
+  const subscriptionEligibility = useMemo(
+    () =>
+      getHarajPostingEligibility({
+        user: currentUser,
+        existingListingsCount: currentUser
+          ? countUserHarajListings(currentUser.id, listings)
+          : 0,
+        config,
+        isAdminBypass: currentUser?.role === 'admin',
+      }),
+    [currentUser, listings, config]
+  );
+  const [localCurrency, setLocalCurrency] = useState<SupportedCurrencyCode>(
+    activeCurrencyProp || 'YER'
+  );
+  useEffect(() => {
+    if (activeCurrencyProp) {
+      setLocalCurrency(activeCurrencyProp);
+    }
+  }, [activeCurrencyProp]);
+  const displayCurrency: SupportedCurrencyCode =
+    activeCurrencyProp || localCurrency;
+  const handleCurrencyChange = (next: SupportedCurrencyCode) => {
+    setLocalCurrency(next);
+    onChangeCurrency?.(next);
+  };
   const activePaymentMethods = useMemo(
     () => getActivePaymentMethods(config.paymentMethods, config),
     [config]
@@ -243,10 +313,104 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
   }, [currentUser?.id, currentUser?.governorate]);
   const [onlyMine, setOnlyMine] = useState(false);
   const [onlyNegotiable, setOnlyNegotiable] = useState(false);
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [maxPriceCap, setMaxPriceCap] = useState<number | null>(null);
-  const [sortBy, setSortBy] = useState<'newest' | 'price_asc' | 'price_desc'>(
+  const [sortBy, setSortBy] = useState<'newest' | 'price_asc' | 'price_desc' | 'nearest'>(
     'newest'
   );
+  const [userGeoPoint, setUserGeoPoint] = useState<GeoPoint | null>(null);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem(HARAJ_FAVORITES_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((x): x is string => typeof x === 'string')
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const [nearbyBusy, setNearbyBusy] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(
+        HARAJ_FAVORITES_STORAGE_KEY,
+        JSON.stringify(favoriteIds)
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [favoriteIds]);
+
+  const handleToggleFavorite = (
+    listingId: string,
+    e?: React.MouseEvent
+  ) => {
+    e?.stopPropagation();
+    const wasFav = favoriteIds.includes(listingId);
+    setFavoriteIds((prev) => toggleFavoriteId(prev, listingId));
+    notifySystem(
+      wasFav ? 'تمت إزالة الإعلان من المفضلة' : 'تم حفظ الإعلان في المفضلة',
+      'info'
+    );
+  };
+
+  const handleNearbyFilter = async () => {
+    setNearbyBusy(true);
+    const res = await requestBrowserGeoPosition({ timeoutMs: 10000 });
+    setNearbyBusy(false);
+    if (res.ok) {
+      setUserGeoPoint(res.coords);
+      const resolved = resolveNearestGovernorate(
+        res.coords,
+        activeGovs.length > 0 ? activeGovs : governorates
+      );
+      setGovFilter(resolved.governorate);
+      setSortBy('nearest');
+      notifySystem(
+        resolved.insideYemen
+          ? `تم تحديد منطقتك الفعلية: ${resolved.governorate}`
+          : `موقعك خارج اليمن — عرض أقرب محافظة: ${resolved.governorate}`,
+        'success'
+      );
+      return;
+    }
+    if (currentUser?.governorate) {
+      setGovFilter(currentUser.governorate);
+      setSortBy('nearest');
+      notifySystem(
+        `تعذر قراءة GPS؛ تم الفرز حسب منطقتك المسجلة (${currentUser.governorate})`,
+        'info'
+      );
+      return;
+    }
+    notifySystem(res.message, 'info');
+  };
+
+  const handleCopyShareLink = async (listing: HarajListing) => {
+    const code = getHarajShortCode(listing.id);
+    const priceInfo = formatHarajPrice(
+      listing.price,
+      displayCurrency,
+      config.currencyConfig
+    );
+    const shareText = `${listing.title} (${code}) - ${priceInfo.primary} - ${listing.governorate}`;
+    try {
+      const url =
+        typeof window !== 'undefined'
+          ? `${window.location.origin}${window.location.pathname}?haraj=${encodeURIComponent(listing.id)}`
+          : shareText;
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(`${shareText}\n${url}`);
+      }
+      notifySystem('تم نسخ رابط الإعلان ورمزه للمشاركة', 'success');
+    } catch {
+      notifySystem(`رمز الإعلان: ${code}`, 'info');
+    }
+  };
 
   // Modals
   const [selectedListingId, setSelectedListingId] = useState<string | null>(
@@ -324,13 +488,35 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
     if (feedback) notifySystem(feedback, 'success');
   }, [feedback]);
 
+  const categoryCounts = useMemo(
+    () => getHarajCategoryCounts(listings, currentUser?.id),
+    [listings, currentUser?.id]
+  );
+
+  const governorateCounts = useMemo(
+    () => getHarajGovernorateCounts(listings, activeGovs, currentUser?.id),
+    [listings, activeGovs, currentUser?.id]
+  );
+
+  const messageCounts = useMemo(
+    () => getHarajMessageCounts(messages),
+    [messages]
+  );
+
+  const totalActiveCount = useMemo(
+    () => Object.values(categoryCounts).reduce((acc, n) => acc + n, 0),
+    [categoryCounts]
+  );
+
   const visibleListings = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     const list = listings.filter((item) => {
       if (item.status === 'suspended' && item.sellerId !== currentUser?.id) {
         return false;
       }
       if (onlyMine && (!currentUser || item.sellerId !== currentUser.id)) {
+        return false;
+      }
+      if (onlyFavorites && !favoriteIds.includes(item.id)) {
         return false;
       }
       if (categoryFilter !== 'all' && item.category !== categoryFilter) {
@@ -339,7 +525,7 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
       if (conditionFilter !== 'all' && item.condition !== conditionFilter) {
         return false;
       }
-      if (govFilter !== 'all' && item.governorate !== govFilter) {
+      if (govFilter !== 'all' && !doesGovernorateMatch(item.governorate, govFilter)) {
         return false;
       }
       if (onlyNegotiable && !item.negotiable) {
@@ -348,14 +534,20 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
       if (maxPriceCap !== null && item.price > maxPriceCap) {
         return false;
       }
-      if (q) {
-        const hay =
-          `${item.title} ${item.description} ${item.governorate} ${item.district} ${item.sellerName}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+      if (!matchesHarajSearch(item, searchQuery)) {
+        return false;
       }
       return true;
     });
 
+    if (sortBy === 'nearest') {
+      const origin =
+        userGeoPoint ||
+        (govFilter !== 'all' ? getGovernorateCenter(govFilter) : null);
+      if (origin) {
+        return sortItemsByNearestLocation(list, origin);
+      }
+    }
     if (sortBy === 'price_asc') {
       return [...list].sort((a, b) => a.price - b.price);
     }
@@ -367,6 +559,8 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
     listings,
     currentUser,
     onlyMine,
+    onlyFavorites,
+    favoriteIds,
     onlyNegotiable,
     maxPriceCap,
     categoryFilter,
@@ -374,6 +568,7 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
     govFilter,
     searchQuery,
     sortBy,
+    userGeoPoint,
   ]);
 
   const selectedListing = useMemo(
@@ -503,7 +698,13 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
       }
       setShowCreateModal(false);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'تعذر حفظ الإعلان.');
+      const msg = err instanceof Error ? err.message : 'تعذر حفظ الإعلان.';
+      setErrorMsg(msg);
+      if (msg.includes('استهلكت إعلانك المجاني') || msg.includes('باقة الاشتراك')) {
+        setShowCreateModal(false);
+        setSubError(msg);
+        setShowSubModal(true);
+      }
     } finally {
       setFormBusy(false);
     }
@@ -616,6 +817,15 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
           },
         ]
       : []),
+    ...(onlyFavorites
+      ? [
+          {
+            id: 'favorites',
+            label: 'المفضلة فقط',
+            onRemove: () => setOnlyFavorites(false),
+          },
+        ]
+      : []),
     ...(maxPriceCap !== null
       ? [
           {
@@ -628,7 +838,7 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Unified Compact Sticky Top Control Bar right at the top */}
       <UnifiedFilterBar
         testId="haraj-unified-filter-bar"
@@ -638,8 +848,9 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
         searchInputId="haraj-search"
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
-        searchPlaceholder="ابحث في الحراج (سيارة، أثاث، طاقة شمسية...)..."
+        searchPlaceholder="ابحث عن إعلان أو رقمه مثل #102 (سيارة، أثاث، طاقة شمسية...)"
         categoryCards={harajCategoryCards}
+        hideCategoryCardsOnDesktop
         activeFilterChips={harajActiveFilterChips}
         activeFilterCount={
           (searchQuery.trim() ? 1 : 0) +
@@ -649,6 +860,7 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
           (sortBy !== 'newest' ? 1 : 0) +
           (onlyMine ? 1 : 0) +
           (onlyNegotiable ? 1 : 0) +
+          (onlyFavorites ? 1 : 0) +
           (maxPriceCap !== null ? 1 : 0)
         }
         onResetFilters={() => {
@@ -659,26 +871,41 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
           setSortBy('newest');
           setOnlyMine(false);
           setOnlyNegotiable(false);
+          setOnlyFavorites(false);
           setMaxPriceCap(null);
         }}
         resultCount={visibleListings.length}
         resultLabel="إعلان"
         primaryControls={
-          <select
-            aria-label="تصفية حسب المحافظة"
-            value={govFilter}
-            onChange={(e) => setGovFilter(e.target.value)}
-            className="h-9 px-2 sm:px-2.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(255,255,255,0.12)] text-white border border-[rgba(253,230,138,0.30)] cursor-pointer max-w-[115px] sm:max-w-[160px]"
-          >
-            <option value="all" className="text-[#121619] bg-white">
-              كل المحافظات
-            </option>
-            {activeGovs.map((g) => (
-              <option key={g.id} value={g.name} className="text-[#121619] bg-white">
-                {g.name}
+          <div className="flex items-center gap-1.5">
+            <select
+              aria-label="تصفية حسب المحافظة"
+              value={govFilter}
+              onChange={(e) => setGovFilter(e.target.value)}
+              className="h-9 px-2 sm:px-2.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(255,255,255,0.12)] text-white border border-[rgba(253,230,138,0.30)] cursor-pointer max-w-[115px] sm:max-w-[160px]"
+            >
+              <option value="all" className="text-[#121619] bg-white">
+                كل المحافظات
               </option>
-            ))}
-          </select>
+              {activeGovs.map((g) => (
+                <option key={g.id} value={g.name} className="text-[#121619] bg-white">
+                  {g.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleNearbyFilter}
+              disabled={nearbyBusy}
+              aria-label="تحديد الأقرب مني"
+              title="تحديد منطقتي الحالية وفرز الأقرب"
+              data-testid="haraj-top-nearby-btn"
+              className="h-9 px-2.5 rounded-lg bg-[rgba(255,255,255,0.12)] hover:bg-[rgba(255,255,255,0.2)] text-amber-200 border border-[rgba(253,230,138,0.35)] inline-flex items-center gap-1 text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              <Navigation className={`w-3.5 h-3.5 ${nearbyBusy ? 'animate-pulse' : ''}`} />
+              <span className="hidden sm:inline">الأقرب</span>
+            </button>
+          </div>
         }
         desktopExtraControls={
           <>
@@ -721,15 +948,20 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
             <select
               aria-label="ترتيب الإعلانات"
               value={sortBy}
-              onChange={(e) =>
-                setSortBy(
-                  e.target.value as 'newest' | 'price_asc' | 'price_desc'
-                )
-              }
+              onChange={(e) => {
+                const next = e.target.value as 'newest' | 'price_asc' | 'price_desc' | 'nearest';
+                setSortBy(next);
+                if (next === 'nearest' && !userGeoPoint) {
+                  void handleNearbyFilter();
+                }
+              }}
               className="h-9 px-2 text-xs font-semibold rounded-lg bg-[#1E252A] text-white border border-[#2F373E] cursor-pointer"
             >
               <option value="newest" className="text-[#121619] bg-white">
                 الأحدث
+              </option>
+              <option value="nearest" className="text-[#121619] bg-white">
+                الأقرب لموقعي
               </option>
               <option value="price_asc" className="text-[#121619] bg-white">
                 الأقل سعراً
@@ -810,11 +1042,11 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
         }
       />
 
-      <section className="max-w-[1320px] mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-6">
+      <section className="max-w-[1360px] mx-auto px-3 sm:px-6 py-4 space-y-3">
         {/* Header Banner */}
         <div className="bg-white border border-[#E2DFD7] rounded-2xl overflow-hidden">
           {harajCover && (
-            <div className="h-40 sm:h-52 w-full overflow-hidden border-b border-[#E2DFD7]">
+            <div className="h-32 sm:h-40 w-full overflow-hidden border-b border-[#E2DFD7]">
               <img
                 src={harajCover}
                 alt={siteContent.harajTitle}
@@ -823,27 +1055,27 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
               />
             </div>
           )}
-          <div className="p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="space-y-1.5">
-              <p className="text-xs font-semibold text-[#0E7C5B]">
+          <div className="p-4 sm:p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-[#0E5B3A]">
                 {siteContent.harajKicker}
               </p>
-              <h1 className="text-xl sm:text-2xl font-bold text-[#121619]">
+              <h1 className="text-lg sm:text-xl font-bold text-[#121619]">
                 {siteContent.harajTitle}
               </h1>
-              <p className="text-sm text-[#4B5563]">
+              <p className="text-xs text-[#4B5563]">
                 {siteContent.harajSubtitle}
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               {currentUser && (
                 <button
                   type="button"
                   onClick={() => setOnlyMine((v) => !v)}
-                  className={`min-h-[44px] px-4 py-2 rounded-xl border text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${
+                  className={`min-h-[40px] px-4 py-2 rounded-xl border text-xs sm:text-sm font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                     onlyMine
-                      ? 'border-[#0E7C5B] bg-[#ECFDF5] text-[#0E7C5B]'
+                      ? 'border-[#0E5B3A] bg-[#ECFDF5] text-[#0E5B3A]'
                       : 'border-[#E2DFD7] bg-white text-[#4B5563] hover:text-[#121619]'
                   }`}
                 >
@@ -853,13 +1085,36 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
               <button
                 type="button"
                 onClick={openCreateModal}
-                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors"
+                className="min-h-[40px] px-4 sm:px-5 py-2 rounded-xl bg-[#0E5B3A] hover:bg-[#0B4A2F] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
-                أضف إعلانك في الحراج
+                {subscriptionEligibility.isAdminBypass
+                  ? 'أضف إعلانك في الحراج'
+                  : subscriptionEligibility.canPublishFree
+                    ? 'انشر إعلانك الأول مجاناً'
+                    : `أضف إعلان (${subscriptionEligibility.monthlyFeeYer.toLocaleString('en-US')} ر.ي)`}
               </button>
             </div>
           </div>
+          {currentUser && !subscriptionEligibility.isAdminBypass && (
+            <div
+              data-testid="haraj-subscription-banner"
+              className={`px-4 sm:px-5 py-2 border-t flex flex-wrap items-center justify-between gap-2 text-xs ${
+                subscriptionEligibility.canPublishFree
+                  ? 'bg-[#ECFDF5]/60 border-[#E2DFD7] text-[#065F46]'
+                  : 'bg-[#FDF8EE] border-[#E6CE9A] text-[#5B4636]'
+              }`}
+            >
+              <span className="font-semibold">
+                {subscriptionEligibility.canPublishFree
+                  ? `رصيدك المتاح: إعلانك الأول مجاني بالكامل. بعد ذلك رسوم كل إعلان أو تجديد ${subscriptionEligibility.monthlyFeeYer.toLocaleString('en-US')} ر.ي لمدة ${subscriptionEligibility.durationDays} يوماً (يُحذف تلقائياً إن لم يُجدّد).`
+                  : `تم استخدام الإعلان المجاني الأول — رسوم نشر الإعلان الجديد أو تجديده ${subscriptionEligibility.monthlyFeeYer.toLocaleString('en-US')} ر.ي من المحفظة لكل إعلان (مدة ${subscriptionEligibility.durationDays} يوماً ويُحذف تلقائياً إن لم يُجدّد).`}
+              </span>
+              <span className="font-bold font-mono-num tabular-nums text-[#0E5B3A]">
+                رصيدك: {formatYER(currentUser.walletBalance || 0)}
+              </span>
+            </div>
+          )}
         </div>
 
         <InterfacePromoBanners
@@ -869,91 +1124,304 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
           compact
         />
 
+        {/* Compact Horizontal Categories & Popular Regions Bar */}
+        <HarajSidebar
+          categoryCounts={categoryCounts}
+          totalActiveCount={totalActiveCount}
+          selectedCategory={categoryFilter}
+          onSelectCategory={setCategoryFilter}
+          governorateCounts={governorateCounts}
+          selectedGov={govFilter}
+          onSelectGov={setGovFilter}
+          onAddListing={openCreateModal}
+          onNavigateSection={onNavigateSection}
+          subscriptionFeeYer={subscriptionEligibility.monthlyFeeYer}
+          subscriptionDays={subscriptionEligibility.durationDays}
+        />
+
+            {/* Latest Ads Toolbar (inspired by haraji.com: Nearby, Favorites, Currency, List/Grid toggle) */}
+            <div className="bg-white border border-[#E2DFD7] rounded-2xl px-3.5 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm sm:text-base font-bold text-[#121619]">
+                  أحدث الإعلانات
+                </h2>
+                <span className="text-xs font-mono-num tabular-nums text-[#6B7280]">
+                  · {visibleListings.length} نتيجة
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleNearbyFilter}
+                  disabled={nearbyBusy}
+                  aria-pressed={Boolean(currentUser?.governorate && govFilter === currentUser.governorate)}
+                  className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                    currentUser?.governorate && govFilter === currentUser.governorate
+                      ? 'bg-[#ECFDF5] border-[#0E5B3A] text-[#0E5B3A]'
+                      : 'bg-[#FAF9F5] border-[#E2DFD7] text-[#374151] hover:border-[#0E5B3A]/50'
+                  }`}
+                >
+                  <Navigation className="w-3.5 h-3.5" />
+                  <span>{nearbyBusy ? 'جاري التحديد...' : 'القريب'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="haraj-favorites-toggle"
+                  onClick={() => setOnlyFavorites((v) => !v)}
+                  aria-pressed={onlyFavorites}
+                  className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                    onlyFavorites
+                      ? 'bg-[#FEF2F2] border-[#DC2626] text-[#B91C1C]'
+                      : 'bg-[#FAF9F5] border-[#E2DFD7] text-[#374151] hover:border-[#DC2626]/50'
+                  }`}
+                >
+                  <Heart
+                    className={`w-3.5 h-3.5 ${
+                      onlyFavorites ? 'fill-current text-[#DC2626]' : ''
+                    }`}
+                  />
+                  <span>المفضلة</span>
+                  <span className="font-mono-num tabular-nums">
+                    ({favoriteIds.length})
+                  </span>
+                </button>
+
+                <select
+                  aria-label="العملة المعروضة في الحراج"
+                  data-testid="haraj-currency-select"
+                  value={displayCurrency}
+                  onChange={(e) =>
+                    handleCurrencyChange(e.target.value as SupportedCurrencyCode)
+                  }
+                  className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-[#E2DFD7] bg-[#FAF9F5] text-xs font-semibold text-[#121619] cursor-pointer"
+                >
+                  {SUPPORTED_CURRENCY_CODES.map((code) => (
+                    <option key={code} value={code}>
+                      {CURRENCY_META[code].shortAr}
+                    </option>
+                  ))}
+                </select>
+
+                {allowVisitorLayoutSwitch && (
+                  <div
+                    className="inline-flex items-center gap-0.5 p-0.5 rounded-xl border border-[#E2DFD7] bg-[#FAF9F5]"
+                    role="group"
+                    aria-label="تبديل نمط عرض الإعلانات"
+                  >
+                    {HARAJ_LAYOUT_PRESETS.map((preset) => {
+                      const isActive = activeHarajLayout === preset.id;
+                      const Icon =
+                        preset.id === 'compact_list'
+                          ? List
+                          : preset.id === 'gallery_bento'
+                            ? LayoutTemplate
+                            : LayoutGrid;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          data-testid={`haraj-view-${preset.id}`}
+                          title={preset.shortAr}
+                          aria-label={preset.shortAr}
+                          aria-pressed={isActive}
+                          onClick={() => setVisitorLayoutOverride(preset.id)}
+                          className={`inline-flex items-center justify-center w-8 h-8 rounded-lg cursor-pointer transition-colors ${
+                            isActive
+                              ? 'bg-[#0E5B3A] text-white'
+                              : 'text-[#4B5563] hover:text-[#121619]'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
       {/* Listings View (Admin + Visitor Controlled) */}
       {visibleListings.length === 0 ? (
         <div className="bg-white border border-[#E2DFD7] rounded-2xl p-10 text-center space-y-3">
           <p className="text-base font-bold text-[#121619]">
-            لا توجد إعلانات مطابقة لخيارات البحث الحالية
+            {onlyFavorites
+              ? 'لا توجد إعلانات في المفضلة بعد'
+              : 'لا توجد إعلانات مطابقة لخيارات البحث الحالية'}
           </p>
           <p className="text-sm text-[#4B5563]">
-            جرّب تغيير الفلتر أو بادر بنشر إعلانك الآن مجاناً.
+            {onlyFavorites
+              ? 'اضغط على أيقونة القلب في أي إعلان لحفظه والرجوع إليه لاحقاً.'
+              : 'جرّب تغيير الفلتر أو بادر بنشر إعلانك الآن مجاناً.'}
           </p>
+          {(onlyFavorites || categoryFilter !== 'all' || govFilter !== 'all' || searchQuery) && (
+            <button
+              type="button"
+              onClick={() => {
+                setOnlyFavorites(false);
+                setCategoryFilter('all');
+                setGovFilter('all');
+                setSearchQuery('');
+              }}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-[#0E5B3A] text-white text-xs font-bold cursor-pointer"
+            >
+              إعادة ضبط الفلاتر
+            </button>
+          )}
         </div>
       ) : activeHarajLayout === 'compact_list' ? (
         <div
           data-testid="haraj-layout-compact_list"
           className="flex flex-col gap-3"
         >
-          {visibleListings.map((item) => (
-            <article
-              key={item.id}
-              onClick={() => openListingDetail(item)}
-              className="bg-white border border-[#E2DFD7] rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 hover:border-[#0E7C5B]/60 transition-colors cursor-pointer group"
-            >
-              <div className="flex items-start gap-3.5 min-w-0">
-                <div className="w-24 h-20 sm:w-32 sm:h-24 rounded-xl bg-[#EFECE4] overflow-hidden relative shrink-0">
-                  <ListingPhoto
-                    src={item.images[0]}
-                    alt={item.title}
-                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                  />
-                  {item.status !== 'active' && (
-                    <div className="absolute inset-0 bg-[#121619]/60 flex items-center justify-center">
-                      <span className="text-[10px] font-bold text-white px-2 py-0.5 rounded bg-[#121619]/80">
-                        {HARAJ_STATUS_LABELS[item.status]}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="min-w-0 space-y-1">
-                  <div className="text-[11px] text-[#6B7280] flex flex-wrap items-center gap-x-1.5">
-                    <span className="font-semibold text-[#0E7C5B]">
-                      {HARAJ_CONDITION_LABELS[item.condition]}
-                    </span>
-                    <span>·</span>
-                    <span>{HARAJ_CATEGORY_LABELS[item.category]}</span>
-                    <span>·</span>
-                    <span>
-                      {item.governorate} - {item.district}
-                    </span>
-                  </div>
-                  <h3 className="text-sm sm:text-base font-bold text-[#121619] line-clamp-1">
-                    {item.title}
-                  </h3>
-                  <p className="text-xs text-[#4B5563] line-clamp-1">
-                    {item.description}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0 border-t sm:border-t-0 pt-2.5 sm:pt-0 border-[#E2DFD7]">
-                <div className="sm:text-left">
-                  <div className="text-base font-bold font-mono-num tabular-nums text-[#0E7C5B]">
-                    {formatYER(item.price)}
-                  </div>
-                  <div className="text-[11px] text-[#6B7280]">
-                    {item.negotiable ? 'قابل للتفاوض' : 'سعر نهائي'} · {item.sellerName}
-                  </div>
-                </div>
-                <span className="text-xs font-bold text-[#0E7C5B] group-hover:underline">
-                  التفاصيل والتفاوض ←
-                </span>
-              </div>
-            </article>
-          ))}
-        </div>
-      ) : activeHarajLayout === 'gallery_bento' ? (
-        <div
-          data-testid="haraj-layout-gallery_bento"
-          className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4"
-        >
           {visibleListings.map((item) => {
+            const isFav = favoriteIds.includes(item.id);
+            const msgCount = messageCounts[item.id] || 0;
+            const photoCount = item.images?.length || 0;
+            const priceInfo = formatHarajPrice(
+              item.price,
+              displayCurrency,
+              config.currencyConfig
+            );
+            const shortCode = getHarajShortCode(item.id);
+            const fresh = isListingFresh(item.createdAt) || item.condition === 'new';
+
             return (
               <article
                 key={item.id}
                 onClick={() => openListingDetail(item)}
-                className="bg-white border border-[#E2DFD7] rounded-2xl overflow-hidden flex flex-col justify-between hover:border-[#0E7C5B]/60 transition-colors cursor-pointer group"
+                className="bg-white border border-[#E2DFD7] rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-stretch justify-between gap-3.5 hover:border-[#0E5B3A]/60 transition-colors cursor-pointer group"
+              >
+                <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                  <div className="w-28 h-24 sm:w-36 sm:h-28 rounded-xl bg-[#EFECE4] overflow-hidden relative shrink-0">
+                    <ListingPhoto
+                      src={item.images[0]}
+                      alt={item.title}
+                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                    />
+                    {photoCount > 0 && (
+                      <span className="absolute bottom-1.5 right-1.5 bg-[#121619]/75 text-white text-[10px] font-mono-num tabular-nums px-1.5 py-0.5 rounded inline-flex items-center gap-1">
+                        <Camera className="w-3 h-3" />
+                        {photoCount}
+                      </span>
+                    )}
+                    {item.status !== 'active' && (
+                      <div className="absolute inset-0 bg-[#121619]/60 flex items-center justify-center">
+                        <span className="text-[10px] font-bold text-white px-2 py-0.5 rounded bg-[#121619]/80">
+                          {HARAJ_STATUS_LABELS[item.status]}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="text-[11px] text-[#6B7280] flex flex-wrap items-center gap-x-1.5">
+                      {fresh && (
+                        <>
+                          <span className="font-bold text-[#0E5B3A]">جديد</span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      <span className="font-semibold text-[#0E7C5B]">
+                        {HARAJ_CONDITION_LABELS[item.condition]}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{HARAJ_CATEGORY_LABELS[item.category]}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-num">{shortCode}</span>
+                    </div>
+
+                    <h3 className="text-sm sm:text-base font-bold text-[#121619] line-clamp-1">
+                      {item.title}
+                    </h3>
+
+                    <p className="text-xs text-[#4B5563] line-clamp-1">
+                      {item.description}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#6B7280] pt-0.5">
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="w-3 h-3 text-[#0E7C5B]" />
+                        {item.governorate} - {item.district}
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        {formatRelativeTimeAr(item.createdAt)}
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-mono-num tabular-nums">
+                        <MessageSquare className="w-3 h-3" />
+                        {msgCount}
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-mono-num tabular-nums">
+                        <Eye className="w-3 h-3" />
+                        {item.viewsCount || 0}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0 border-t sm:border-t-0 pt-2.5 sm:pt-0 border-[#E2DFD7]">
+                  <div className="flex items-center gap-2 sm:flex-col sm:items-end">
+                    <div className="text-base sm:text-lg font-bold font-mono-num tabular-nums text-[#0E5B3A] whitespace-nowrap">
+                      {priceInfo.primary}
+                    </div>
+                    {priceInfo.secondary && (
+                      <div className="text-[10px] font-mono-num tabular-nums text-[#6B7280]">
+                        ≈ {priceInfo.secondary}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="hidden md:flex items-center gap-1.5 text-[11px] text-[#4B5563]">
+                      <span
+                        className={`w-6 h-6 rounded-full text-[10px] font-bold inline-flex items-center justify-center shrink-0 ${getSellerAvatarTone(item.sellerId)}`}
+                      >
+                        {getSellerInitials(item.sellerName)}
+                      </span>
+                      <span className="max-w-[90px] truncate">{item.sellerName}</span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={isFav ? `إزالة ${item.title} من المفضلة` : `حفظ ${item.title} في المفضلة`}
+                      aria-pressed={isFav}
+                      onClick={(e) => handleToggleFavorite(item.id, e)}
+                      className={`w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer transition-colors ${
+                        isFav
+                          ? 'bg-[#FEF2F2] border-[#FCA5A5] text-[#DC2626]'
+                          : 'bg-[#FAF9F5] border-[#E2DFD7] text-[#6B7280] hover:text-[#DC2626]'
+                      }`}
+                    >
+                      <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      ) : activeHarajLayout === 'gallery_bento' ? (
+        <div
+          data-testid="haraj-layout-gallery_bento"
+          className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-4"
+        >
+          {visibleListings.map((item) => {
+            const isFav = favoriteIds.includes(item.id);
+            const msgCount = messageCounts[item.id] || 0;
+            const photoCount = item.images?.length || 0;
+            const priceInfo = formatHarajPrice(
+              item.price,
+              displayCurrency,
+              config.currencyConfig
+            );
+            const fresh = isListingFresh(item.createdAt) || item.condition === 'new';
+
+            return (
+              <article
+                key={item.id}
+                onClick={() => openListingDetail(item)}
+                className="bg-white border border-[#E2DFD7] rounded-2xl overflow-hidden flex flex-col justify-between hover:border-[#0E5B3A]/60 transition-colors cursor-pointer group"
               >
                 <div>
                   <div className="aspect-[4/3] w-full bg-[#EFECE4] overflow-hidden relative">
@@ -962,6 +1430,25 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
                       alt={item.title}
                       className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                     />
+                    <button
+                      type="button"
+                      aria-label={isFav ? `إزالة ${item.title} من المفضلة` : `حفظ ${item.title} في المفضلة`}
+                      aria-pressed={isFav}
+                      onClick={(e) => handleToggleFavorite(item.id, e)}
+                      className={`absolute top-2 left-2 w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                        isFav
+                          ? 'bg-[#DC2626] text-white'
+                          : 'bg-[#121619]/60 text-white hover:bg-[#121619]/80'
+                      }`}
+                    >
+                      <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                    </button>
+                    {photoCount > 0 && (
+                      <span className="absolute bottom-2 right-2 bg-[#121619]/75 text-white text-[10px] font-mono-num tabular-nums px-1.5 py-0.5 rounded inline-flex items-center gap-1">
+                        <Camera className="w-3 h-3" />
+                        {photoCount}
+                      </span>
+                    )}
                     {item.status !== 'active' && (
                       <div className="absolute inset-0 bg-[#121619]/55 flex items-center justify-center">
                         <span className="bg-white text-[#121619] text-xs font-bold px-3.5 py-1.5 rounded-lg">
@@ -973,12 +1460,16 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
 
                   <div className="p-4 space-y-1.5">
                     <div className="text-xs text-[#6B7280] flex flex-wrap items-center gap-x-1.5">
+                      {fresh && (
+                        <>
+                          <span className="font-bold text-[#0E5B3A]">جديد</span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
                       <span className="font-semibold text-[#0E7C5B]">
                         {HARAJ_CONDITION_LABELS[item.condition]}
                       </span>
-                      <span>·</span>
-                      <span>{HARAJ_CATEGORY_LABELS[item.category]}</span>
-                      <span>·</span>
+                      <span aria-hidden="true">·</span>
                       <span>
                         {item.governorate} - {item.district}
                       </span>
@@ -994,20 +1485,43 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
                   </div>
                 </div>
 
-                <div className="px-4 pb-4 pt-2 border-t border-[#E2DFD7] flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-base font-bold font-mono-num tabular-nums text-[#0E7C5B]">
-                      {formatYER(item.price)}
+                <div className="px-4 pb-4 pt-2.5 border-t border-[#E2DFD7] space-y-2">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div>
+                      <div className="text-base font-bold font-mono-num tabular-nums text-[#0E5B3A] whitespace-nowrap">
+                        {priceInfo.primary}
+                      </div>
+                      {priceInfo.secondary && (
+                        <div className="text-[10px] font-mono-num tabular-nums text-[#6B7280]">
+                          ≈ {priceInfo.secondary}
+                        </div>
+                      )}
                     </div>
-                    <div className="text-[11px] text-[#6B7280]">
-                      {item.negotiable ? 'قابل للتفاوض' : 'سعر نهائي'} ·{' '}
-                      {item.sellerName}
-                    </div>
+                    <span className="text-[11px] text-[#6B7280]">
+                      {formatRelativeTimeAr(item.createdAt)}
+                    </span>
                   </div>
 
-                  <span className="text-xs font-bold text-[#0E7C5B] group-hover:underline">
-                    التفاصيل ←
-                  </span>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-[#6B7280]">
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={`w-5 h-5 rounded-full text-[9px] font-bold inline-flex items-center justify-center shrink-0 ${getSellerAvatarTone(item.sellerId)}`}
+                      >
+                        {getSellerInitials(item.sellerName)}
+                      </span>
+                      <span className="truncate">{item.sellerName}</span>
+                    </span>
+                    <span className="flex items-center gap-2 shrink-0 font-mono-num tabular-nums">
+                      <span className="inline-flex items-center gap-0.5">
+                        <MessageSquare className="w-3 h-3" />
+                        {msgCount}
+                      </span>
+                      <span className="inline-flex items-center gap-0.5">
+                        <Eye className="w-3 h-3" />
+                        {item.viewsCount || 0}
+                      </span>
+                    </span>
+                  </div>
                 </div>
               </article>
             );
@@ -1016,69 +1530,244 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
       ) : (
         <div
           data-testid="haraj-layout-modern_cards"
-          className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4"
+          className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-4"
         >
-          {visibleListings.map((item) => (
-            <article
-              key={item.id}
-              onClick={() => openListingDetail(item)}
-              className="bg-white border border-[#E2DFD7] rounded-2xl overflow-hidden flex flex-col justify-between hover:border-[#0E7C5B]/60 transition-colors cursor-pointer group"
-            >
-              <div>
-                <div className="aspect-[4/3] w-full bg-[#EFECE4] overflow-hidden relative">
-                  <ListingPhoto
-                    src={item.images[0]}
-                    alt={item.title}
-                    className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                  />
-                  {item.status !== 'active' && (
-                    <div className="absolute inset-0 bg-[#121619]/55 flex items-center justify-center">
-                      <span className="bg-white text-[#121619] text-xs font-bold px-3.5 py-1.5 rounded-lg">
-                        {HARAJ_STATUS_LABELS[item.status]}
+          {visibleListings.map((item) => {
+            const isFav = favoriteIds.includes(item.id);
+            const msgCount = messageCounts[item.id] || 0;
+            const photoCount = item.images?.length || 0;
+            const priceInfo = formatHarajPrice(
+              item.price,
+              displayCurrency,
+              config.currencyConfig
+            );
+            const shortCode = getHarajShortCode(item.id);
+            const fresh = isListingFresh(item.createdAt) || item.condition === 'new';
+
+            return (
+              <article
+                key={item.id}
+                onClick={() => openListingDetail(item)}
+                className="bg-white border border-[#E2DFD7] rounded-2xl overflow-hidden flex flex-col justify-between hover:border-[#0E5B3A]/60 transition-colors cursor-pointer group"
+              >
+                <div>
+                  <div className="aspect-[4/3] w-full bg-[#EFECE4] overflow-hidden relative">
+                    <ListingPhoto
+                      src={item.images[0]}
+                      alt={item.title}
+                      className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                    />
+                    <button
+                      type="button"
+                      aria-label={isFav ? `إزالة ${item.title} من المفضلة` : `حفظ ${item.title} في المفضلة`}
+                      aria-pressed={isFav}
+                      onClick={(e) => handleToggleFavorite(item.id, e)}
+                      className={`absolute top-2 left-2 w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                        isFav
+                          ? 'bg-[#DC2626] text-white'
+                          : 'bg-[#121619]/60 text-white hover:bg-[#121619]/80'
+                      }`}
+                    >
+                      <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                    </button>
+                    {photoCount > 0 && (
+                      <span className="absolute bottom-2 right-2 bg-[#121619]/75 text-white text-[10px] font-mono-num tabular-nums px-1.5 py-0.5 rounded inline-flex items-center gap-1">
+                        <Camera className="w-3 h-3" />
+                        {photoCount}
+                      </span>
+                    )}
+                    {item.status !== 'active' && (
+                      <div className="absolute inset-0 bg-[#121619]/55 flex items-center justify-center">
+                        <span className="bg-white text-[#121619] text-xs font-bold px-3.5 py-1.5 rounded-lg">
+                          {HARAJ_STATUS_LABELS[item.status]}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-4 space-y-2">
+                    {/* Zero-pill plain metadata line */}
+                    <div className="text-[11px] text-[#6B7280] flex flex-wrap items-center gap-x-1.5">
+                      {fresh && (
+                        <>
+                          <span className="font-bold text-[#0E5B3A]">جديد</span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      <span className="font-semibold text-[#0E7C5B]">
+                        {HARAJ_CONDITION_LABELS[item.condition]}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{HARAJ_CATEGORY_LABELS[item.category]}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-num">{shortCode}</span>
+                    </div>
+
+                    <h3 className="text-base font-bold text-[#121619] line-clamp-2 leading-snug">
+                      {item.title}
+                    </h3>
+
+                    <p className="text-xs text-[#4B5563] line-clamp-2">
+                      {item.description}
+                    </p>
+
+                    <div className="text-[11px] text-[#6B7280] flex items-center gap-2 pt-0.5">
+                      <span className="inline-flex items-center gap-1 truncate">
+                        <MapPin className="w-3 h-3 text-[#0E7C5B] shrink-0" />
+                        {item.governorate} - {item.district}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="whitespace-nowrap">
+                        {formatRelativeTimeAr(item.createdAt)}
                       </span>
                     </div>
-                  )}
+                  </div>
                 </div>
 
-                <div className="p-4 space-y-2">
-                  {/* Zero-pill plain metadata line */}
-                  <div className="text-xs text-[#6B7280] flex flex-wrap items-center gap-x-1.5">
-                    <span className="font-semibold text-[#0E7C5B]">
-                      {HARAJ_CONDITION_LABELS[item.condition]}
-                    </span>
-                    <span>·</span>
-                    <span>{HARAJ_CATEGORY_LABELS[item.category]}</span>
-                    <span>·</span>
-                    <span>
-                      {item.governorate} - {item.district}
+                <div className="px-4 pb-4 pt-2.5 border-t border-[#E2DFD7] flex flex-col gap-2">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div>
+                      <div className="text-base font-bold font-mono-num tabular-nums text-[#0E5B3A] whitespace-nowrap">
+                        {priceInfo.primary}
+                      </div>
+                      {priceInfo.secondary && (
+                        <div className="text-[10px] font-mono-num tabular-nums text-[#6B7280]">
+                          ≈ {priceInfo.secondary}
+                        </div>
+                      )}
+                    </div>
+                    <span className="text-xs font-bold text-[#0E5B3A] group-hover:underline whitespace-nowrap shrink-0">
+                      التفاصيل ←
                     </span>
                   </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-[#6B7280]">
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={`w-5 h-5 rounded-full text-[9px] font-bold inline-flex items-center justify-center shrink-0 ${getSellerAvatarTone(item.sellerId)}`}
+                      >
+                        {getSellerInitials(item.sellerName)}
+                      </span>
+                      <span className="truncate">{item.sellerName}</span>
+                    </span>
+                    <span className="flex items-center gap-2 shrink-0 font-mono-num tabular-nums">
+                      <span className="inline-flex items-center gap-0.5">
+                        <MessageSquare className="w-3 h-3" />
+                        {msgCount}
+                      </span>
+                      <span className="inline-flex items-center gap-0.5">
+                        <Eye className="w-3 h-3" />
+                        {item.viewsCount || 0}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
 
-                  <h3 className="text-base font-bold text-[#121619] line-clamp-2 leading-snug">
-                    {item.title}
-                  </h3>
-
-                  <p className="text-xs text-[#4B5563] line-clamp-2">
-                    {item.description}
-                  </p>
+      {/* Haraj Subscription Activation Modal */}
+      {showSubModal && (
+        <div
+          className="fixed inset-0 z-[120] bg-[#121619]/65 backdrop-blur-xs flex items-center justify-center p-3"
+          role="dialog"
+          aria-modal="true"
+          aria-label="تفعيل اشتراك نشر إعلانات الحراج"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !subBusy) setShowSubModal(false);
+          }}
+        >
+          <div className="bg-white border border-[#E2DFD7] rounded-2xl w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E2DFD7] flex items-center justify-between bg-[#FCFBF8]">
+              <h2 className="text-base font-bold text-[#121619]">
+                باقة نشر إعلانات الحراج
+              </h2>
+              <button
+                type="button"
+                disabled={subBusy}
+                onClick={() => setShowSubModal(false)}
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-[#4B5563] hover:bg-[#F7F6F2] cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div className="bg-[#FDF8EE] border border-[#E6CE9A] rounded-2xl p-4 space-y-1.5 text-center">
+                <div className="text-xs font-semibold text-[#5B4636]">
+                  تم استهلاك إعلانك المجاني الأول
+                </div>
+                <div className="text-2xl font-bold font-mono-num tabular-nums text-[#0E5B3A]">
+                  {formatYER(subscriptionEligibility.monthlyFeeYer)}
+                </div>
+                <div className="text-xs text-[#4B5563]">
+                  نشر إعلانات حراج مفتوحة لمدة {subscriptionEligibility.durationDays} يوماً
                 </div>
               </div>
 
-              <div className="px-4 pb-4 pt-2.5 border-t border-[#E2DFD7] flex flex-col gap-2">
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="text-base font-bold font-mono-num tabular-nums text-[#0E7C5B] whitespace-nowrap">
-                    {formatYER(item.price)}
-                  </div>
-                  <span className="text-xs font-bold text-[#0E7C5B] group-hover:underline whitespace-nowrap shrink-0">
-                    التفاصيل ←
+              {currentUser && (
+                <div className="flex items-center justify-between text-xs bg-[#FAF9F5] border border-[#E2DFD7] rounded-xl px-3.5 py-2.5">
+                  <span className="text-[#4B5563] font-semibold flex items-center gap-1.5">
+                    <Wallet className="w-4 h-4 text-[#0E5B3A]" />
+                    رصيد محفظتك الحالي
+                  </span>
+                  <span className="font-bold font-mono-num tabular-nums text-[#121619]">
+                    {formatYER(currentUser.walletBalance || 0)}
                   </span>
                 </div>
-                <div className="text-[11px] text-[#6B7280] truncate">
-                  {item.negotiable ? 'قابل للتفاوض' : 'سعر نهائي'} · {item.sellerName}
+              )}
+
+              {subError && (
+                <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{subError}</span>
                 </div>
+              )}
+
+              <p className="text-xs text-[#6B7280] leading-relaxed">
+                يتم خصم رسوم الباقة مباشرة من رصيد محفظتك في المنصة وتفعيل الاشتراك فوراً. يمكنك بعدها نشر عدد غير محدود من الإعلانات طوال مدة الباقة.
+              </p>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={subBusy}
+                  onClick={() => setShowSubModal(false)}
+                  className="min-h-[44px] px-4 rounded-xl border border-[#D1CEC5] text-xs font-semibold text-[#4B5563] cursor-pointer"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="button"
+                  disabled={subBusy || !onActivateSubscription}
+                  onClick={async () => {
+                    if (!onActivateSubscription) return;
+                    setSubError('');
+                    setSubBusy(true);
+                    try {
+                      await onActivateSubscription();
+                      setShowSubModal(false);
+                      setFeedback('تم تفعيل اشتراك الحراج بنجاح! يمكنك نشر إعلانك الآن.');
+                      setEditingListingId(null);
+                      setShowCreateModal(true);
+                    } catch (err) {
+                      setSubError(
+                        err instanceof Error
+                          ? err.message
+                          : 'تعذر تفعيل الاشتراك. تأكد من كفاية رصيد المحفظة.'
+                      );
+                    } finally {
+                      setSubBusy(false);
+                    }
+                  }}
+                  className="min-h-[44px] px-5 rounded-xl bg-[#0E5B3A] hover:bg-[#0B4A2F] text-white text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {subBusy ? 'جاري التفعيل...' : 'تفعيل الاشتراك من المحفظة'}
+                </button>
               </div>
-            </article>
-          ))}
+            </div>
+          </div>
         </div>
       )}
 
@@ -1388,7 +2077,11 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
             {/* Sticky Header */}
             <div className="px-5 py-3.5 border-b border-[#E2DFD7] flex items-center justify-between gap-3 bg-[#FCFBF8] shrink-0">
               <div className="min-w-0">
-                <div className="text-xs text-[#6B7280] flex items-center gap-1.5">
+                <div className="text-xs text-[#6B7280] flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono-num font-bold text-[#0E5B3A]">
+                    {getHarajShortCode(selectedListing.id)}
+                  </span>
+                  <span>·</span>
                   <span className="font-semibold text-[#0E7C5B]">
                     {HARAJ_CONDITION_LABELS[selectedListing.condition]}
                   </span>
@@ -1396,20 +2089,51 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
                   <span>{HARAJ_CATEGORY_LABELS[selectedListing.category]}</span>
                   <span>·</span>
                   <span>{HARAJ_STATUS_LABELS[selectedListing.status]}</span>
+                  <span>·</span>
+                  <span>{formatRelativeTimeAr(selectedListing.createdAt)}</span>
                 </div>
                 <h2 className="text-base sm:text-lg font-bold text-[#121619] truncate">
                   {selectedListing.title}
                 </h2>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setSelectedListingId(null)}
-                className="w-10 h-10 rounded-xl flex items-center justify-center text-[#4B5563] hover:bg-[#F7F6F2] shrink-0 cursor-pointer"
-                aria-label="إغلاق التفاصيل"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleToggleFavorite(selectedListing.id)}
+                  aria-pressed={favoriteIds.includes(selectedListing.id)}
+                  aria-label="حفظ الإعلان في المفضلة"
+                  className={`w-10 h-10 rounded-xl border flex items-center justify-center cursor-pointer transition-colors ${
+                    favoriteIds.includes(selectedListing.id)
+                      ? 'bg-[#FEF2F2] border-[#FCA5A5] text-[#DC2626]'
+                      : 'bg-white border-[#E2DFD7] text-[#4B5563] hover:text-[#DC2626]'
+                  }`}
+                >
+                  <Heart
+                    className={`w-4 h-4 ${
+                      favoriteIds.includes(selectedListing.id)
+                        ? 'fill-current'
+                        : ''
+                    }`}
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyShareLink(selectedListing)}
+                  aria-label="نسخ رابط ومشاركة الإعلان"
+                  className="w-10 h-10 rounded-xl border border-[#E2DFD7] bg-white flex items-center justify-center text-[#4B5563] hover:text-[#0E5B3A] cursor-pointer transition-colors"
+                >
+                  <Share2 className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedListingId(null)}
+                  className="w-10 h-10 rounded-xl flex items-center justify-center text-[#4B5563] hover:bg-[#F7F6F2] cursor-pointer"
+                  aria-label="إغلاق التفاصيل"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {/* Body */}
@@ -1456,18 +2180,46 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
                 <div className="md:col-span-6 space-y-4">
                   <div className="flex items-baseline justify-between gap-2 border-b border-[#E2DFD7] pb-3">
                     <div>
-                      <div className="text-2xl font-bold font-mono-num tabular-nums text-[#0E7C5B]">
-                        {formatYER(selectedListing.price)}
-                      </div>
-                      <div className="text-xs text-[#6B7280] mt-0.5">
-                        {selectedListing.negotiable
-                          ? 'السعر قابل للتفاوض المباشر'
-                          : 'سعر نهائي محدد'}
+                      {(() => {
+                        const priceInfo = formatHarajPrice(
+                          selectedListing.price,
+                          displayCurrency,
+                          config.currencyConfig
+                        );
+                        return (
+                          <>
+                            <div className="text-2xl font-bold font-mono-num tabular-nums text-[#0E5B3A]">
+                              {priceInfo.primary}
+                            </div>
+                            {priceInfo.secondary && (
+                              <div className="text-xs font-mono-num tabular-nums text-[#6B7280] mt-0.5">
+                                يعادل تقريباً {priceInfo.secondary}
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
+                      <div className="text-xs text-[#6B7280] mt-0.5 flex flex-wrap items-center gap-x-2">
+                        <span>
+                          {selectedListing.negotiable
+                            ? 'السعر قابل للتفاوض المباشر'
+                            : 'سعر نهائي محدد'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1 font-mono-num tabular-nums">
+                          <Eye className="w-3.5 h-3.5" />
+                          {selectedListing.viewsCount || 0} مشاهدة
+                        </span>
                       </div>
                     </div>
 
                     <div className="text-left text-xs text-[#4B5563]">
-                      <div className="font-bold text-[#121619] flex items-center justify-end gap-1">
+                      <div className="font-bold text-[#121619] flex items-center justify-end gap-1.5">
+                        <span
+                          className={`w-6 h-6 rounded-full text-[10px] font-bold inline-flex items-center justify-center shrink-0 ${getSellerAvatarTone(selectedListing.sellerId)}`}
+                        >
+                          {getSellerInitials(selectedListing.sellerName)}
+                        </span>
                         <span>{selectedListing.sellerName}</span>
                         <Star className="w-3.5 h-3.5 text-[#D4A459] fill-current" />
                         <span>{selectedListing.sellerRating}</span>
@@ -1644,6 +2396,46 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             تعديل
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await fetch(
+                                  `/api/haraj/listings/${encodeURIComponent(selectedListing.id)}/renew`,
+                                  {
+                                    method: 'POST',
+                                    credentials: 'include',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({}),
+                                  }
+                                );
+                                const data = await res.json().catch(() => ({}));
+                                if (!res.ok) {
+                                  setErrorMsg(data.error || 'تعذر تجديد الإعلان. تأكد من كفاية رصيد المحفظة.');
+                                  return;
+                                }
+                                setFeedback(
+                                  data.message ||
+                                    `تم تجديد الإعلان لمدة ${subscriptionEligibility.durationDays} يوماً.`
+                                );
+                                if (data.listing) {
+                                  await onUpdateListing(selectedListing.id, {
+                                    status: data.listing.status,
+                                  });
+                                }
+                              } catch {
+                                setErrorMsg('تعذر الاتصال بالخادم لتجديد الإعلان.');
+                              }
+                            }}
+                            className="min-h-[44px] px-3 py-2 rounded-xl bg-[#FDF8EE] border border-[#E6CE9A] text-xs font-bold text-[#5B4636] hover:bg-[#F5E9CE] cursor-pointer"
+                          >
+                            تجديد {subscriptionEligibility.durationDays} يوماً
+                            {!subscriptionEligibility.isAdminBypass &&
+                            subscriptionEligibility.monthlyFeeYer > 0
+                              ? ` (${subscriptionEligibility.monthlyFeeYer.toLocaleString('en-US')} ر.ي)`
+                              : ''}
                           </button>
 
                           {selectedListing.status === 'active' ? (

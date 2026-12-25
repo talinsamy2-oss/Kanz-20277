@@ -19,6 +19,16 @@ import {
   sanitizeBottomNavItems,
   sanitizeDisplayFitMode,
 } from './displayPreferences';
+import {
+  DEFAULT_CARD_ELEMENTS,
+  DEFAULT_STOREFRONT_SECTION_ORDER,
+  resolveComprehensiveThemePreset,
+  sanitizeCardElements,
+  sanitizeGridColumns,
+  sanitizeHiddenSections,
+  sanitizeStorefrontSectionOrder,
+  sanitizeUiDensity,
+} from './uiLayoutControlEngine';
 
 export interface StorefrontDisplayStylePreset {
   id: StorefrontDisplayStyleId;
@@ -895,6 +905,12 @@ export function sanitizeStorefrontPresentationSettings(
   | 'defaultDisplayFit'
   | 'defaultBottomNavEnabled'
   | 'defaultBottomNavItems'
+  | 'activeComprehensiveTheme'
+  | 'storefrontSectionOrder'
+  | 'hiddenSections'
+  | 'uiDensity'
+  | 'gridColumns'
+  | 'cardElements'
 > {
   const appShellPreset = resolveAppShellMode(
     partial?.appShellMode ?? fallback?.appShellMode
@@ -972,6 +988,31 @@ export function sanitizeStorefrontPresentationSettings(
     ? sanitizeBottomNavItems(partial.defaultBottomNavItems, fallbackBottomItems)
     : fallbackBottomItems;
 
+  const activeComprehensiveTheme = resolveComprehensiveThemePreset(
+    partial?.activeComprehensiveTheme ?? fallback?.activeComprehensiveTheme
+  ).id;
+  const fallbackSectionOrder = Array.isArray(fallback?.storefrontSectionOrder)
+    ? sanitizeStorefrontSectionOrder(fallback.storefrontSectionOrder, DEFAULT_STOREFRONT_SECTION_ORDER)
+    : [...DEFAULT_STOREFRONT_SECTION_ORDER];
+  const storefrontSectionOrder = Array.isArray(partial?.storefrontSectionOrder)
+    ? sanitizeStorefrontSectionOrder(partial.storefrontSectionOrder, fallbackSectionOrder)
+    : fallbackSectionOrder;
+  const hiddenSections = sanitizeHiddenSections(
+    partial?.hiddenSections !== undefined ? partial.hiddenSections : fallback?.hiddenSections
+  );
+  const uiDensity = sanitizeUiDensity(
+    partial?.uiDensity ?? fallback?.uiDensity,
+    'balanced'
+  );
+  const gridColumns = sanitizeGridColumns(
+    partial?.gridColumns ?? fallback?.gridColumns,
+    4
+  );
+  const cardElements = sanitizeCardElements(
+    partial?.cardElements,
+    fallback?.cardElements || DEFAULT_CARD_ELEMENTS
+  );
+
   return {
     appShellMode: appShellPreset.id,
     platformSurfaceTheme: surfaceThemePreset.id,
@@ -991,6 +1032,12 @@ export function sanitizeStorefrontPresentationSettings(
     defaultDisplayFit,
     defaultBottomNavEnabled,
     defaultBottomNavItems,
+    activeComprehensiveTheme,
+    storefrontSectionOrder,
+    hiddenSections,
+    uiDensity,
+    gridColumns,
+    cardElements,
   };
 }
 

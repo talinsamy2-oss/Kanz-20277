@@ -356,7 +356,7 @@ export const SiteContentManagerPanel: React.FC<SiteContentManagerPanelProps> = (
       <div className="flex items-center gap-1.5 p-1.5 bg-white border border-[#E2DFD7] rounded-xl overflow-x-auto no-scrollbar max-w-full lg:w-fit">
         {(
           [
-            ['marketplace_styles', 'أنماط وطرق عرض السوق العام', <Layers className="w-3.5 h-3.5" />],
+            ['marketplace_styles', 'تخصيص الواجهات والثيمات', <Layers className="w-3.5 h-3.5" />],
             ['brand', 'الهوية، التنبيه العام، والفوتر', <Palette className="w-3.5 h-3.5" />],
             ['banners', `إعلانات وبانرات الواجهات (${draft.promotionalBanners.length})`, <Megaphone className="w-3.5 h-3.5" />],
             ['auth_slides', `واجهة الدخول وسلايدر الصور (${draft.authShowcaseSlides.length})`, <Sparkles className="w-3.5 h-3.5" />],
@@ -388,7 +388,9 @@ export const SiteContentManagerPanel: React.FC<SiteContentManagerPanelProps> = (
           saving={saving}
           hasUnsavedChanges={hasUnsavedStudioChanges}
           onUpdateDraft={(patch) => setDraft((prev) => ({ ...prev, ...patch }))}
-          onPublishDraft={persistDraft}
+          onPublishDraft={() =>
+            persistDraft(draft, 'تم اعتماد ونشر الثيم وتخصيصات الواجهة على المنصة')
+          }
           onPreviewStorefront={onPreviewStorefront}
         />
       )}

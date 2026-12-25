@@ -1,57 +1,34 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  Building2,
+  ArrowDown,
+  ArrowUp,
   Check,
-  Columns2,
+  Columns,
   Eye,
+  EyeOff,
   LayoutGrid,
   LayoutList,
-  Layers,
-  List,
-  Maximize2,
-  Monitor,
   Palette,
-  PanelRight,
+  RotateCcw,
   Save,
+  SlidersHorizontal,
   Sparkles,
-  Store,
-  Table2,
-  Tag,
-  Truck,
-  Zap,
+  Type,
 } from 'lucide-react';
 import type {
-  AdminWorkspaceModeId,
-  AppShellModeId,
   BottomNavItemId,
-  DisplayFitModeId,
-  HarajLayoutModeId,
-  PlatformCardStyleId,
-  PlatformSurfaceThemeId,
-  RealEstateLayoutModeId,
+  CardElementFlags,
+  ComprehensiveThemeId,
   SiteContentConfig,
-  StoreDisplayLayoutId,
-  StorefrontDisplayStyleId,
-  StoresSectionLayoutId,
-  TransportLayoutModeId,
+  StorefrontSectionId,
+  UiDensityMode,
   UiZoomPercent,
 } from '../../types/platform';
-import {
-  BOTTOM_NAV_ITEM_CATALOG,
-  DEFAULT_BOTTOM_NAV_ITEMS,
-  DISPLAY_FIT_PRESETS,
-  VALID_ZOOM_PERCENTS,
-  clampZoomPercent,
-  sanitizeBottomNavItems,
-  sanitizeDisplayFitMode,
-} from '../../utils/displayPreferences';
 import {
   ADMIN_WORKSPACE_MODE_PRESETS,
   APP_SHELL_MODE_PRESETS,
   HARAJ_LAYOUT_PRESETS,
-  MARKETPLACE_COMBO_PRESETS,
   PLATFORM_CARD_STYLE_PRESETS,
-  PLATFORM_EXPERIENCE_PRESETS,
   PLATFORM_SURFACE_THEME_PRESETS,
   REAL_ESTATE_LAYOUT_PRESETS,
   STOREFRONT_PALETTE_PRESETS,
@@ -69,209 +46,54 @@ import {
   resolveStoresSectionLayout,
   resolveTransportLayoutMode,
 } from '../../utils/storefrontLayoutEngine';
-import { STORE_LAYOUT_PRESETS, resolveStoreLayout } from '../../utils/storeThemeEngine';
+import {
+  STORE_LAYOUT_PRESETS,
+  resolveStoreLayout,
+} from '../../utils/storeThemeEngine';
+import {
+  BOTTOM_NAV_ITEM_CATALOG,
+  DISPLAY_FIT_PRESETS,
+  VALID_ZOOM_PERCENTS,
+} from '../../utils/displayPreferences';
+import {
+  COMPREHENSIVE_THEME_PRESETS,
+  DEFAULT_CARD_ELEMENTS,
+  DEFAULT_STOREFRONT_SECTION_ORDER,
+  STOREFRONT_SECTION_CATALOG,
+  applyComprehensiveThemePreset,
+  isSectionVisible,
+  moveSectionInOrder,
+  resolveComprehensiveThemePreset,
+  sanitizeCardElements,
+  sanitizeGridColumns,
+  sanitizeHiddenSections,
+  sanitizeStorefrontSectionOrder,
+  sanitizeUiDensity,
+  toggleSectionVisibility,
+} from '../../utils/uiLayoutControlEngine';
 
 interface MarketplaceLayoutStudioProps {
   draft: SiteContentConfig;
   saving: boolean;
   hasUnsavedChanges?: boolean;
   onUpdateDraft: (patch: Partial<SiteContentConfig>) => void;
-  onPublishDraft: (nextDraft: SiteContentConfig, message?: string) => Promise<void>;
+  onPublishDraft: () => void | Promise<void>;
   onPreviewStorefront?: () => void;
 }
 
-const ShellWireframe: React.FC<{ shellId: AppShellModeId; accent: string }> = ({
-  shellId,
-  accent,
-}) => {
-  if (shellId === 'sidebar_rail') {
-    return (
-      <div className="w-full h-20 rounded-lg border border-[#E2DFD7] bg-[#F8FAFC] p-1.5 flex gap-1.5 overflow-hidden">
-        <div className="w-1/4 rounded bg-white border border-[#E2DFD7] p-1 flex flex-col gap-1">
-          <div className="h-2 rounded" style={{ backgroundColor: accent }} />
-          <div className="h-1.5 w-3/4 rounded bg-[#CBD5E1]" />
-          <div className="h-1.5 w-2/3 rounded bg-[#CBD5E1]" />
-          <div className="h-1.5 w-4/5 rounded bg-[#CBD5E1]" />
-        </div>
-        <div className="flex-1 flex flex-col gap-1">
-          <div className="h-3.5 rounded bg-white border border-[#E2DFD7]" />
-          <div className="flex-1 rounded bg-white border border-[#E2DFD7]" />
-        </div>
-      </div>
-    );
-  }
-  if (shellId === 'floating_dock') {
-    return (
-      <div className="w-full h-20 rounded-lg border border-[#E2DFD7] bg-[#F8FAFC] p-1.5 flex flex-col justify-between overflow-hidden relative">
-        <div className="h-3.5 rounded bg-white border border-[#E2DFD7] px-1.5 flex items-center justify-between">
-          <div className="w-8 h-1.5 rounded bg-[#0F172A]/70" />
-          <div className="w-6 h-1.5 rounded" style={{ backgroundColor: accent }} />
-        </div>
-        <div className="flex-1 my-1 rounded bg-white border border-[#E2DFD7]" />
-        <div className="mx-auto w-3/4 h-3.5 rounded-full bg-white border border-[#CBD5E1] shadow-xs flex items-center justify-center gap-1 px-2">
-          <div className="w-3 h-1.5 rounded" style={{ backgroundColor: accent }} />
-          <div className="w-3 h-1.5 rounded bg-[#94A3B8]" />
-          <div className="w-3 h-1.5 rounded bg-[#94A3B8]" />
-          <div className="w-3 h-1.5 rounded bg-[#94A3B8]" />
-        </div>
-      </div>
-    );
-  }
-  if (shellId === 'command_bar') {
-    return (
-      <div className="w-full h-20 rounded-lg border border-[#E2DFD7] bg-[#F8FAFC] p-1.5 flex flex-col gap-1 overflow-hidden">
-        <div className="h-3 rounded bg-white border border-[#E2DFD7] px-1.5 flex items-center justify-between">
-          <div className="w-8 h-1.5 rounded bg-[#0F172A]" />
-          <div className="w-5 h-1.5 rounded" style={{ backgroundColor: accent }} />
-        </div>
-        <div className="h-3 rounded bg-[#E2E8F0]/80 px-1.5 flex items-center gap-1.5 border-b border-[#CBD5E1]">
-          <div className="w-5 h-1.5 rounded-t border-b-2" style={{ borderColor: accent }} />
-          <div className="w-5 h-1 rounded bg-[#94A3B8]" />
-          <div className="w-5 h-1 rounded bg-[#94A3B8]" />
-          <div className="w-5 h-1 rounded bg-[#94A3B8]" />
-        </div>
-        <div className="flex-1 grid grid-cols-4 gap-1">
-          <div className="rounded bg-white border border-[#E2DFD7]" />
-          <div className="rounded bg-white border border-[#E2DFD7]" />
-          <div className="rounded bg-white border border-[#E2DFD7]" />
-          <div className="rounded bg-white border border-[#E2DFD7]" />
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="w-full h-20 rounded-lg border border-[#E2DFD7] bg-[#F8FAFC] p-1.5 flex flex-col gap-1.5 overflow-hidden">
-      <div className="h-4 rounded bg-white border border-[#E2DFD7] px-1.5 flex items-center justify-between">
-        <div className="w-6 h-1.5 rounded bg-[#0F172A]" />
-        <div className="flex items-center gap-1">
-          <div className="w-4 h-1.5 rounded" style={{ backgroundColor: accent }} />
-          <div className="w-3.5 h-1 rounded bg-[#94A3B8]" />
-          <div className="w-3.5 h-1 rounded bg-[#94A3B8]" />
-          <div className="w-2.5 h-1 rounded bg-[#CBD5E1]" />
-        </div>
-        <div className="w-5 h-2 rounded" style={{ backgroundColor: accent }} />
-      </div>
-      <div className="flex-1 grid grid-cols-4 gap-1">
-        <div className="rounded bg-white border border-[#E2DFD7]" />
-        <div className="rounded bg-white border border-[#E2DFD7]" />
-        <div className="rounded bg-white border border-[#E2DFD7]" />
-        <div className="rounded bg-white border border-[#E2DFD7]" />
-      </div>
-    </div>
-  );
-};
+type StudioTabId = 'themes' | 'order_visibility' | 'sections_copy';
 
-const StyleWireframe: React.FC<{ styleId: StorefrontDisplayStyleId; accentColor: string }> = ({
-  styleId,
-  accentColor,
-}) => {
-  if (styleId === 'executive_minimal') {
-    return (
-      <div className="w-full h-20 rounded-lg border border-[#E2DFD7] bg-[#F7F6F2] p-2 flex flex-col gap-1.5 overflow-hidden">
-        <div
-          className="h-5 rounded px-2 flex items-center justify-between"
-          style={{ backgroundColor: '#121619' }}
-        >
-          <div className="w-20 h-1.5 rounded bg-white/80" />
-          <div className="w-10 h-2.5 rounded" style={{ backgroundColor: accentColor }} />
-        </div>
-        <div className="grid grid-cols-4 gap-1 flex-1">
-          <div className="bg-white border border-[#E2DFD7] rounded" />
-          <div className="bg-white border border-[#E2DFD7] rounded" />
-          <div className="bg-white border border-[#E2DFD7] rounded" />
-          <div className="bg-white border border-[#E2DFD7] rounded" />
-        </div>
-      </div>
-    );
-  }
-  if (styleId === 'sidebar_catalog') {
-    return (
-      <div className="w-full h-20 rounded-lg border border-[#E2DFD7] bg-[#F7F6F2] p-2 flex flex-col gap-1.5 overflow-hidden">
-        <div className="h-3.5 rounded bg-[#121619] flex items-center px-2">
-          <div className="w-16 h-1.5 rounded bg-white/80" />
-        </div>
-        <div className="flex gap-1.5 flex-1">
-          <div
-            className="w-1/4 rounded bg-white border p-1 flex flex-col gap-1"
-            style={{ borderColor: accentColor }}
-          >
-            <div className="h-1.5 w-full rounded" style={{ backgroundColor: accentColor }} />
-            <div className="h-1 w-3/4 rounded bg-[#D1CEC5]" />
-            <div className="h-1 w-2/3 rounded bg-[#D1CEC5]" />
-          </div>
-          <div className="flex-1 grid grid-cols-2 gap-1">
-            <div className="bg-white border border-[#E2DFD7] rounded" />
-            <div className="bg-white border border-[#E2DFD7] rounded" />
-            <div className="bg-white border border-[#E2DFD7] rounded" />
-            <div className="bg-white border border-[#E2DFD7] rounded" />
-          </div>
-        </div>
-      </div>
-    );
-  }
-  if (styleId === 'spotlight_gallery') {
-    return (
-      <div className="w-full h-20 rounded-lg border border-[#E2DFD7] bg-[#F7F6F2] p-2 flex flex-col gap-1.5 overflow-hidden">
-        <div className="h-7 rounded bg-[#121619] flex items-center justify-between px-2">
-          <div className="space-y-1">
-            <div className="w-16 h-1.5 rounded bg-white/85" />
-            <div className="w-10 h-1 rounded" style={{ backgroundColor: accentColor }} />
-          </div>
-          <div className="w-8 h-5 rounded bg-white/20" />
-        </div>
-        <div className="grid grid-cols-2 gap-1.5 flex-1">
-          <div className="bg-white border border-[#E2DFD7] rounded flex items-center p-1 gap-1">
-            <div className="w-5 h-full rounded bg-[#E2DFD7]" />
-            <div className="flex-1 h-1.5 rounded bg-[#D1CEC5]" />
-          </div>
-          <div className="bg-white border border-[#E2DFD7] rounded flex items-center p-1 gap-1">
-            <div className="w-5 h-full rounded bg-[#E2DFD7]" />
-            <div className="flex-1 h-1.5 rounded bg-[#D1CEC5]" />
-          </div>
-        </div>
-      </div>
-    );
-  }
-  if (styleId === 'directory_compact') {
-    return (
-      <div className="w-full h-20 rounded-lg border border-[#E2DFD7] bg-[#F7F6F2] p-2 flex flex-col gap-1 overflow-hidden">
-        <div className="h-3.5 rounded bg-[#121619] flex items-center justify-between px-2">
-          <div className="w-14 h-1.5 rounded bg-white/80" />
-          <div className="w-6 h-1.5 rounded" style={{ backgroundColor: accentColor }} />
-        </div>
-        <div className="h-3 rounded bg-white border border-[#E2DFD7] flex items-center justify-between px-1.5">
-          <div className="w-16 h-1 rounded bg-[#121619]/40" />
-          <div className="w-5 h-1.5 rounded" style={{ backgroundColor: accentColor }} />
-        </div>
-        <div className="h-3 rounded bg-white border border-[#E2DFD7] flex items-center justify-between px-1.5">
-          <div className="w-20 h-1 rounded bg-[#121619]/40" />
-          <div className="w-5 h-1.5 rounded" style={{ backgroundColor: accentColor }} />
-        </div>
-        <div className="h-3 rounded bg-white border border-[#E2DFD7] flex items-center justify-between px-1.5">
-          <div className="w-12 h-1 rounded bg-[#121619]/40" />
-          <div className="w-5 h-1.5 rounded" style={{ backgroundColor: accentColor }} />
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="w-full h-20 rounded-lg border border-[#E2DFD7] bg-[#F7F6F2] p-2 flex flex-col gap-1.5 overflow-hidden">
-      <div className="h-7 rounded bg-[#121619] grid grid-cols-2 gap-1.5 p-1.5">
-        <div className="space-y-1">
-          <div className="w-12 h-1.5 rounded bg-white/85" />
-          <div className="w-7 h-1.5 rounded" style={{ backgroundColor: accentColor }} />
-        </div>
-        <div className="rounded bg-white/20" />
-      </div>
-      <div className="grid grid-cols-4 gap-1 flex-1">
-        <div className="bg-white border border-[#E2DFD7] rounded" />
-        <div className="bg-white border border-[#E2DFD7] rounded" />
-        <div className="bg-white border border-[#E2DFD7] rounded" />
-        <div className="bg-white border border-[#E2DFD7] rounded" />
-      </div>
-    </div>
-  );
-};
+const CARD_ELEMENT_OPTIONS: {
+  key: keyof Required<CardElementFlags>;
+  labelAr: string;
+}[] = [
+  { key: 'showImage', labelAr: 'صور المنتجات والعقارات والحراج' },
+  { key: 'showLocation', labelAr: 'المحافظة والموقع الجغرافي' },
+  { key: 'showRatingOrViews', labelAr: 'التقييم والنجوم والمشاهدات' },
+  { key: 'showSecondaryPrice', labelAr: 'تفاصيل السعر الثانوي أو الخيارات' },
+  { key: 'showQuickAction', labelAr: 'أزرار الإجراء السريع (إضافة / مفضلة)' },
+  { key: 'showVerifiedBadge', labelAr: 'شارة التوثيق والشارات المختصرة' },
+];
 
 export const MarketplaceLayoutStudio: React.FC<MarketplaceLayoutStudioProps> = ({
   draft,
@@ -281,719 +103,685 @@ export const MarketplaceLayoutStudio: React.FC<MarketplaceLayoutStudioProps> = (
   onPublishDraft,
   onPreviewStorefront,
 }) => {
-  const [studioFocus, setStudioFocus] = useState<
-    'all' | 'platform_shell' | 'storefront' | 'sections'
-  >('all');
+  const [activeTab, setActiveTab] = useState<StudioTabId>('themes');
 
-  const activeShell = resolveAppShellMode(draft.appShellMode);
-  const activeSurface = resolvePlatformSurfaceTheme(draft.platformSurfaceTheme);
-  const activeCardStyle = resolvePlatformCardStyle(draft.platformCardStyle);
-  const activeAdminMode = resolveAdminWorkspaceMode(draft.adminWorkspaceMode);
-  const activeStyle = resolveStorefrontDisplayStyle(draft.storefrontDisplayStyle);
-  const activePalette = resolveStorefrontColorPalette(draft.storefrontColorPalette);
-  const activeStoresLayout = resolveStoresSectionLayout(draft.storesSectionLayout);
-  const activeCatalogLayout = resolveStoreLayout(draft.defaultCatalogLayout);
-  const activeHarajLayout = resolveHarajLayoutMode(draft.harajLayoutMode);
-  const activeRealEstateLayout = resolveRealEstateLayoutMode(draft.realEstateLayoutMode);
-  const activeTransportLayout = resolveTransportLayoutMode(draft.transportLayoutMode);
+  const activeTheme = useMemo(
+    () => resolveComprehensiveThemePreset(draft.activeComprehensiveTheme),
+    [draft.activeComprehensiveTheme]
+  );
+  const sectionOrder = useMemo(
+    () => sanitizeStorefrontSectionOrder(draft.storefrontSectionOrder),
+    [draft.storefrontSectionOrder]
+  );
+  const hiddenSections = useMemo(
+    () => sanitizeHiddenSections(draft.hiddenSections),
+    [draft.hiddenSections]
+  );
+  const cardElements = useMemo(
+    () => sanitizeCardElements(draft.cardElements, DEFAULT_CARD_ELEMENTS),
+    [draft.cardElements]
+  );
+  const density = sanitizeUiDensity(draft.uiDensity, 'balanced');
+  const gridColumns = sanitizeGridColumns(draft.gridColumns, 4);
 
-  const showHero = draft.showHeroSection !== false;
-  const showCats = draft.showCategoryBar !== false;
-  const allowSwitch = draft.allowVisitorLayoutSwitch !== false;
+  const shellPreset = resolveAppShellMode(draft.appShellMode);
+  const surfaceTheme = resolvePlatformSurfaceTheme(draft.platformSurfaceTheme);
+  const cardStyle = resolvePlatformCardStyle(draft.platformCardStyle);
+  const adminWorkspace = resolveAdminWorkspaceMode(draft.adminWorkspaceMode);
+  const stylePreset = resolveStorefrontDisplayStyle(draft.storefrontDisplayStyle);
+  const palettePreset = resolveStorefrontColorPalette(draft.storefrontColorPalette);
+  const storesLayout = resolveStoresSectionLayout(draft.storesSectionLayout);
+  const catalogLayout = resolveStoreLayout(draft.defaultCatalogLayout);
+  const harajMode = resolveHarajLayoutMode(draft.harajLayoutMode);
+  const realEstateMode = resolveRealEstateLayoutMode(draft.realEstateLayoutMode);
+  const transportMode = resolveTransportLayoutMode(draft.transportLayoutMode);
 
-  const applyExperiencePreset = (presetId: string) => {
-    const preset = PLATFORM_EXPERIENCE_PRESETS.find((p) => p.id === presetId);
-    if (!preset) return;
+  const sectionMetaMap = useMemo(
+    () => new Map(STOREFRONT_SECTION_CATALOG.map((s) => [s.id, s])),
+    []
+  );
+
+  const handleApplyComprehensiveTheme = (themeId: ComprehensiveThemeId) => {
+    const patch = applyComprehensiveThemePreset(themeId);
+    onUpdateDraft(patch);
+  };
+
+  const handleMoveSection = (
+    sectionId: StorefrontSectionId,
+    direction: 'up' | 'down'
+  ) => {
+    const nextOrder = moveSectionInOrder(sectionOrder, sectionId, direction);
+    onUpdateDraft({ storefrontSectionOrder: nextOrder });
+  };
+
+  const handleToggleSection = (sectionId: StorefrontSectionId) => {
+    const { hiddenSections: nextHidden, visible } = toggleSectionVisibility(
+      hiddenSections,
+      sectionId
+    );
+    const extraPatch: Partial<SiteContentConfig> = {};
+    if (sectionId === 'hero') extraPatch.showHeroSection = visible;
+    if (sectionId === 'categories') extraPatch.showCategoryBar = visible;
+    if (sectionId === 'promo_banners') extraPatch.showPromoBanners = visible;
     onUpdateDraft({
-      appShellMode: preset.appShellMode,
-      platformSurfaceTheme: preset.platformSurfaceTheme,
-      platformCardStyle: preset.platformCardStyle,
-      adminWorkspaceMode: preset.adminWorkspaceMode,
-      storefrontDisplayStyle: preset.storefrontDisplayStyle,
-      storefrontColorPalette: preset.storefrontColorPalette,
-      storesSectionLayout: preset.storesSectionLayout,
-      defaultCatalogLayout: preset.defaultCatalogLayout,
-      harajLayoutMode: preset.harajLayoutMode,
-      realEstateLayoutMode: preset.realEstateLayoutMode,
-      transportLayoutMode: preset.transportLayoutMode,
-      showHeroSection: preset.showHeroSection,
-      showCategoryBar: preset.showCategoryBar,
+      hiddenSections: nextHidden,
+      ...extraPatch,
     });
   };
 
-  const applyCombo = (comboId: string) => {
-    const combo = MARKETPLACE_COMBO_PRESETS.find((c) => c.id === comboId);
-    if (!combo) return;
+  const handleResetSectionsOrder = () => {
     onUpdateDraft({
-      storefrontDisplayStyle: combo.displayStyle,
-      storefrontColorPalette: combo.colorPalette,
-      storesSectionLayout: combo.storesLayout,
-      defaultCatalogLayout: combo.catalogLayout,
-      showHeroSection: combo.showHeroSection,
-      showCategoryBar: combo.showCategoryBar,
+      storefrontSectionOrder: [...DEFAULT_STOREFRONT_SECTION_ORDER],
+      hiddenSections: [],
+      showHeroSection: true,
+      showCategoryBar: true,
+      showPromoBanners: true,
     });
   };
 
-  const showShellSection = studioFocus === 'all' || studioFocus === 'platform_shell';
-  const showStorefrontSection = studioFocus === 'all' || studioFocus === 'storefront';
-  const showOtherSections = studioFocus === 'all' || studioFocus === 'sections';
+  const handleToggleCardElement = (key: keyof Required<CardElementFlags>) => {
+    onUpdateDraft({
+      cardElements: {
+        ...cardElements,
+        [key]: !cardElements[key],
+      },
+    });
+  };
+
+  const currentBottomItems = useMemo<BottomNavItemId[]>(
+    () =>
+      Array.isArray(draft.defaultBottomNavItems) &&
+      draft.defaultBottomNavItems.length > 0
+        ? draft.defaultBottomNavItems
+        : ['storefront', 'haraj', 'real_estate', 'transport', 'tracking', 'portal'],
+    [draft.defaultBottomNavItems]
+  );
+
+  const handleToggleBottomItem = (id: BottomNavItemId) => {
+    const exists = currentBottomItems.includes(id);
+    if (exists && currentBottomItems.length <= 2) return;
+    const next = exists
+      ? currentBottomItems.filter((item) => item !== id)
+      : [...currentBottomItems, id];
+    onUpdateDraft({ defaultBottomNavItems: next });
+  };
 
   return (
-    <div className="space-y-6" data-testid="marketplace-layout-studio">
-      {/* Studio Master Live Preview & Publish Header */}
-      <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
-          <div>
-            <h3 className="text-base sm:text-lg font-bold text-[#121619] flex items-center gap-2">
-              <Eye className="w-4 h-4 text-[#0E7C5B]" />
-              <span>استوديو هندسة الواجهات وأساليب العرض الشامل</span>
-            </h3>
-            <p className="text-xs text-[#4B5563] mt-1 leading-relaxed">
-              التنقل: <strong className="text-[#121619]">{activeShell.shortAr}</strong>
-              <span aria-hidden="true"> · </span>
-              المظهر العام: <strong className="text-[#121619]">{activeSurface.labelAr}</strong>
-              <span aria-hidden="true"> · </span>
-              البطاقات: <strong className="text-[#121619]">{activeCardStyle.shortAr}</strong>
-              <span aria-hidden="true"> · </span>
-              السوق: <strong className="text-[#121619]">{activeStyle.shortAr}</strong>
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {onPreviewStorefront && (
-              <button
-                type="button"
-                data-testid="studio-preview-storefront-btn"
-                onClick={onPreviewStorefront}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] bg-white border border-[#0E7C5B] text-[#0E7C5B] text-xs sm:text-sm font-bold rounded-xl hover:bg-[#ECFDF5] whitespace-nowrap cursor-pointer"
-              >
-                <Eye className="w-4 h-4" />
-                <span>معاينة في الواجهة</span>
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() =>
-                void onPublishDraft(
-                  draft,
-                  `تم اعتماد ونشر هندسة الواجهات "${activeShell.shortAr}" وسمة "${activeSurface.labelAr}" مع نمط "${activeStyle.labelAr}" على جميع واجهات المنصة.`
-                )
-              }
-              className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] bg-[#0E7C5B] text-white text-xs sm:text-sm font-bold rounded-xl hover:bg-[#0B6449] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Save className="w-4 h-4" />
-              <span>{saving ? 'جاري النشر...' : 'اعتماد ونشر نمط السوق العام'}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Studio Focus Filter */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-          {(
-            [
-              ['all', 'الاستوديو الشامل (الكل)'],
-              ['platform_shell', '1. هيكل التنقل والمظهر العام'],
-              ['storefront', '2. واجهة السوق العام والمتاجر'],
-              ['sections', '3. أنماط الحراج والعقارات والنقل'],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setStudioFocus(id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
-                studioFocus === id
-                  ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
-                  : 'bg-[#FAF9F6] text-[#4B5563] border-[#E2DFD7] hover:text-[#121619]'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {/* Simulated Live Viewport Preview */}
-        <div
-          className="rounded-xl border overflow-hidden"
-          style={{
-            backgroundColor: activeSurface.canvasBg,
-            borderColor: activeSurface.borderColor,
-            color: activeSurface.textColor,
-          }}
-          data-testid="marketplace-live-preview"
-        >
-          <div
-            className="px-3.5 py-2 border-b flex items-center justify-between gap-2 text-[11px]"
-            style={{
-              backgroundColor: activeSurface.surfaceBg,
-              borderColor: activeSurface.borderColor,
-            }}
-          >
-            <div className="flex items-center gap-2 font-bold min-w-0">
-              <Monitor className="w-3.5 h-3.5 shrink-0" style={{ color: activeSurface.accentColor }} />
-              <span className="truncate">{draft.siteName}</span>
-              <span className="hidden sm:inline truncate" style={{ color: activeSurface.textMutedColor }}>
-                · {activeShell.shortAr}
-              </span>
-            </div>
-            {activeShell.id === 'top_bar' && (
-              <div className="hidden md:flex items-center gap-3 text-[11px] font-semibold">
-                <span
-                  className="border-b-2 pb-0.5"
-                  style={{ color: activeSurface.accentColor, borderColor: activeSurface.accentColor }}
-                >
-                  المتاجر
-                </span>
-                <span style={{ color: activeSurface.textMutedColor }}>النقل</span>
-                <span style={{ color: activeSurface.textMutedColor }}>بيع وشراء</span>
-                <span style={{ color: activeSurface.textMutedColor }}>العقارات</span>
-                <span style={{ color: activeSurface.textMutedColor }}>المزيد ▾</span>
-              </div>
-            )}
+    <div
+      className="space-y-4 pb-16"
+      dir="rtl"
+      data-testid="marketplace-layout-studio"
+    >
+      {/* Top Practical Command Bar */}
+      <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-xs">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base sm:text-lg font-extrabold text-[#121619]">
+              تخصيص الواجهات والثيمات الشاملة
+            </h2>
             <span
-              className="font-semibold shrink-0"
-              style={{ color: activeSurface.accentColor }}
+              data-testid="studio-active-theme-label"
+              className="px-2.5 py-0.5 rounded-md bg-[#ECFDF5] text-[#0E7C5B] text-[11px] font-bold"
             >
-              {activeSurface.isDark ? 'وضع ليلي تنفيذي' : 'وضع نهاري سحابي'}
+              الثيم النشط: {activeTheme.nameAr}
             </span>
-          </div>
-
-          {activeShell.id === 'command_bar' && (
-            <div
-              className="px-3.5 py-1.5 border-b flex items-center gap-4 text-[11px] font-semibold overflow-x-auto no-scrollbar"
-              style={{
-                backgroundColor: activeSurface.surfaceMutedBg,
-                borderColor: activeSurface.borderColor,
-              }}
-            >
-              <span
-                className="border-b-2 pb-0.5 whitespace-nowrap"
-                style={{ color: activeSurface.accentColor, borderColor: activeSurface.accentColor }}
-              >
-                المتاجر والخدمات
+            {hasUnsavedChanges && (
+              <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">
+                تغييرات غير منشورة
               </span>
-              <span className="whitespace-nowrap" style={{ color: activeSurface.textMutedColor }}>
-                النقل والتوصيل
-              </span>
-              <span className="whitespace-nowrap" style={{ color: activeSurface.textMutedColor }}>
-                بيع وشراء
-              </span>
-              <span className="whitespace-nowrap" style={{ color: activeSurface.textMutedColor }}>
-                العقارات
-              </span>
-              <span className="whitespace-nowrap" style={{ color: activeSurface.textMutedColor }}>
-                طلباتي
-              </span>
-            </div>
-          )}
-
-          <div className={activeShell.id === 'sidebar_rail' ? 'flex items-stretch' : 'relative'}>
-            {activeShell.id === 'sidebar_rail' && (
-              <div
-                className="hidden sm:flex w-40 shrink-0 border-l p-2.5 flex-col gap-1.5 text-[11px]"
-                style={{
-                  backgroundColor: activeSurface.surfaceBg,
-                  borderColor: activeSurface.borderColor,
-                }}
-              >
-                <div
-                  className="px-2 py-1 rounded text-white font-bold"
-                  style={{ backgroundColor: activeSurface.accentColor }}
-                >
-                  المتاجر والخدمات
-                </div>
-                <div className="px-2 py-1 rounded" style={{ color: activeSurface.textMutedColor }}>
-                  النقل والتوصيل
-                </div>
-                <div className="px-2 py-1 rounded" style={{ color: activeSurface.textMutedColor }}>
-                  بيع وشراء ({activeHarajLayout.shortAr})
-                </div>
-                <div className="px-2 py-1 rounded" style={{ color: activeSurface.textMutedColor }}>
-                  العقارات ({activeRealEstateLayout.shortAr})
-                </div>
-              </div>
             )}
-
-            <div className="flex-1 min-w-0">
-              {showHero && (
-                <div
-                  className="px-4 py-3 border-b flex items-center justify-between gap-4"
-                  style={{
-                    backgroundColor: activePalette.heroBg,
-                    color: activePalette.heroText,
-                    borderColor: activePalette.borderColor,
-                  }}
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div
-                      className="text-[11px] font-semibold truncate"
-                      style={{ color: activePalette.kickerColor }}
-                    >
-                      {draft.storefrontKicker}
-                    </div>
-                    <div className="text-sm font-bold truncate">
-                      {activeStyle.id === 'executive_minimal'
-                        ? `${draft.siteName} · طلب فوري مدمج`
-                        : draft.storefrontHeadline}
-                    </div>
-                  </div>
-                  <span
-                    className="px-3 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0"
-                    style={{
-                      backgroundColor: activePalette.ctaBg,
-                      color: activePalette.ctaText,
-                    }}
-                  >
-                    {draft.storefrontPrimaryCta}
-                  </span>
-                </div>
-              )}
-
-              <div
-                className={`p-3.5 gap-3 ${
-                  activeStyle.id === 'sidebar_catalog'
-                    ? 'grid grid-cols-1 md:grid-cols-12'
-                    : 'space-y-2.5'
-                }`}
-              >
-                {activeStyle.id === 'sidebar_catalog' && (
-                  <div
-                    className="md:col-span-3 border rounded-lg p-2.5 space-y-1.5"
-                    style={{
-                      backgroundColor: activeSurface.surfaceBg,
-                      borderColor: activeSurface.borderColor,
-                    }}
-                  >
-                    <div className="text-[11px] font-bold">تصفية الأقسام</div>
-                    <div
-                      className="h-5 rounded px-2 flex items-center text-[10px]"
-                      style={{
-                        backgroundColor: activeSurface.surfaceMutedBg,
-                        color: activeSurface.textMutedColor,
-                      }}
-                    >
-                      بحث سريع...
-                    </div>
-                  </div>
-                )}
-
-                <div
-                  className={
-                    activeStyle.id === 'sidebar_catalog'
-                      ? 'md:col-span-9 space-y-2'
-                      : 'space-y-2'
-                  }
-                >
-                  <div
-                    className={
-                      activeStoresLayout.id === 'horizontal_strips'
-                        ? 'space-y-1.5'
-                        : activeStoresLayout.id === 'grid_2_wide'
-                          ? 'grid grid-cols-2 gap-2'
-                          : activeStoresLayout.id === 'carousel_scroll'
-                            ? 'grid grid-cols-3 gap-2'
-                            : 'grid grid-cols-4 gap-2'
-                    }
-                  >
-                    {['محمصة حراز', 'مناحل دوعن', 'طاقة سبأ', 'سوق التموين'].map((name) => (
-                      <div
-                        key={name}
-                        className={`border p-2 ${
-                          activeStoresLayout.id === 'horizontal_strips'
-                            ? 'flex items-center justify-between'
-                            : 'space-y-1'
-                        }`}
-                        style={{
-                          backgroundColor: activeSurface.surfaceBg,
-                          borderColor: activeSurface.borderColor,
-                          borderRadius: `${activeCardStyle.radiusPx}px`,
-                        }}
-                      >
-                        <div className="text-[11px] font-bold truncate">{name}</div>
-                        <div
-                          className="text-[10px] font-mono-num"
-                          style={{ color: activeSurface.textMutedColor }}
-                        >
-                          4.9 · {activeStoresLayout.shortAr}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                {activeShell.id === 'floating_dock' && (
-                  <div className="pt-2 flex justify-center">
-                    <div
-                      className="inline-flex items-center gap-2.5 px-3 py-1 rounded-full border shadow-sm text-[11px] font-semibold"
-                      style={{
-                        backgroundColor: activeSurface.headerBg,
-                        borderColor: activeSurface.borderColor,
-                      }}
-                    >
-                      <span style={{ color: activeSurface.accentColor }}>المتاجر</span>
-                      <span style={{ color: activeSurface.textMutedColor }}>النقل</span>
-                      <span style={{ color: activeSurface.textMutedColor }}>بيع وشراء</span>
-                      <span style={{ color: activeSurface.textMutedColor }}>العقارات</span>
-                      <span className="border-r pr-2" style={{ borderColor: activeSurface.borderColor, color: activeSurface.textMutedColor }}>
-                        إخفاء
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
           </div>
+          <p className="text-xs text-[#4B5563]">
+            تحكم كامل بترتيب الأقسام وإظهارها، كثافة العرض، عناصر البطاقات، والثيمات الشاملة لجميع صفحات الزوار والمستخدمين.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onPreviewStorefront && (
+            <button
+              type="button"
+              data-testid="studio-preview-btn"
+              onClick={onPreviewStorefront}
+              className="h-10 px-3.5 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] hover:bg-white text-[#121619] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Eye className="w-4 h-4 text-[#0E7C5B]" />
+              <span>معاينة المتجر</span>
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="studio-publish-btn"
+            onClick={() => void onPublishDraft()}
+            disabled={saving}
+            className="h-10 px-4 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap disabled:opacity-60 shadow-xs"
+          >
+            <Save className="w-4 h-4" />
+            <span>{saving ? 'جاري النشر...' : 'اعتماد ونشر التغييرات'}</span>
+          </button>
         </div>
       </div>
 
-      {/* Holistic 1-Click Experience Presets */}
-      {showShellSection && (
-        <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4">
-          <div className="border-b border-[#E2DFD7] pb-3">
-            <h3 className="text-base font-bold text-[#121619] flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#0E7C5B]" />
-              <span>تجارب متكاملة بضغطة واحدة لجميع واجهات المنصة</span>
-            </h3>
-            <p className="text-xs text-[#4B5563] mt-0.5">
-              تضبط هذه القوالب أسلوب التنقل، والمظهر العام (نهاري/ليلي)، وهندسة البطاقات، والسوق العام، والحراج، والعقارات، ولوحة التحكم دفعة واحدة
-            </p>
-          </div>
+      {/* Focused 3-Tab Switcher */}
+      <div
+        className="flex items-center gap-1.5 p-1.5 bg-white border border-[#E2DFD7] rounded-xl overflow-x-auto no-scrollbar w-full sm:w-fit"
+        role="tablist"
+        aria-label="أقسام التحكم في الواجهات"
+      >
+        {(
+          [
+            {
+              id: 'themes',
+              label: 'الثيمات الشاملة (6 ثيمات)',
+              icon: <Palette className="w-4 h-4" />,
+            },
+            {
+              id: 'order_visibility',
+              label: 'ترتيب وإظهار العناصر',
+              icon: <LayoutList className="w-4 h-4" />,
+            },
+            {
+              id: 'sections_copy',
+              label: 'تنسيقات الأقسام والنصوص',
+              icon: <SlidersHorizontal className="w-4 h-4" />,
+            },
+          ] as { id: StudioTabId; label: string; icon: React.ReactNode }[]
+        ).map((tabItem) => (
+          <button
+            key={tabItem.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tabItem.id}
+            data-testid={`studio-tab-${tabItem.id}`}
+            onClick={() => setActiveTab(tabItem.id)}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              activeTab === tabItem.id
+                ? 'bg-[#121619] text-white shadow-xs'
+                : 'text-[#4B5563] hover:text-[#121619] hover:bg-[#F7F6F2]'
+            }`}
+          >
+            {tabItem.icon}
+            <span>{tabItem.label}</span>
+          </button>
+        ))}
+      </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {PLATFORM_EXPERIENCE_PRESETS.map((exp) => {
-              const isMatched =
-                activeShell.id === exp.appShellMode &&
-                activeSurface.id === exp.platformSurfaceTheme &&
-                activeCardStyle.id === exp.platformCardStyle &&
-                activeStyle.id === exp.storefrontDisplayStyle;
+      {/* TAB 1: Comprehensive Transformative Themes */}
+      {activeTab === 'themes' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+            {COMPREHENSIVE_THEME_PRESETS.map((theme) => {
+              const isSelected = activeTheme.id === theme.id;
               return (
-                <button
-                  key={exp.id}
-                  type="button"
-                  data-experience-preset={exp.id}
-                  onClick={() => applyExperiencePreset(exp.id)}
-                  className={`text-right p-4 rounded-xl border transition-colors cursor-pointer flex flex-col justify-between gap-2.5 ${
-                    isMatched
-                      ? 'border-[#0E7C5B] bg-[#ECFDF5]/60 ring-1 ring-[#0E7C5B]'
-                      : 'border-[#E2DFD7] bg-[#FAF9F6] hover:border-[#0E7C5B]'
+                <article
+                  key={theme.id}
+                  data-testid={`theme-card-${theme.id}`}
+                  className={`rounded-2xl border p-4 flex flex-col justify-between gap-3.5 transition-all bg-white ${
+                    isSelected
+                      ? 'border-[#0E7C5B] ring-2 ring-[#0E7C5B]/20 shadow-sm'
+                      : 'border-[#E2DFD7] hover:border-[#0E7C5B]/60'
                   }`}
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-bold text-[#121619]">
-                        {exp.titleAr}
-                      </span>
-                      {isMatched && <Check className="w-4 h-4 text-[#0E7C5B] shrink-0" />}
+                  <div className="space-y-3">
+                    {/* Miniature Live Visual Preview Strip */}
+                    <div
+                      className="rounded-xl border overflow-hidden h-24 p-2 flex flex-col justify-between"
+                      style={{
+                        backgroundColor: theme.swatches.canvas,
+                        borderColor: theme.isDark ? '#253041' : '#E2DFD7',
+                      }}
+                    >
+                      <div
+                        className="h-6 rounded-md px-2 flex items-center justify-between"
+                        style={{
+                          backgroundColor: theme.swatches.header,
+                          color: theme.swatches.accentText,
+                        }}
+                      >
+                        <span className="text-[10px] font-bold text-white truncate">
+                          {draft.siteName || 'كنز اليمن'}
+                        </span>
+                        <span
+                          className="w-8 h-2.5 rounded-sm"
+                          style={{ backgroundColor: theme.swatches.accent }}
+                        />
+                      </div>
+
+                      <div
+                        className={`grid gap-1.5 ${
+                          theme.patch.gridColumns === 3
+                            ? 'grid-cols-3'
+                            : 'grid-cols-4'
+                        }`}
+                      >
+                        {Array.from({ length: theme.patch.gridColumns }).map(
+                          (_, idx) => (
+                            <div
+                              key={idx}
+                              className="h-10 rounded-md border p-1 flex flex-col justify-between"
+                              style={{
+                                backgroundColor: theme.swatches.surface,
+                                borderColor: theme.isDark
+                                  ? '#253041'
+                                  : '#E2DFD7',
+                              }}
+                            >
+                              <span
+                                className="w-full h-3 rounded-xs opacity-20"
+                                style={{
+                                  backgroundColor: theme.swatches.accent,
+                                }}
+                              />
+                              <span
+                                className="w-2/3 h-1.5 rounded-full"
+                                style={{
+                                  backgroundColor: theme.swatches.accent,
+                                }}
+                              />
+                            </div>
+                          )
+                        )}
+                      </div>
                     </div>
-                    <p className="text-xs text-[#4B5563] leading-relaxed">
-                      {exp.subtitleAr}
-                    </p>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-extrabold text-[#121619]">
+                          {theme.nameAr}
+                        </h3>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border border-black/15"
+                            style={{ backgroundColor: theme.swatches.header }}
+                            title="لون الشريط العلوي"
+                          />
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border border-black/15"
+                            style={{ backgroundColor: theme.swatches.accent }}
+                            title="لون التمييز"
+                          />
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border border-black/15"
+                            style={{ backgroundColor: theme.swatches.canvas }}
+                            title="لون الخلفية"
+                          />
+                        </div>
+                      </div>
+                      <p className="text-xs text-[#4B5563] leading-relaxed">
+                        {theme.taglineAr}
+                      </p>
+                    </div>
                   </div>
-                  <div className="text-[11px] font-semibold text-[#0E7C5B]">
-                    {resolveAppShellMode(exp.appShellMode).shortAr} ·{' '}
-                    {resolvePlatformSurfaceTheme(exp.platformSurfaceTheme).labelAr}
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#F0EAE0]">
+                    <span className="text-[11px] font-semibold text-[#6B7280] font-mono-num">
+                      {theme.patch.gridColumns} أعمدة ·{' '}
+                      {theme.patch.uiDensity === 'compact'
+                        ? 'مضغوط'
+                        : theme.patch.uiDensity === 'comfortable'
+                          ? 'مريح'
+                          : 'متوازن'}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid={`theme-preset-${theme.id}`}
+                      onClick={() => handleApplyComprehensiveTheme(theme.id)}
+                      className={`h-9 px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                        isSelected
+                          ? 'bg-[#0E7C5B] text-white'
+                          : 'bg-[#F7F6F2] hover:bg-[#121619] text-[#121619] hover:text-white border border-[#D1CEC5]'
+                      }`}
+                    >
+                      {isSelected ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>مُطبّق</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>تطبيق الثيم</span>
+                        </>
+                      )}
+                    </button>
                   </div>
-                </button>
+                </article>
               );
             })}
+          </div>
+
+          {/* Fine-Tune Visual Surface, Shell & Card Geometry */}
+          <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-4">
+            <h3 className="text-sm font-extrabold text-[#121619]">
+              ضبط مظهر السطح والإطار والبطاقات بشكل مستقل
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-[#4B5563]">
+                  ثيم السطح العام (فاتح / داكن)
+                </span>
+                <select
+                  data-testid="studio-surface-theme-select"
+                  value={surfaceTheme.id}
+                  onChange={(e) =>
+                    onUpdateDraft({
+                      platformSurfaceTheme: e.target
+                        .value as SiteContentConfig['platformSurfaceTheme'],
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
+                >
+                  {PLATFORM_SURFACE_THEME_PRESETS.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.labelAr}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-[#4B5563]">
+                  هيكل التصفح الرئيسي
+                </span>
+                <select
+                  data-testid="studio-shell-mode-select"
+                  value={shellPreset.id}
+                  onChange={(e) =>
+                    onUpdateDraft({
+                      appShellMode: e.target
+                        .value as SiteContentConfig['appShellMode'],
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
+                >
+                  {APP_SHELL_MODE_PRESETS.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.labelAr}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-[#4B5563]">
+                  هندسة وزوايا البطاقات
+                </span>
+                <select
+                  data-testid="studio-card-style-select"
+                  value={cardStyle.id}
+                  onChange={(e) =>
+                    onUpdateDraft({
+                      platformCardStyle: e.target
+                        .value as SiteContentConfig['platformCardStyle'],
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
+                >
+                  {PLATFORM_CARD_STYLE_PRESETS.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.labelAr}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-[#4B5563]">
+                  مجموعة الألوان المميزة
+                </span>
+                <select
+                  data-testid="studio-color-palette-select"
+                  value={palettePreset.id}
+                  onChange={(e) =>
+                    onUpdateDraft({
+                      storefrontColorPalette: e.target
+                        .value as SiteContentConfig['storefrontColorPalette'],
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
+                >
+                  {STOREFRONT_PALETTE_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.labelAr}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Platform Navigation Shell + Surface Theme + Card Geometry + Admin Mode */}
-      {showShellSection && (
-        <div className="space-y-6">
-          {/* App Shell Mode */}
-          <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4">
-            <div className="border-b border-[#E2DFD7] pb-3">
-              <h3 className="text-base font-bold text-[#121619] flex items-center gap-2">
-                <Monitor className="w-4 h-4 text-[#0E7C5B]" />
-                <span>أسلوب عرض والتنقل بين البوابات (آلية عرض الواجهات)</span>
-              </h3>
-              <p className="text-xs text-[#4B5563] mt-0.5">
-                يتحكم في كيفية تنقل المستخدمين بين المتاجر، النقل، الحراج، العقارات، وبوابات العمل
-              </p>
+      {/* TAB 2: Section Reordering, Visibility, Density & Card Elements */}
+      {activeTab === 'order_visibility' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* Sortable Sections List */}
+          <div className="lg:col-span-7 bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#F0EAE0]">
+              <div>
+                <h3 className="text-sm font-extrabold text-[#121619]">
+                  ترتيب وإظهار أقسام الواجهة الرئيسية
+                </h3>
+                <p className="text-[11px] text-[#6B7280]">
+                  حرّك أي قسم لأعلى أو لأسفل أو أوقفه لإخفائه فورياً عن الزوار والمستخدمين.
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="studio-reset-section-order"
+                onClick={handleResetSectionsOrder}
+                className="h-8 px-2.5 rounded-lg border border-[#D1CEC5] bg-[#FAF9F6] hover:bg-white text-[11px] font-bold text-[#121619] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>الترتيب الافتراضي</span>
+              </button>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              {APP_SHELL_MODE_PRESETS.map((shell) => {
-                const selected = activeShell.id === shell.id;
+
+            <div className="space-y-2">
+              {sectionOrder.map((secId, index) => {
+                const meta = sectionMetaMap.get(secId);
+                const visible = isSectionVisible(secId, draft);
                 return (
-                  <button
-                    key={shell.id}
-                    type="button"
-                    data-app-shell-option={shell.id}
-                    aria-pressed={selected}
-                    onClick={() => onUpdateDraft({ appShellMode: shell.id })}
-                    className={`text-right p-3.5 rounded-xl border transition-colors cursor-pointer flex flex-col justify-between gap-2.5 ${
-                      selected
-                        ? 'border-[#0E7C5B] bg-[#F2FBF8] ring-1 ring-[#0E7C5B]'
-                        : 'border-[#E2DFD7] bg-white hover:border-[#0E7C5B]'
+                  <div
+                    key={secId}
+                    data-testid={`studio-section-row-${secId}`}
+                    className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-3 transition-colors ${
+                      visible
+                        ? 'bg-[#FAF9F6] border-[#E2DFD7]'
+                        : 'bg-[#EFECE4] border-dashed border-[#D1CEC5]'
                     }`}
                   >
-                    <div className="space-y-2 w-full">
-                      <ShellWireframe
-                        shellId={shell.id}
-                        accent={activeSurface.accentColor}
-                      />
-                      <div className="flex items-start justify-between gap-1.5">
-                        <span className="text-xs sm:text-sm font-bold text-[#121619] leading-snug">
-                          {shell.labelAr}
-                        </span>
-                        {selected && <Check className="w-4 h-4 text-[#0E7C5B] shrink-0 mt-0.5" />}
+                    <div className={`flex items-center gap-2.5 min-w-0 ${visible ? '' : 'opacity-65'}`}>
+                      <span className="w-6 h-6 rounded-lg bg-white border border-[#E2DFD7] text-[11px] font-extrabold text-[#121619] flex items-center justify-center shrink-0 font-mono-num">
+                        {index + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs sm:text-sm font-bold text-[#121619] truncate">
+                          {meta?.labelAr || secId}
+                        </div>
+                        <div className="text-[11px] text-[#6B7280] truncate">
+                          {meta?.summaryAr}
+                        </div>
                       </div>
-                      <p className="text-[11px] text-[#4B5563] leading-relaxed">
-                        {shell.descriptionAr}
-                      </p>
                     </div>
-                    <div className="pt-2 border-t border-[#E2DFD7]/70 text-[11px] font-semibold text-[#0E7C5B]">
-                      الأنسب لـ: {shell.bestForAr}
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        data-testid={`section-move-up-${secId}`}
+                        disabled={index === 0}
+                        onClick={() => handleMoveSection(secId, 'up')}
+                        aria-label={`رفع قسم ${meta?.labelAr || secId}`}
+                        title="تحريك لأعلى"
+                        className="w-8 h-8 rounded-lg border border-[#D1CEC5] bg-white hover:bg-[#ECFDF5] hover:border-[#0E7C5B] text-[#121619] inline-flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`section-move-down-${secId}`}
+                        disabled={index === sectionOrder.length - 1}
+                        onClick={() => handleMoveSection(secId, 'down')}
+                        aria-label={`خفض قسم ${meta?.labelAr || secId}`}
+                        title="تحريك لأسفل"
+                        className="w-8 h-8 rounded-lg border border-[#D1CEC5] bg-white hover:bg-[#ECFDF5] hover:border-[#0E7C5B] text-[#121619] inline-flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`section-toggle-${secId}`}
+                        onClick={() => handleToggleSection(secId)}
+                        className={`h-8 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer border transition-colors ${
+                          visible
+                            ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
+                            : 'bg-white text-[#4B5563] border-[#D1CEC5] hover:text-[#121619]'
+                        }`}
+                      >
+                        {visible ? (
+                          <>
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>ظاهر</span>
+                          </>
+                        ) : (
+                          <>
+                            <EyeOff className="w-3.5 h-3.5" />
+                            <span>مخفي</span>
+                          </>
+                        )}
+                      </button>
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
           </div>
 
-          {/* Global Surface Theme & Card Style */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-7 bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4">
-              <div className="border-b border-[#E2DFD7] pb-3">
-                <h3 className="text-base font-bold text-[#121619] flex items-center gap-2">
-                  <Palette className="w-4 h-4 text-[#0E7C5B]" />
-                  <span>السمة اللونية الشاملة للمنصة (النهارية والليلية)</span>
-                </h3>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {PLATFORM_SURFACE_THEME_PRESETS.map((theme) => {
-                  const selected = activeSurface.id === theme.id;
-                  return (
+          {/* Right Column: Density, Grid Columns, Card Elements & Global Chrome */}
+          <div className="lg:col-span-5 space-y-4">
+            {/* Density & Columns */}
+            <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 space-y-4">
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#121619]">
+                  <Columns className="w-4 h-4 text-[#0E7C5B]" />
+                  <span>عدد الأعمدة وكثافة البطاقات</span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([2, 3, 4] as const).map((cols) => (
                     <button
-                      key={theme.id}
+                      key={cols}
                       type="button"
-                      data-platform-theme-option={theme.id}
-                      aria-pressed={selected}
-                      onClick={() =>
-                        onUpdateDraft({
-                          platformSurfaceTheme: theme.id as PlatformSurfaceThemeId,
-                        })
-                      }
-                      className={`text-right p-3.5 rounded-xl border transition-colors cursor-pointer space-y-2 ${
-                        selected
-                          ? 'border-[#0E7C5B] bg-[#F2FBF8] ring-1 ring-[#0E7C5B]'
-                          : 'border-[#E2DFD7] bg-[#FAF9F6] hover:border-[#0E7C5B]'
+                      data-testid={`studio-grid-cols-${cols}`}
+                      onClick={() => onUpdateDraft({ gridColumns: cols })}
+                      className={`h-9 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                        gridColumns === cols
+                          ? 'bg-[#121619] text-white border-[#121619]'
+                          : 'bg-[#FAF9F6] text-[#4B5563] border-[#E2DFD7] hover:text-[#121619]'
                       }`}
                     >
-                      <div
-                        className="h-8 rounded-lg border flex items-center justify-between px-2.5"
-                        style={{
-                          backgroundColor: theme.canvasBg,
-                          borderColor: theme.borderColor,
-                        }}
-                      >
-                        <span
-                          className="text-[11px] font-bold"
-                          style={{ color: theme.textColor }}
-                        >
-                          {theme.isDark ? 'ليلي فاخر' : 'نهاري نقي'}
-                        </span>
-                        <div className="flex items-center gap-1">
-                          <span
-                            className="w-4 h-4 rounded"
-                            style={{ backgroundColor: theme.surfaceBg, border: `1px solid ${theme.borderColor}` }}
-                          />
-                          <span
-                            className="w-4 h-4 rounded"
-                            style={{ backgroundColor: theme.accentColor }}
-                          />
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-[#121619]">
-                          {theme.labelAr}
-                        </span>
-                        {selected && <Check className="w-3.5 h-3.5 text-[#0E7C5B] shrink-0" />}
-                      </div>
-                      <p className="text-[11px] text-[#4B5563] leading-relaxed">
-                        {theme.subtitleAr}
-                      </p>
+                      {cols} في الصف
                     </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="lg:col-span-5 space-y-6">
-              {/* Card Geometry */}
-              <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-3.5">
-                <div className="border-b border-[#E2DFD7] pb-2.5">
-                  <h3 className="text-sm font-bold text-[#121619]">
-                    هندسة البطاقات والحواف
-                  </h3>
+                  ))}
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {PLATFORM_CARD_STYLE_PRESETS.map((cardOpt) => {
-                    const selected = activeCardStyle.id === cardOpt.id;
-                    return (
-                      <button
-                        key={cardOpt.id}
-                        type="button"
-                        data-card-style-option={cardOpt.id}
-                        aria-pressed={selected}
-                        onClick={() =>
-                          onUpdateDraft({
-                            platformCardStyle: cardOpt.id as PlatformCardStyleId,
-                          })
-                        }
-                        className={`text-right p-3 rounded-xl border transition-colors cursor-pointer space-y-1 ${
-                          selected
-                            ? 'border-[#0E7C5B] bg-[#F2FBF8] ring-1 ring-[#0E7C5B]'
-                            : 'border-[#E2DFD7] bg-[#FAF9F6] hover:border-[#0E7C5B]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-bold text-[#121619]">
-                            {cardOpt.labelAr}
-                          </span>
-                          {selected && <Check className="w-3.5 h-3.5 text-[#0E7C5B]" />}
-                        </div>
-                        <p className="text-[11px] text-[#4B5563] leading-snug">
-                          {cardOpt.descriptionAr}
-                        </p>
-                      </button>
-                    );
-                  })}
+
+                <div className="grid grid-cols-3 gap-1.5 pt-1">
+                  {(
+                    [
+                      ['compact', 'مضغوط وسريع'],
+                      ['balanced', 'متوازن'],
+                      ['comfortable', 'واسع ومريح'],
+                    ] as [UiDensityMode, string][]
+                  ).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      data-testid={`studio-density-${mode}`}
+                      onClick={() => onUpdateDraft({ uiDensity: mode })}
+                      className={`h-9 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                        density === mode
+                          ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
+                          : 'bg-[#FAF9F6] text-[#4B5563] border-[#E2DFD7] hover:text-[#121619]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              {/* Admin Dashboard Workspace Mode */}
-              <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-3.5">
-                <div className="border-b border-[#E2DFD7] pb-2.5">
-                  <h3 className="text-sm font-bold text-[#121619]">
-                    تخطيط لوحة التحكم الإدارية
-                  </h3>
-                </div>
-                <div className="grid grid-cols-1 gap-2.5">
-                  {ADMIN_WORKSPACE_MODE_PRESETS.map((modeOpt) => {
-                    const selected = activeAdminMode.id === modeOpt.id;
+              {/* Card Element Visibility Checkboxes */}
+              <div className="space-y-2 pt-3 border-t border-[#F0EAE0]">
+                <h4 className="text-xs font-extrabold text-[#121619]">
+                  عناصر البطاقات الظاهرة للزوار
+                </h4>
+                <div className="grid grid-cols-1 gap-1.5">
+                  {CARD_ELEMENT_OPTIONS.map((opt) => {
+                    const checked = Boolean(cardElements[opt.key]);
                     return (
-                      <button
-                        key={modeOpt.id}
-                        type="button"
-                        data-admin-mode-option={modeOpt.id}
-                        aria-pressed={selected}
-                        onClick={() =>
-                          onUpdateDraft({
-                            adminWorkspaceMode: modeOpt.id as AdminWorkspaceModeId,
-                          })
-                        }
-                        className={`text-right p-3 rounded-xl border transition-colors cursor-pointer space-y-1 ${
-                          selected
-                            ? 'border-[#0E7C5B] bg-[#F2FBF8] ring-1 ring-[#0E7C5B]'
-                            : 'border-[#E2DFD7] bg-[#FAF9F6] hover:border-[#0E7C5B]'
-                        }`}
+                      <label
+                        key={opt.key}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] cursor-pointer"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-[#121619]">
-                            {modeOpt.labelAr}
-                          </span>
-                          {selected && <Check className="w-3.5 h-3.5 text-[#0E7C5B]" />}
-                        </div>
-                        <p className="text-[11px] text-[#4B5563]">
-                          {modeOpt.descriptionAr}
-                        </p>
-                      </button>
+                        <span className="text-xs font-semibold text-[#121619]">
+                          {opt.labelAr}
+                        </span>
+                        <input
+                          type="checkbox"
+                          data-testid={`studio-card-el-${opt.key}`}
+                          checked={checked}
+                          onChange={() => handleToggleCardElement(opt.key)}
+                          className="w-4 h-4 accent-[#0E7C5B] cursor-pointer"
+                        />
+                      </label>
                     );
                   })}
                 </div>
               </div>
             </div>
-          </div>
 
-          {/* Default Zoom, Display Fit & Bottom Nav Configuration */}
-          <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4">
-            <div className="border-b border-[#E2DFD7] pb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-base font-bold text-[#121619] flex items-center gap-2">
-                  <Maximize2 className="w-4 h-4 text-[#0E7C5B]" />
-                  <span>المقياس الافتراضي للنوافذ، ملائمة العرض، والشريط السفلي</span>
-                </h3>
-                <p className="text-xs text-[#4B5563] mt-0.5">
-                  تُطبق كإعداد افتراضي لجميع المستخدمين الجدد مع إمكانية تخصيص كل مستخدم لها من القائمة الجانبية
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-              {/* Default Zoom Scale */}
-              <div className="space-y-2">
-                <div className="text-xs font-bold text-[#121619]">
-                  نسبة التكبير الافتراضية ({clampZoomPercent(draft.defaultZoomPercent, 100)}%)
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {VALID_ZOOM_PERCENTS.map((pct) => {
-                    const selected =
-                      clampZoomPercent(draft.defaultZoomPercent, 100) === pct;
-                    return (
-                      <button
-                        key={pct}
-                        type="button"
-                        onClick={() =>
-                          onUpdateDraft({
-                            defaultZoomPercent: pct as UiZoomPercent,
-                          })
-                        }
-                        className={`px-3 py-1.5 rounded-lg border text-xs font-mono-num font-semibold cursor-pointer transition-colors ${
-                          selected
-                            ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
-                            : 'bg-[#FAF9F6] text-[#121619] border-[#E2DFD7] hover:border-[#0E7C5B]'
-                        }`}
-                      >
-                        {pct}%
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Default Display Fit */}
-              <div className="space-y-2">
-                <div className="text-xs font-bold text-[#121619]">
-                  وضع ملائمة العرض الافتراضي
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {DISPLAY_FIT_PRESETS.map((preset) => {
-                    const currentFit = sanitizeDisplayFitMode(
-                      draft.defaultDisplayFit,
-                      'auto_fit'
-                    );
-                    const selected = currentFit === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() =>
-                          onUpdateDraft({
-                            defaultDisplayFit: preset.id as DisplayFitModeId,
-                          })
-                        }
-                        className={`px-2.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
-                          selected
-                            ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
-                            : 'bg-[#FAF9F6] text-[#121619] border-[#E2DFD7] hover:border-[#0E7C5B]'
-                        }`}
-                      >
-                        {preset.shortAr}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Default Bottom Nav Toggle & Elements */}
-              <div className="space-y-2.5">
-                <label className="flex items-center justify-between p-2.5 bg-[#FAF9F6] border border-[#E2DFD7] rounded-xl cursor-pointer">
-                  <span className="text-xs font-bold text-[#121619]">
-                    تفعيل الشريط السفلي افتراضياً
-                  </span>
+            {/* Global Chrome & Bottom Nav Controls */}
+            <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 space-y-3">
+              <h4 className="text-xs font-extrabold text-[#121619]">
+                عناصر التصفح العامة والشريط السفلي
+              </h4>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] cursor-pointer text-xs font-semibold">
+                  <span>إظهار الفوتر</span>
+                  <input
+                    type="checkbox"
+                    checked={draft.showFooter !== false}
+                    onChange={(e) =>
+                      onUpdateDraft({ showFooter: e.target.checked })
+                    }
+                    className="w-4 h-4 accent-[#0E7C5B]"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] cursor-pointer text-xs font-semibold">
+                  <span>تبديل الزوار للعرض</span>
+                  <input
+                    type="checkbox"
+                    checked={draft.allowVisitorLayoutSwitch !== false}
+                    onChange={(e) =>
+                      onUpdateDraft({
+                        allowVisitorLayoutSwitch: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 accent-[#0E7C5B]"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] cursor-pointer text-xs font-semibold">
+                  <span>التنبيه العلوي</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(draft.announcementEnabled)}
+                    onChange={(e) =>
+                      onUpdateDraft({ announcementEnabled: e.target.checked })
+                    }
+                    className="w-4 h-4 accent-[#0E7C5B]"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] cursor-pointer text-xs font-semibold">
+                  <span>الشريط السفلي للجوال</span>
                   <input
                     type="checkbox"
                     checked={draft.defaultBottomNavEnabled !== false}
@@ -1005,538 +793,358 @@ export const MarketplaceLayoutStudio: React.FC<MarketplaceLayoutStudioProps> = (
                     className="w-4 h-4 accent-[#0E7C5B]"
                   />
                 </label>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {BOTTOM_NAV_ITEM_CATALOG.map((item) => {
-                    const activeItems = sanitizeBottomNavItems(
-                      draft.defaultBottomNavItems,
-                      DEFAULT_BOTTOM_NAV_ITEMS
-                    );
-                    const checked = activeItems.includes(item.id);
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          const next = checked
-                            ? activeItems.filter((x) => x !== item.id)
-                            : DEFAULT_BOTTOM_NAV_ITEMS.filter(
-                                (x) => x === item.id || activeItems.includes(x)
-                              );
-                          onUpdateDraft({
-                            defaultBottomNavItems: next as BottomNavItemId[],
-                          });
-                        }}
-                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
-                          checked
-                            ? 'bg-[#ECFDF5] border-[#0E7C5B] text-[#065F46]'
-                            : 'bg-[#FAF9F6] border-[#E2DFD7] text-[#6B7280]'
-                        }`}
-                      >
-                        {item.labelAr} {checked ? '✓' : ''}
-                      </button>
-                    );
-                  })}
-                </div>
               </div>
+
+              {draft.defaultBottomNavEnabled !== false && (
+                <div className="pt-2 border-t border-[#F0EAE0] space-y-1.5">
+                  <div className="text-[11px] font-bold text-[#6B7280]">
+                    أزرار الشريط السفلي المفعّلة (بحد أدنى زرين)
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {BOTTOM_NAV_ITEM_CATALOG.map((nav) => {
+                      const active = currentBottomItems.includes(nav.id);
+                      return (
+                        <button
+                          key={nav.id}
+                          type="button"
+                          onClick={() => handleToggleBottomItem(nav.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                            active
+                              ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
+                              : 'bg-[#FAF9F6] text-[#4B5563] border-[#E2DFD7]'
+                          }`}
+                        >
+                          {nav.labelAr}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* Storefront Quick 1-Click Combos + 5 Display Styles + 5 Hero Palettes + Stores & Catalog Layouts */}
-      {showStorefrontSection && (
-        <div className="space-y-6">
-          {/* Quick 1-Click Combos */}
-          <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD7] pb-3">
-              <div>
-                <h3 className="text-base font-bold text-[#121619] flex items-center gap-2">
-                  <Zap className="w-4 h-4 text-[#0E7C5B]" />
-                  <span>قوالب وتجهيزات جاهزة بضغطة واحدة للسوق العام</span>
-                </h3>
-                <p className="text-xs text-[#4B5563] mt-0.5">
-                  اختر تركيبة متكاملة تجمع هيكل العرض والألوان وطريقة عرض المتاجر والمنتجات معاً
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {MARKETPLACE_COMBO_PRESETS.map((combo) => {
-                const isMatched =
-                  activeStyle.id === combo.displayStyle &&
-                  activePalette.id === combo.colorPalette &&
-                  activeStoresLayout.id === combo.storesLayout &&
-                  activeCatalogLayout.id === combo.catalogLayout;
-                return (
-                  <button
-                    key={combo.id}
-                    type="button"
-                    data-combo-id={combo.id}
-                    onClick={() => applyCombo(combo.id)}
-                    className={`text-right p-4 rounded-xl border transition-colors cursor-pointer flex flex-col justify-between gap-2.5 ${
-                      isMatched
-                        ? 'border-[#0E7C5B] bg-[#ECFDF5]/60 ring-1 ring-[#0E7C5B]'
-                        : 'border-[#E2DFD7] bg-[#FAF9F6] hover:border-[#0E7C5B]'
-                    }`}
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-bold text-[#121619]">
-                          {combo.titleAr}
-                        </span>
-                        {isMatched && (
-                          <Check className="w-4 h-4 text-[#0E7C5B] shrink-0" />
-                        )}
-                      </div>
-                      <p className="text-xs text-[#4B5563] leading-relaxed">
-                        {combo.subtitleAr}
-                      </p>
-                    </div>
-                    <div className="text-[11px] text-[#0E7C5B] font-semibold">
-                      {resolveStorefrontDisplayStyle(combo.displayStyle).shortAr} ·{' '}
-                      {resolveStoresSectionLayout(combo.storesLayout).shortAr} ·{' '}
-                      {resolveStoreLayout(combo.catalogLayout).shortAr}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 5 Display Architecture Styles */}
-          <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4">
-            <div className="border-b border-[#E2DFD7] pb-3">
-              <h3 className="text-base font-bold text-[#121619] flex items-center gap-2">
-                <Layers className="w-4 h-4 text-[#0E7C5B]" />
-                <span>1. هيكل وطريقة عرض السوق العام (5 أنماط متميزة وعملية)</span>
+      {/* TAB 3: Per-Section View Layouts & Quick Inline Copy */}
+      {activeTab === 'sections_copy' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Section View Modes Matrix */}
+          <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-3.5">
+            <div className="flex items-center gap-2 border-b border-[#F0EAE0] pb-2.5">
+              <LayoutGrid className="w-4 h-4 text-[#0E7C5B]" />
+              <h3 className="text-sm font-extrabold text-[#121619]">
+                تخطيطات الأقسام والشاشات الافتراضية
               </h3>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {STOREFRONT_STYLE_PRESETS.map((preset) => {
-                const selected = activeStyle.id === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    data-storefront-style={preset.id}
-                    aria-pressed={selected}
-                    onClick={() =>
-                      onUpdateDraft({ storefrontDisplayStyle: preset.id })
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-[#4B5563]">
+                  تصميم الواجهة الرئيسية
+                </span>
+                <select
+                  value={stylePreset.id}
+                  onChange={(e) =>
+                    onUpdateDraft({
+                      storefrontDisplayStyle: e.target
+                        .value as SiteContentConfig['storefrontDisplayStyle'],
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
+                >
+                  {STOREFRONT_STYLE_PRESETS.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.labelAr}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-[#4B5563]">
+                  عرض شبكة المتاجر المعتمدة
+                </span>
+                <select
+                  value={storesLayout.id}
+                  onChange={(e) =>
+                    onUpdateDraft({
+                      storesSectionLayout: e.target
+                        .value as SiteContentConfig['storesSectionLayout'],
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
+                >
+                  {STORES_SECTION_LAYOUT_PRESETS.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.labelAr}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-[#4B5563]">
+                  عرض كتالوج المنتجات
+                </span>
+                <select
+                  value={catalogLayout.id}
+                  onChange={(e) =>
+                    onUpdateDraft({
+                      defaultCatalogLayout: e.target
+                        .value as SiteContentConfig['defaultCatalogLayout'],
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
+                >
+                  {STORE_LAYOUT_PRESETS.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.labelAr}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-[#4B5563]">
+                  طريقة عرض سوق الحراج
+                </span>
+                <select
+                  data-testid="studio-haraj-layout-select"
+                  value={harajMode.id}
+                  onChange={(e) =>
+                    onUpdateDraft({
+                      harajLayoutMode: e.target
+                        .value as SiteContentConfig['harajLayoutMode'],
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
+                >
+                  {HARAJ_LAYOUT_PRESETS.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.labelAr}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-[#4B5563]">
+                  طريقة عرض بوابة العقارات
+                </span>
+                <select
+                  data-testid="studio-realestate-layout-select"
+                  value={realEstateMode.id}
+                  onChange={(e) =>
+                    onUpdateDraft({
+                      realEstateLayoutMode: e.target
+                        .value as SiteContentConfig['realEstateLayoutMode'],
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
+                >
+                  {REAL_ESTATE_LAYOUT_PRESETS.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.labelAr}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-[#4B5563]">
+                  طريقة عرض النقل المباشر
+                </span>
+                <select
+                  value={transportMode.id}
+                  onChange={(e) =>
+                    onUpdateDraft({
+                      transportLayoutMode: e.target
+                        .value as SiteContentConfig['transportLayoutMode'],
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
+                >
+                  {TRANSPORT_LAYOUT_PRESETS.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.labelAr}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-[#4B5563]">
+                  نمط لوحة الإدارة
+                </span>
+                <select
+                  value={adminWorkspace.id}
+                  onChange={(e) =>
+                    onUpdateDraft({
+                      adminWorkspaceMode: e.target
+                        .value as SiteContentConfig['adminWorkspaceMode'],
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
+                >
+                  {ADMIN_WORKSPACE_MODE_PRESETS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.labelAr}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-bold text-[#4B5563]">
+                    ملاءمة الشاشة
+                  </span>
+                  <select
+                    value={draft.defaultDisplayFit || 'auto_fit'}
+                    onChange={(e) =>
+                      onUpdateDraft({
+                        defaultDisplayFit: e.target
+                          .value as SiteContentConfig['defaultDisplayFit'],
+                      })
                     }
-                    className={`text-right p-4 rounded-xl border transition-colors cursor-pointer flex flex-col justify-between gap-3 ${
-                      selected
-                        ? 'border-[#0E7C5B] bg-[#F2FBF8] ring-1 ring-[#0E7C5B]'
-                        : 'border-[#E2DFD7] bg-white hover:border-[#0E7C5B]'
-                    }`}
+                    className="w-full h-10 px-2.5 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
                   >
-                    <div className="space-y-2.5 w-full">
-                      <StyleWireframe
-                        styleId={preset.id}
-                        accentColor={activePalette.ctaBg}
-                      />
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-bold text-[#121619]">
-                          {preset.labelAr}
-                        </span>
-                        {selected && (
-                          <Check className="w-4 h-4 text-[#0E7C5B] shrink-0" />
-                        )}
-                      </div>
-                      <p className="text-xs text-[#4B5563] leading-relaxed">
-                        {preset.descriptionAr}
-                      </p>
-                    </div>
-                    <div className="text-[11px] font-semibold text-[#0E7C5B] pt-2 border-t border-[#E2DFD7] w-full">
-                      مناسب لـ: {preset.bestForAr}
-                    </div>
-                  </button>
-                );
-              })}
+                    {DISPLAY_FIT_PRESETS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.labelAr}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-bold text-[#4B5563]">
+                    التكبير الافتراضي
+                  </span>
+                  <select
+                    value={draft.defaultZoomPercent || 100}
+                    onChange={(e) =>
+                      onUpdateDraft({
+                        defaultZoomPercent: Number(
+                          e.target.value
+                        ) as UiZoomPercent,
+                      })
+                    }
+                    className="w-full h-10 px-2.5 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
+                  >
+                    {VALID_ZOOM_PERCENTS.map((z) => (
+                      <option key={z} value={z}>
+                        {z}%
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
             </div>
           </div>
 
-          {/* 5 Color Palettes */}
-          <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4">
-            <div className="border-b border-[#E2DFD7] pb-3">
-              <h3 className="text-base font-bold text-[#121619] flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#0E7C5B]" />
-                <span>2. سمة وألوان واجهة السوق العام (5 لوحات لونية متوازنة)</span>
+          {/* Inline Copy & Announcement Quick Editor */}
+          <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-3.5">
+            <div className="flex items-center gap-2 border-b border-[#F0EAE0] pb-2.5">
+              <Type className="w-4 h-4 text-[#0E7C5B]" />
+              <h3 className="text-sm font-extrabold text-[#121619]">
+                تعديل سريع لعناوين ونصوص الواجهات
               </h3>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              {STOREFRONT_PALETTE_PRESETS.map((pal) => {
-                const selected = activePalette.id === pal.id;
-                return (
-                  <button
-                    key={pal.id}
-                    type="button"
-                    data-storefront-palette={pal.id}
-                    aria-pressed={selected}
-                    onClick={() =>
-                      onUpdateDraft({ storefrontColorPalette: pal.id })
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-bold text-[#4B5563]">
+                    اسم المنصة في الترويسة
+                  </span>
+                  <input
+                    type="text"
+                    value={draft.siteName || ''}
+                    onChange={(e) =>
+                      onUpdateDraft({ siteName: e.target.value })
                     }
-                    className={`text-right p-3.5 rounded-xl border transition-colors cursor-pointer flex flex-col justify-between gap-3 ${
-                      selected
-                        ? 'border-[#0E7C5B] bg-[#F2FBF8] ring-1 ring-[#0E7C5B]'
-                        : 'border-[#E2DFD7] bg-white hover:border-[#0E7C5B]'
-                    }`}
-                  >
-                    <div className="space-y-2 w-full">
-                      <div
-                        className="h-10 rounded-lg border flex items-center justify-between px-2.5"
-                        style={{
-                          backgroundColor: pal.heroBg,
-                          borderColor: pal.borderColor,
-                        }}
-                      >
-                        <span
-                          className="text-[11px] font-bold"
-                          style={{ color: pal.heroText }}
-                        >
-                          كنز اليمن
-                        </span>
-                        <span
-                          className="w-5 h-5 rounded"
-                          style={{ backgroundColor: pal.ctaBg }}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-bold text-[#121619]">
-                          {pal.labelAr}
-                        </span>
-                        {selected && (
-                          <Check className="w-3.5 h-3.5 text-[#0E7C5B] shrink-0" />
-                        )}
-                      </div>
-                      <p className="text-[11px] text-[#4B5563] leading-relaxed">
-                        {pal.subtitleAr}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+                    className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
+                  />
+                </label>
 
-          {/* Stores Layout + Default Catalog Layout + Toggles */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4">
-              <div className="border-b border-[#E2DFD7] pb-3">
-                <h3 className="text-base font-bold text-[#121619] flex items-center gap-2">
-                  <Store className="w-4 h-4 text-[#0E7C5B]" />
-                  <span>3. طريقة عرض قائمة المتاجر وأصحاب المهن</span>
-                </h3>
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-bold text-[#4B5563]">
+                    زر البدء الرئيسي (CTA)
+                  </span>
+                  <input
+                    type="text"
+                    value={draft.storefrontPrimaryCta || ''}
+                    onChange={(e) =>
+                      onUpdateDraft({ storefrontPrimaryCta: e.target.value })
+                    }
+                    className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
+                  />
+                </label>
               </div>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-[#4B5563]">
+                  العنوان الرئيسي لواجهة المتجر (الهيرو)
+                </span>
+                <input
+                  type="text"
+                  data-testid="studio-headline-input"
+                  value={draft.storefrontHeadline || ''}
+                  onChange={(e) =>
+                    onUpdateDraft({ storefrontHeadline: e.target.value })
+                  }
+                  className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold text-[#121619]"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-[#4B5563]">
+                  نص الشريط الإعلاني العلوي
+                </span>
+                <input
+                  type="text"
+                  value={draft.announcementText || ''}
+                  onChange={(e) =>
+                    onUpdateDraft({ announcementText: e.target.value })
+                  }
+                  placeholder="مثال: شحن سريع خلال 24 ساعة لجميع المحافظات..."
+                  className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-medium text-[#121619]"
+                />
+              </label>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {STORES_SECTION_LAYOUT_PRESETS.map((layout) => {
-                  const selected = activeStoresLayout.id === layout.id;
-                  const IconComp =
-                    layout.id === 'grid_4'
-                      ? LayoutGrid
-                      : layout.id === 'grid_2_wide'
-                        ? Columns2
-                        : layout.id === 'horizontal_strips'
-                          ? LayoutList
-                          : PanelRight;
-                  return (
-                    <button
-                      key={layout.id}
-                      type="button"
-                      data-stores-layout={layout.id}
-                      aria-pressed={selected}
-                      onClick={() =>
-                        onUpdateDraft({
-                          storesSectionLayout: layout.id as StoresSectionLayoutId,
-                        })
-                      }
-                      className={`text-right p-3.5 rounded-xl border transition-colors cursor-pointer space-y-1.5 ${
-                        selected
-                          ? 'border-[#0E7C5B] bg-[#F2FBF8] ring-1 ring-[#0E7C5B]'
-                          : 'border-[#E2DFD7] bg-[#FAF9F6] hover:border-[#0E7C5B]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#121619]">
-                          <IconComp className="w-4 h-4 text-[#0E7C5B]" />
-                          <span>{layout.labelAr}</span>
-                        </span>
-                        {selected && <Check className="w-3.5 h-3.5 text-[#0E7C5B]" />}
-                      </div>
-                      <p className="text-[11px] text-[#4B5563] leading-relaxed">
-                        {layout.descriptionAr}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4">
-              <div className="border-b border-[#E2DFD7] pb-3">
-                <h3 className="text-base font-bold text-[#121619] flex items-center gap-2">
-                  <LayoutGrid className="w-4 h-4 text-[#0E7C5B]" />
-                  <span>4. نمط عرض المنتجات الافتراضي وخيارات التحكم</span>
-                </h3>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {STORE_LAYOUT_PRESETS.map((preset) => {
-                  const selected = activeCatalogLayout.id === preset.id;
-                  const IconComp =
-                    preset.id === 'grid_cards'
-                      ? LayoutGrid
-                      : preset.id === 'editorial_showcase'
-                        ? Sparkles
-                        : preset.id === 'compact_menu'
-                          ? List
-                          : preset.id === 'visual_catalog'
-                            ? Maximize2
-                            : Table2;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      data-default-catalog-layout={preset.id}
-                      aria-pressed={selected}
-                      onClick={() =>
-                        onUpdateDraft({
-                          defaultCatalogLayout: preset.id as StoreDisplayLayoutId,
-                        })
-                      }
-                      className={`text-right p-3 rounded-xl border transition-colors cursor-pointer space-y-1 ${
-                        selected
-                          ? 'border-[#0E7C5B] bg-[#F2FBF8] ring-1 ring-[#0E7C5B]'
-                          : 'border-[#E2DFD7] bg-[#FAF9F6] hover:border-[#0E7C5B]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#121619]">
-                          <IconComp className="w-3.5 h-3.5 text-[#0E7C5B]" />
-                          <span>{preset.labelAr}</span>
-                        </span>
-                        {selected && <Check className="w-3.5 h-3.5 text-[#0E7C5B]" />}
-                      </div>
-                      <p className="text-[11px] text-[#4B5563] line-clamp-1">
-                        {preset.bestForAr}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="pt-3 border-t border-[#E2DFD7] space-y-2.5">
-                <label className="flex items-center justify-between p-3 bg-[#F7F6F2] rounded-xl cursor-pointer">
-                  <div>
-                    <div className="text-xs font-bold text-[#121619]">
-                      إظهار القسم الترحيبي العلوي (Hero)
-                    </div>
-                    <div className="text-[11px] text-[#4B5563]">
-                      إخفاؤه يبدأ السوق العام مباشرة بشريط البحث والمتاجر
-                    </div>
-                  </div>
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-bold text-[#4B5563]">
+                    عنوان بوابة الحراج
+                  </span>
                   <input
-                    type="checkbox"
-                    checked={showHero}
+                    type="text"
+                    value={draft.harajTitle || ''}
                     onChange={(e) =>
-                      onUpdateDraft({ showHeroSection: e.target.checked })
+                      onUpdateDraft({ harajTitle: e.target.value })
                     }
-                    className="w-4 h-4 accent-[#0E7C5B]"
+                    className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-medium text-[#121619]"
                   />
                 </label>
 
-                <label className="flex items-center justify-between p-3 bg-[#F7F6F2] rounded-xl cursor-pointer">
-                  <div>
-                    <div className="text-xs font-bold text-[#121619]">
-                      إظهار شريط الأقسام الرئيسية والفرعية
-                    </div>
-                    <div className="text-[11px] text-[#4B5563]">
-                      يظهر شريط التصفية حسب التصنيفات في السوق العام
-                    </div>
-                  </div>
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-bold text-[#4B5563]">
+                    عنوان بوابة العقارات
+                  </span>
                   <input
-                    type="checkbox"
-                    checked={showCats}
+                    type="text"
+                    value={draft.realEstateTitle || ''}
                     onChange={(e) =>
-                      onUpdateDraft({ showCategoryBar: e.target.checked })
+                      onUpdateDraft({ realEstateTitle: e.target.value })
                     }
-                    className="w-4 h-4 accent-[#0E7C5B]"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between p-3 bg-[#F7F6F2] rounded-xl cursor-pointer">
-                  <div>
-                    <div className="text-xs font-bold text-[#121619]">
-                      السماح للزائر بتبديل طريقة عرض الواجهات مؤقتاً
-                    </div>
-                    <div className="text-[11px] text-[#4B5563]">
-                      يعرض أزرار تبديل النمط للعميل فوق السوق العام والحراج والعقارات
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={allowSwitch}
-                    onChange={(e) =>
-                      onUpdateDraft({ allowVisitorLayoutSwitch: e.target.checked })
-                    }
-                    className="w-4 h-4 accent-[#0E7C5B]"
+                    className="w-full h-10 px-3 rounded-xl border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-medium text-[#121619]"
                   />
                 </label>
               </div>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Specialized Section Layouts: Haraj, Real Estate, Transport */}
-      {showOtherSections && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Haraj Layout Modes */}
-          <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-3.5">
-            <div className="border-b border-[#E2DFD7] pb-2.5">
-              <h3 className="text-sm font-bold text-[#121619] flex items-center gap-2">
-                <Tag className="w-4 h-4 text-[#0E7C5B]" />
-                <span>أسلوب عرض سوق الحراج</span>
-              </h3>
-            </div>
-            <div className="space-y-2.5">
-              {HARAJ_LAYOUT_PRESETS.map((opt) => {
-                const selected = activeHarajLayout.id === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-haraj-layout-option={opt.id}
-                    aria-pressed={selected}
-                    onClick={() =>
-                      onUpdateDraft({ harajLayoutMode: opt.id as HarajLayoutModeId })
-                    }
-                    className={`w-full text-right p-3 rounded-xl border transition-colors cursor-pointer space-y-1 ${
-                      selected
-                        ? 'border-[#0E7C5B] bg-[#F2FBF8] ring-1 ring-[#0E7C5B]'
-                        : 'border-[#E2DFD7] bg-[#FAF9F6] hover:border-[#0E7C5B]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#121619]">
-                        {opt.labelAr}
-                      </span>
-                      {selected && <Check className="w-3.5 h-3.5 text-[#0E7C5B]" />}
-                    </div>
-                    <p className="text-[11px] text-[#4B5563]">{opt.descriptionAr}</p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Real Estate Layout Modes */}
-          <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-3.5">
-            <div className="border-b border-[#E2DFD7] pb-2.5">
-              <h3 className="text-sm font-bold text-[#121619] flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-[#0E7C5B]" />
-                <span>أسلوب عرض سوق العقارات</span>
-              </h3>
-            </div>
-            <div className="space-y-2.5">
-              {REAL_ESTATE_LAYOUT_PRESETS.map((opt) => {
-                const selected = activeRealEstateLayout.id === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-realestate-layout-option={opt.id}
-                    aria-pressed={selected}
-                    onClick={() =>
-                      onUpdateDraft({
-                        realEstateLayoutMode: opt.id as RealEstateLayoutModeId,
-                      })
-                    }
-                    className={`w-full text-right p-3 rounded-xl border transition-colors cursor-pointer space-y-1 ${
-                      selected
-                        ? 'border-[#0E7C5B] bg-[#F2FBF8] ring-1 ring-[#0E7C5B]'
-                        : 'border-[#E2DFD7] bg-[#FAF9F6] hover:border-[#0E7C5B]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#121619]">
-                        {opt.labelAr}
-                      </span>
-                      {selected && <Check className="w-3.5 h-3.5 text-[#0E7C5B]" />}
-                    </div>
-                    <p className="text-[11px] text-[#4B5563]">{opt.descriptionAr}</p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Direct Transport Layout Modes */}
-          <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-3.5">
-            <div className="border-b border-[#E2DFD7] pb-2.5">
-              <h3 className="text-sm font-bold text-[#121619] flex items-center gap-2">
-                <Truck className="w-4 h-4 text-[#0E7C5B]" />
-                <span>أسلوب عرض بوابة النقل المباشر</span>
-              </h3>
-            </div>
-            <div className="space-y-2.5">
-              {TRANSPORT_LAYOUT_PRESETS.map((opt) => {
-                const selected = activeTransportLayout.id === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-transport-layout-option={opt.id}
-                    aria-pressed={selected}
-                    onClick={() =>
-                      onUpdateDraft({
-                        transportLayoutMode: opt.id as TransportLayoutModeId,
-                      })
-                    }
-                    className={`w-full text-right p-3 rounded-xl border transition-colors cursor-pointer space-y-1 ${
-                      selected
-                        ? 'border-[#0E7C5B] bg-[#F2FBF8] ring-1 ring-[#0E7C5B]'
-                        : 'border-[#E2DFD7] bg-[#FAF9F6] hover:border-[#0E7C5B]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#121619]">
-                        {opt.labelAr}
-                      </span>
-                      {selected && <Check className="w-3.5 h-3.5 text-[#0E7C5B]" />}
-                    </div>
-                    <p className="text-[11px] text-[#4B5563]">{opt.descriptionAr}</p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {hasUnsavedChanges && (
-        <div className="sticky bottom-[76px] z-30 bg-[#121619] text-white border border-[#2D363F] rounded-2xl px-4 py-3 shadow-2xl flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs sm:text-sm font-medium">
-            لديك تعديلات غير منشورة (مثل: <strong className="text-[#D4A459]">{activeStoresLayout.labelAr}</strong> ·{' '}
-            <strong className="text-[#D4A459]">{activeCatalogLayout.shortAr}</strong>). اضغط لاعتمادها فوراً على المتجر العام.
-          </div>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() =>
-              void onPublishDraft(
-                draft,
-                `تم اعتماد ونشر هندسة الواجهات "${activeShell.shortAr}" وطريقة العرض "${activeStoresLayout.labelAr}" بنجاح.`
-              )
-            }
-            className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[40px] bg-[#0E7C5B] text-white text-xs sm:text-sm font-bold rounded-xl hover:bg-[#0B6449] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Save className="w-4 h-4" />
-            <span>{saving ? 'جاري النشر...' : 'اعتماد ونشر التعديلات الآن'}</span>
-          </button>
         </div>
       )}
     </div>

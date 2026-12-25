@@ -16,6 +16,17 @@ import {
   isRealEstateAdExpired,
   validateRealEstatePayload,
 } from '../src/utils/realEstateEngine';
+import {
+  calculateRealEstateSubscriptionExpiry,
+  countUserRealEstateAds,
+  getRealEstatePostingEligibility,
+} from '../src/utils/realEstateSubscriptionEngine';
+import {
+  calculateAdExpiryIso,
+  calculateRenewalExpiryIso,
+  computeAdPublishDecision,
+  resolveSectionAdFeeConfig,
+} from '../src/utils/adLifecycleEngine';
 import { hasPermission } from '../src/utils/permissions';
 import { isValidGeoCoordinate } from '../src/utils/authPersistence';
 import {
@@ -70,6 +81,115 @@ export function registerRealEstateRoutes(deps: RealEstateRouteDeps): void {
     appendAudit,
     dispatchNotification,
   } = deps;
+
+  // 0. Real Estate Subscription Status & Wallet Activation
+  app.get('/api/real-estate/subscription-status', (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    const dbUser = db.users.find((u) => u.id === actor.id) || actor;
+    const existingAdsCount = countUserRealEstateAds(dbUser.id, db.realEstateAds);
+    const isAdminBypass =
+      dbUser.role === 'admin' || hasPermission(dbUser, 'admin_dashboard');
+    const eligibility = getRealEstatePostingEligibility({
+      user: dbUser,
+      existingAdsCount,
+      config: db.config,
+      isAdminBypass,
+    });
+    res.json({ subscription: eligibility, walletBalance: dbUser.walletBalance });
+  });
+
+  app.post('/api/real-estate/subscription/activate', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+
+    await withDbLock(() => {
+      const dbUser = db.users.find((u) => u.id === actor.id);
+      if (!dbUser) {
+        res.status(404).json({ error: 'تعذر العثور على حساب المستخدم.' });
+        return;
+      }
+
+      const existingAdsCount = countUserRealEstateAds(dbUser.id, db.realEstateAds);
+      const isAdminBypass =
+        dbUser.role === 'admin' || hasPermission(dbUser, 'admin_dashboard');
+      const currentEligibility = getRealEstatePostingEligibility({
+        user: dbUser,
+        existingAdsCount,
+        config: db.config,
+        isAdminBypass,
+      });
+
+      const fee = currentEligibility.monthlyFeeYer;
+      const days = currentEligibility.durationDays;
+
+      if (fee > 0 && (dbUser.walletBalance || 0) < fee) {
+        res.status(400).json({
+          error: `رصيد محفظتك الحالي (${(dbUser.walletBalance || 0).toLocaleString('en-US')} ر.ي) غير كافٍ لتفعيل باقة العقارات (${fee.toLocaleString('en-US')} ر.ي). يرجى شحن المحفظة أولاً.`,
+          code: 'INSUFFICIENT_WALLET_BALANCE',
+          requiredAmount: fee,
+          currentBalance: dbUser.walletBalance || 0,
+        });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const nextExpiry = calculateRealEstateSubscriptionExpiry(
+        dbUser.realEstateSubscriptionExpiresAt,
+        days
+      );
+
+      if (fee > 0) {
+        dbUser.walletBalance = Math.max(
+          0,
+          Math.round((dbUser.walletBalance || 0) - fee)
+        );
+        db.transactions.unshift({
+          id: `tx-re-sub-${Date.now()}-${Math.floor(Math.random() * 900)}`,
+          actorUserId: dbUser.id,
+          fromUser: dbUser.name,
+          toUser: 'منصة كنز اليمن — اشتراكات العقارات',
+          walletProvider: 'jaib',
+          referenceCode: `RE-SUB-${Date.now().toString().slice(-6)}`,
+          amount: fee,
+          currencyCode: 'YER',
+          originalAmount: fee,
+          exchangeRateToYer: 1,
+          txType: 'order_commission',
+          status: 'verified',
+          note: `اشتراك نشر إعلانات العقارات (${days} يوماً)`,
+          createdAt: now,
+        });
+      }
+
+      dbUser.realEstateSubscriptionExpiresAt = nextExpiry;
+      dbUser.realEstateFreeAdConsumedAt = dbUser.realEstateFreeAdConsumedAt || now;
+
+      appendAudit(
+        dbUser.name,
+        dbUser.role,
+        `تفعيل اشتراك نشر إعلانات العقارات لمدة ${days} يوماً بمبلغ ${fee.toLocaleString('en-US')} ر.ي حتى ${nextExpiry.slice(0, 10)}`,
+        dbUser.id,
+        'info'
+      );
+
+      saveDb();
+
+      const updatedEligibility = getRealEstatePostingEligibility({
+        user: dbUser,
+        existingAdsCount,
+        config: db.config,
+        isAdminBypass,
+      });
+
+      res.json({
+        ok: true,
+        subscription: updatedEligibility,
+        walletBalance: dbUser.walletBalance,
+        message: `تم تفعيل باقة نشر إعلانات العقارات بنجاح لمدة ${days} يوماً.`,
+      });
+    });
+  });
 
   // 1. Create Real Estate Ad
   app.post('/api/real-estate', async (req, res) => {
@@ -179,61 +299,133 @@ export function registerRealEstateRoutes(deps: RealEstateRouteDeps): void {
         return;
       }
 
-      const refCheck = validateRealTransferReference(body.feePaymentReference);
-      if (!refCheck.ok) {
-        res.status(400).json({ error: refCheck.error });
-        return;
-      }
-      const feeRef = refCheck.reference;
+      const dbUser = db.users.find((u) => u.id === actor.id) || actor;
+      const existingAdsCount = countUserRealEstateAds(dbUser.id, db.realEstateAds);
+      const isAdmin =
+        dbUser.role === 'admin' || hasPermission(dbUser, 'admin_dashboard');
+      const feeConfig = resolveSectionAdFeeConfig('real_estate', db.config);
+      const decision = computeAdPublishDecision({
+        section: 'real_estate',
+        lifetimePublishedCount: dbUser.realEstatePublishedCount || 0,
+        existingAdsCount,
+        freeAdConsumedAt: dbUser.realEstateFreeAdConsumedAt,
+        feeConfig,
+        isAdminBypass: isAdmin,
+      });
+      const eligibility = getRealEstatePostingEligibility({
+        user: dbUser,
+        existingAdsCount,
+        config: db.config,
+        isAdminBypass: isAdmin,
+      });
 
-      if (
-        findDuplicateTransferReference({
-          reference: feeRef,
-          orders: db.orders,
-          transactions: db.transactions,
-          transportRequests: db.directTransportRequests,
-          realEstateAds: db.realEstateAds,
-        })
-      ) {
-        res.status(409).json({
-          error:
-            'رقم إشعار الحوالة مستخدم مسبقاً في عملية أخرى. يرجى إدخال رقم حوالة جديد لرسوم الإعلان.',
-        });
-        return;
-      }
+      const hasManualRef =
+        typeof body.feePaymentReference === 'string' &&
+        body.feePaymentReference.trim().length > 0 &&
+        body.feePaymentReference.trim() !== 'FREE-FIRST-AD' &&
+        !body.feePaymentReference.trim().startsWith('SUB-ACTIVE-') &&
+        !body.feePaymentReference.trim().startsWith('RE-WLT-');
 
-      const activeMethods = getActivePaymentMethods(
-        mergePaymentMethods(db.config.paymentMethods, db.config),
-        db.config
-      ).filter((m) => m.code !== 'cod');
-      const requestedWallet = body.feeWalletProvider || 'jaib';
-      const matchedMethod = activeMethods.find((m) => m.code === requestedWallet);
-      if (body.feeWalletProvider && !matchedMethod) {
-        res.status(400).json({
-          error: 'وسيلة الدفع المختارة معطلة مؤقتاً أو غير متاحة لدفع رسوم الإعلانات.',
-        });
-        return;
-      }
-      const wallet: WalletProvider =
-        (matchedMethod?.code as WalletProvider) ||
-        (activeMethods[0]?.code as WalletProvider) ||
-        'jaib';
-
-      const listingFee = Math.max(
-        0,
-        Math.round(db.config.realEstateListingFee ?? 3000)
-      );
-      const durationDays = Math.max(
-        1,
-        Math.min(365, Math.round(db.config.realEstateAdDurationDays ?? 30))
-      );
-
+      let feeRef = '';
+      let wallet: WalletProvider = (body.feeWalletProvider as WalletProvider) || 'jaib';
+      let listingFee = 0;
+      let usedManualTransfer = false;
       const now = new Date().toISOString();
+
+      if (isAdmin) {
+        feeRef = hasManualRef
+          ? body.feePaymentReference!.trim()
+          : `ADMIN-${Date.now().toString().slice(-6)}`;
+        listingFee = 0;
+      } else if (decision.isFirstFreeAd) {
+        feeRef = 'FREE-FIRST-AD';
+        listingFee = 0;
+      } else if (hasManualRef) {
+        // Backward-compatible manual remittance verification path
+        const refCheck = validateRealTransferReference(body.feePaymentReference);
+        if (!refCheck.ok) {
+          res.status(400).json({ error: refCheck.error });
+          return;
+        }
+        if (
+          findDuplicateTransferReference({
+            reference: refCheck.reference,
+            orders: db.orders,
+            transactions: db.transactions,
+            transportRequests: db.directTransportRequests,
+            realEstateAds: db.realEstateAds,
+          })
+        ) {
+          res.status(409).json({
+            error:
+              'رقم إشعار الحوالة مستخدم مسبقاً في عملية أخرى. يرجى إدخال رقم حوالة جديد لرسوم الإعلان.',
+          });
+          return;
+        }
+        const activeMethods = getActivePaymentMethods(
+          mergePaymentMethods(db.config.paymentMethods, db.config),
+          db.config
+        ).filter((m) => m.code !== 'cod');
+        const requestedWallet = body.feeWalletProvider || 'jaib';
+        const matchedMethod = activeMethods.find((m) => m.code === requestedWallet);
+        if (body.feeWalletProvider && !matchedMethod) {
+          res.status(400).json({
+            error: 'وسيلة الدفع المختارة معطلة مؤقتاً أو غير متاحة لدفع رسوم الإعلانات.',
+          });
+          return;
+        }
+        wallet =
+          (matchedMethod?.code as WalletProvider) ||
+          (activeMethods[0]?.code as WalletProvider) ||
+          'jaib';
+        feeRef = refCheck.reference;
+        listingFee = decision.feeYer;
+        usedManualTransfer = true;
+      } else if (decision.feeYer > 0) {
+        if ((dbUser.walletBalance || 0) < decision.feeYer) {
+          res.status(402).json({
+            error: `أول إعلان عقاري مجاني فقط. رسوم نشر هذا الإعلان ${decision.feeYer.toLocaleString('en-US')} ر.ي (مدة ${decision.durationDays} يوماً ويُحذف تلقائياً إن لم يُجدد). رصيد محفظتك الحالي: ${(dbUser.walletBalance || 0).toLocaleString('en-US')} ر.ي.`,
+            code: 'REAL_ESTATE_AD_FEE_REQUIRED',
+            requiredAmount: decision.feeYer,
+            currentBalance: dbUser.walletBalance || 0,
+            durationDays: decision.durationDays,
+            subscription: eligibility,
+          });
+          return;
+        }
+        feeRef = `RE-WLT-${Date.now().toString().slice(-6)}`;
+        listingFee = decision.feeYer;
+        dbUser.walletBalance = Math.max(
+          0,
+          Math.round((dbUser.walletBalance || 0) - listingFee)
+        );
+        db.transactions.unshift({
+          id: `tx-re-ad-${Date.now()}-${Math.floor(Math.random() * 900)}`,
+          actorUserId: dbUser.id,
+          fromUser: dbUser.name,
+          toUser: 'منصة كنز اليمن — رسوم إعلانات العقارات',
+          walletProvider: dbUser.preferredWallet || 'jaib',
+          referenceCode: feeRef,
+          amount: listingFee,
+          currencyCode: 'YER',
+          originalAmount: listingFee,
+          exchangeRateToYer: 1,
+          txType: 'order_commission',
+          status: 'verified',
+          note: `رسوم نشر إعلان عقاري: ${body.title!.trim().slice(0, 50)} (${decision.durationDays} يوماً)`,
+          createdAt: now,
+        });
+      } else {
+        feeRef = `RE-FREE-${Date.now().toString().slice(-6)}`;
+        listingFee = 0;
+      }
+
+      const durationDays = decision.durationDays;
       const trackingCode = `RE-${Math.floor(1000 + Math.random() * 9000)}`;
 
-      const isAdmin =
-        actor.role === 'admin' || hasPermission(actor, 'admin_dashboard');
-      const initialStatus = isAdmin ? 'active' : 'pending_payment_approval';
+      const requiresReview =
+        usedManualTransfer || (!isAdmin && safety.decision === 'review');
+      const initialStatus = requiresReview ? 'pending_payment_approval' : 'active';
 
       const newAd: RealEstateAd = {
         id: `re-${Date.now()}-${Math.floor(Math.random() * 900)}`,
@@ -298,11 +490,19 @@ export function registerRealEstateRoutes(deps: RealEstateRouteDeps): void {
         moderationFlags: safety.flags.length > 0 ? safety.flags : undefined,
         reportsCount: 0,
         verified: isAdmin,
-        approvedAt: isAdmin ? now : undefined,
-        approvedByName: isAdmin ? actor.name : undefined,
-        expiresAt: isAdmin
-          ? calculateRealEstateExpiration(now, durationDays)
-          : undefined,
+        approvedAt: initialStatus === 'active' ? now : undefined,
+        approvedByName:
+          initialStatus === 'active'
+            ? isAdmin
+              ? actor.name
+              : decision.isFirstFreeAd
+                ? 'نظام الإعلان المجاني الأول'
+                : 'تم سداد رسوم الإعلان'
+            : undefined,
+        expiresAt:
+          initialStatus === 'active'
+            ? calculateAdExpiryIso(durationDays, now)
+            : undefined,
         renewedCount: 0,
         viewsCount: 0,
         createdAt: now,
@@ -310,14 +510,34 @@ export function registerRealEstateRoutes(deps: RealEstateRouteDeps): void {
       };
 
       db.realEstateAds.unshift(newAd);
+
+      if (!isAdmin) {
+        const prevPublished = Math.max(
+          existingAdsCount,
+          typeof dbUser.realEstatePublishedCount === 'number'
+            ? dbUser.realEstatePublishedCount
+            : 0
+        );
+        dbUser.realEstatePublishedCount = prevPublished + 1;
+        if (decision.isFirstFreeAd && !dbUser.realEstateFreeAdConsumedAt) {
+          dbUser.realEstateFreeAdConsumedAt = now;
+        }
+      }
+
       appendAudit(
         actor.name,
         actor.role,
-        `نشر إعلان عقار جديد (${trackingCode}): ${newAd.title} (رسوم ${listingFee} ر.ي - مرجع ${feeRef})`,
+        `نشر إعلان عقار جديد (${trackingCode}): ${newAd.title} (${
+          eligibility.canPublishFree && !isAdmin
+            ? 'إعلان أول مجاني'
+            : eligibility.hasActiveSubscription && !isAdmin
+              ? 'ضمن اشتراك نشط'
+              : `رسوم ${listingFee} ر.ي - مرجع ${feeRef}`
+        })`,
         newAd.id,
         'info'
       );
-      if (isAdmin) {
+      if (initialStatus === 'active') {
         dispatchNotification?.({
           section: 'real_estate',
           eventType: 'real_estate_activity',
@@ -343,7 +563,13 @@ export function registerRealEstateRoutes(deps: RealEstateRouteDeps): void {
         });
       }
       saveDb();
-      res.status(201).json({ ad: newAd });
+      const updatedEligibility = getRealEstatePostingEligibility({
+        user: dbUser,
+        existingAdsCount: countUserRealEstateAds(dbUser.id, db.realEstateAds),
+        config: db.config,
+        isAdminBypass: isAdmin,
+      });
+      res.status(201).json({ ad: newAd, subscription: updatedEligibility });
     });
   });
 
@@ -528,12 +754,89 @@ export function registerRealEstateRoutes(deps: RealEstateRouteDeps): void {
         return;
       }
 
-      const { feeWalletProvider, feePaymentReference, paymentReceiptPhoto } =
-        req.body as {
-          feeWalletProvider?: WalletProvider;
-          feePaymentReference?: string;
-          paymentReceiptPhoto?: string;
-        };
+      const dbUser = db.users.find((u) => u.id === actor.id) || actor;
+      const {
+        paymentMethod,
+        feeWalletProvider,
+        feePaymentReference,
+        paymentReceiptPhoto,
+      } = req.body as {
+        paymentMethod?: 'wallet' | 'transfer_ref';
+        feeWalletProvider?: WalletProvider;
+        feePaymentReference?: string;
+        paymentReceiptPhoto?: string;
+      };
+
+      const feeConfig = resolveSectionAdFeeConfig('real_estate', db.config);
+      const durationDays = feeConfig.durationDays;
+      const feeYer = isAdmin ? 0 : feeConfig.renewalFeeYer;
+      const now = new Date().toISOString();
+
+      const useWallet =
+        paymentMethod === 'wallet' ||
+        (!feePaymentReference && paymentMethod !== 'transfer_ref');
+
+      if (useWallet) {
+        if (!isAdmin && feeYer > 0 && (dbUser.walletBalance || 0) < feeYer) {
+          res.status(402).json({
+            error: `رصيد محفظتك الحالي (${(dbUser.walletBalance || 0).toLocaleString('en-US')} ر.ي) غير كافٍ لتجديد الإعلان العقاري (${feeYer.toLocaleString('en-US')} ر.ي).`,
+            code: 'INSUFFICIENT_WALLET_BALANCE',
+            requiredAmount: feeYer,
+            currentBalance: dbUser.walletBalance || 0,
+          });
+          return;
+        }
+        const refCode = isAdmin
+          ? `ADMIN-RER-${Date.now().toString().slice(-6)}`
+          : `RE-RNW-${Date.now().toString().slice(-6)}`;
+        if (!isAdmin && feeYer > 0) {
+          dbUser.walletBalance = Math.max(
+            0,
+            Math.round((dbUser.walletBalance || 0) - feeYer)
+          );
+          db.transactions.unshift({
+            id: `tx-re-rnw-${Date.now()}-${Math.floor(Math.random() * 900)}`,
+            actorUserId: dbUser.id,
+            fromUser: dbUser.name,
+            toUser: 'منصة كنز اليمن — تجديد إعلانات العقارات',
+            walletProvider: dbUser.preferredWallet || 'jaib',
+            referenceCode: refCode,
+            amount: feeYer,
+            currencyCode: 'YER',
+            originalAmount: feeYer,
+            exchangeRateToYer: 1,
+            txType: 'order_commission',
+            status: 'verified',
+            note: `تجديد إعلان عقاري (${ad.trackingCode}): +${durationDays} يوماً`,
+            createdAt: now,
+          });
+        }
+        ad.feePaymentReference = refCode;
+        ad.listingFee = (ad.listingFee || 0) + feeYer;
+        ad.status = 'active';
+        ad.approvedAt = now;
+        ad.approvedByName = isAdmin ? actor.name : 'تجديد فوري من المحفظة';
+        ad.renewedCount = (ad.renewedCount || 0) + 1;
+        ad.lastRenewedAt = now;
+        ad.expiresAt = calculateRenewalExpiryIso(ad.expiresAt, durationDays);
+        ad.durationDays = durationDays;
+        ad.updatedAt = now;
+        appendAudit(
+          actor.name,
+          actor.role,
+          `تجديد فوري لإعلان عقار (${ad.trackingCode}) لمدة ${durationDays} يوماً بمبلغ ${feeYer.toLocaleString('en-US')} ر.ي`,
+          ad.id,
+          'info'
+        );
+        saveDb();
+        res.json({
+          ad,
+          chargedFeeYer: feeYer,
+          walletBalance: dbUser.walletBalance,
+          message: `تم تجديد الإعلان العقاري لمدة ${durationDays} يوماً حتى ${ad.expiresAt.slice(0, 10)}.`,
+        });
+        return;
+      }
 
       const refCheck = validateRealTransferReference(feePaymentReference);
       if (!refCheck.ok) {
@@ -575,12 +878,6 @@ export function registerRealEstateRoutes(deps: RealEstateRouteDeps): void {
         (activeMethods[0]?.code as WalletProvider) ||
         'jaib';
 
-      const durationDays = Math.max(
-        1,
-        Math.min(365, Math.round(db.config.realEstateAdDurationDays ?? 30))
-      );
-      const now = new Date().toISOString();
-
       ad.feeWalletProvider = wallet;
       ad.feePaymentReference = ref;
       if (paymentReceiptPhoto) {
@@ -593,7 +890,7 @@ export function registerRealEstateRoutes(deps: RealEstateRouteDeps): void {
         ad.approvedByName = actor.name;
         ad.renewedCount = (ad.renewedCount || 0) + 1;
         ad.lastRenewedAt = now;
-        ad.expiresAt = calculateRealEstateExpiration(now, durationDays);
+        ad.expiresAt = calculateRenewalExpiryIso(ad.expiresAt, durationDays);
       } else {
         ad.status = 'pending_payment_approval';
       }

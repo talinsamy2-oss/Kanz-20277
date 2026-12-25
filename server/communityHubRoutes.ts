@@ -89,6 +89,16 @@ export interface CommunityHubRouteDeps {
   deleteDoctorUserAccount?: (userId: string) => Promise<void>;
   getJobsConfig?: () => JobsSectionConfig;
   saveJobsConfig?: (next: JobsSectionConfig) => void;
+  getUserJobsQuota?: (userId: string) => {
+    publishedCount: number;
+    freeAdConsumedAt?: string;
+  };
+  markUserJobPublished?: (params: {
+    userId: string;
+    publishedCount: number;
+    consumedFreeSlot: boolean;
+    nowIso: string;
+  }) => Promise<void> | void;
   chargeJobPostingFee?: (params: {
     userId: string;
     amountYer: number;
@@ -189,6 +199,54 @@ let loadedFromDisk = false;
 const SEED_DOCTORS_BY_FACILITY: Record<string, HealthcareDoctor[]> = Object.fromEntries(
   getSeedHealthcareFacilities().map((f) => [f.id, f.doctors || []])
 );
+
+export async function purgeExpiredJobs(nowMs = Date.now()): Promise<number> {
+  loadStoreFromDiskOnce();
+  await ensureCommunityTablesAndSeed();
+
+  let deletedCount = 0;
+  if (isSqlConfigured()) {
+    const rows = (await sqlDb.select().from(jobListings)).map(mapJobRow);
+    const expiredIds = rows
+      .filter((j) => {
+        const enriched = enrichJobWithLifecycle(j, nowMs);
+        return enriched.isExpired;
+      })
+      .map((j) => j.id);
+    if (expiredIds.length > 0) {
+      await sqlDb.delete(jobApplications).where(inArray(jobApplications.jobId, expiredIds));
+      await sqlDb.delete(jobListings).where(inArray(jobListings.id, expiredIds));
+      for (const id of expiredIds) {
+        delete jobsMetaOverlay[id];
+      }
+      deletedCount = expiredIds.length;
+    }
+  } else {
+    const expiredIds = new Set<string>();
+    const kept: JobListing[] = [];
+    for (const j of memoryJobs) {
+      const enriched = enrichJobWithLifecycle(applyJobMetaOverlay(j), nowMs);
+      if (enriched.isExpired) {
+        expiredIds.add(j.id);
+      } else {
+        kept.push(j);
+      }
+    }
+    if (expiredIds.size > 0) {
+      memoryJobs = kept;
+      memoryJobApps = memoryJobApps.filter((a) => !expiredIds.has(a.jobId));
+      for (const id of expiredIds) {
+        delete jobsMetaOverlay[id];
+      }
+      deletedCount = expiredIds.size;
+    }
+  }
+
+  if (deletedCount > 0) {
+    persistStoreToDisk();
+  }
+  return deletedCount;
+}
 
 // In-memory store backed by data/community-hub-store.json when PostgreSQL is not configured
 let memoryFacilities: HealthcareFacility[] = getSeedHealthcareFacilities();
@@ -2644,8 +2702,35 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
 
   // ==================== JOBS CONFIG & ADMIN STATS ====================
 
-  app.get('/api/jobs/config', (_req, res) => {
-    res.json({ ok: true, config: readJobsConfig() });
+  app.get('/api/jobs/config', (req, res) => {
+    const config = readJobsConfig();
+    const actor = getOptionalActor?.(req) || null;
+    if (!actor) {
+      res.json({ ok: true, config });
+      return;
+    }
+    const isAdmin = ADMIN_ROLES.has(actor.role);
+    const quotaRaw = deps.getUserJobsQuota?.(actor.id) || { publishedCount: 0 };
+    const freeLimit = Math.max(0, Math.min(20, Math.round(config.freeAdsPerUser ?? 1)));
+    const existingCount = isSqlConfigured()
+      ? 0
+      : memoryJobs.filter((j) => j.posterId === actor.id).length;
+    const consumedFloor = quotaRaw.freeAdConsumedAt && freeLimit <= 1 ? freeLimit : 0;
+    const publishedCount = Math.max(quotaRaw.publishedCount || 0, existingCount, consumedFloor);
+    const freeAdsRemaining = isAdmin ? freeLimit : Math.max(0, freeLimit - publishedCount);
+    res.json({
+      ok: true,
+      config,
+      quota: {
+        freeAdsPerUser: freeLimit,
+        publishedCount,
+        freeAdsRemaining,
+        isFirstFreeAd: !isAdmin && freeAdsRemaining > 0,
+        isAdminFree: isAdmin && config.allowFreeForAdmins,
+        postingFeeYer: config.postingFeeYer,
+        durationDays: config.defaultDurationDays,
+      },
+    });
   });
 
   app.patch('/api/admin/jobs/config', (req, res) => {
@@ -2857,15 +2942,40 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
       : config.defaultDurationDays;
 
     const requestedFeatured = Boolean(body.featured);
+    await ensureCommunityTablesAndSeed();
+
+    const freeLimit = Math.max(0, Math.min(20, Math.round(config.freeAdsPerUser ?? 1)));
+    const quotaRaw = deps.getUserJobsQuota?.(actor.id) || { publishedCount: 0 };
+    let existingUserJobsCount = 0;
+    if (!isAdmin) {
+      if (isSqlConfigured()) {
+        const rows = await sqlDb
+          .select({ id: jobListings.id })
+          .from(jobListings)
+          .where(eq(jobListings.posterId, actor.id));
+        existingUserJobsCount = rows.length;
+      } else {
+        existingUserJobsCount = memoryJobs.filter((j) => j.posterId === actor.id).length;
+      }
+    }
+    const consumedFloor = quotaRaw.freeAdConsumedAt && freeLimit <= 1 ? freeLimit : 0;
+    const effectivePublished = Math.max(
+      quotaRaw.publishedCount || 0,
+      existingUserJobsCount,
+      consumedFloor
+    );
+    const isFirstFreeAd = !isAdmin && freeLimit > effectivePublished;
+
     const { feeYer, featuredFeeYer, totalFeeYer } = computeJobFeeSummary({
       config,
       featured: requestedFeatured,
       isAdmin,
+      isFirstFreeAd,
     });
 
     let paymentMethod: JobPaymentMethod = 'free';
     let paymentStatus: JobPaymentStatus = 'free';
-    let paymentRef = '';
+    let paymentRef = isFirstFreeAd ? 'FREE-FIRST-AD' : '';
 
     if (totalFeeYer > 0) {
       const reqMethod = String(body.paymentMethod || '').trim();
@@ -2894,8 +3004,10 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         paymentStatus = 'pending_transfer';
         paymentRef = cleanRef;
       } else {
-        res.status(400).json({
-          error: `يتطلب نشر هذا الإعلان سداد رسوم قدرها ${totalFeeYer.toLocaleString('en-US')} ر.ي (عبر المحفظة أو رقم حوالة).`,
+        res.status(402).json({
+          error: isFirstFreeAd
+            ? `إعلانك الأول مجاني. رسوم التمييز المطلوبة: ${totalFeeYer.toLocaleString('en-US')} ر.ي.`
+            : `أول إعلان وظيفة مجاني فقط. رسوم نشر هذا الإعلان ${totalFeeYer.toLocaleString('en-US')} ر.ي (لمدة ${durationDays} يوماً ويُحذف تلقائياً إن لم يُجدد).`,
         });
         return;
       }
@@ -2908,7 +3020,6 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         : 'approved';
 
     try {
-      await ensureCommunityTablesAndSeed();
       const nowMs = Date.now();
       const now = new Date(nowMs).toISOString();
       const expiresAt = computeJobExpiryIso(durationDays, nowMs);
@@ -2982,14 +3093,28 @@ export function registerCommunityHubRoutes(deps: CommunityHubRouteDeps): void {
         memoryJobs.unshift(job);
       }
 
+      if (!isAdmin) {
+        await deps.markUserJobPublished?.({
+          userId: actor.id,
+          publishedCount: effectivePublished + 1,
+          consumedFreeSlot: isFirstFreeAd,
+          nowIso: now,
+        });
+      }
+
       persistStoreToDisk();
       appendAudit?.(
         actor.name,
         actor.role,
         'jobs.listing.create',
-        `${job.title} | ${durationDays} يوم | رسوم: ${totalFeeYer} ر.ي`
+        `${job.title} | ${durationDays} يوم | ${isFirstFreeAd ? 'إعلان أول مجاني' : `رسوم: ${totalFeeYer} ر.ي`}`
       );
-      res.status(201).json({ ok: true, job: enrichJobWithLifecycle(job, nowMs) });
+      res.status(201).json({
+        ok: true,
+        job: enrichJobWithLifecycle(job, nowMs),
+        isFirstFreeAd,
+        chargedFeeYer: totalFeeYer,
+      });
     } catch {
       res.status(500).json({ error: 'تعذر نشر إعلان الوظيفة حالياً.' });
     }

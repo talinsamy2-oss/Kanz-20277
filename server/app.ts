@@ -272,10 +272,12 @@ import { registerMediaSearchRoutes } from './mediaSearchRoutes';
 import {
   canUserAccessTelehealthRoom,
   getCommunityLiveSnapshot,
+  purgeExpiredJobs,
   registerCommunityHubRoutes,
   syncMedicalFacilityStatus,
   upsertMedicalEntityFacilityDraft,
 } from './communityHubRoutes';
+import { partitionExpiredAds } from '../src/utils/adLifecycleEngine';
 import { createTelehealthUpgradeHandler } from './telehealthSignaling';
 import { normalizeGeoCoords } from '../src/utils/geoLocationEngine';
 import {
@@ -2500,8 +2502,39 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
             db.config.directTransportCommissionPercent ?? 12,
           harajEscrowCommissionPercent:
             db.config.harajEscrowCommissionPercent ?? 3,
-          realEstateListingFee: db.config.realEstateListingFee ?? 3000,
-          realEstateAdDurationDays: db.config.realEstateAdDurationDays ?? 30,
+          harajFreeAdsPerUser: db.config.harajFreeAdsPerUser ?? 1,
+          harajAdFee:
+            db.config.harajAdFee ?? db.config.harajMonthlySubscriptionFee ?? 2000,
+          harajAdDurationDays:
+            db.config.harajAdDurationDays ??
+            db.config.harajSubscriptionDurationDays ??
+            30,
+          harajMonthlySubscriptionFee:
+            db.config.harajAdFee ?? db.config.harajMonthlySubscriptionFee ?? 2000,
+          harajSubscriptionDurationDays:
+            db.config.harajAdDurationDays ??
+            db.config.harajSubscriptionDurationDays ??
+            30,
+          realEstateListingFee:
+            db.config.realEstateListingFee ??
+            db.config.realEstateMonthlySubscriptionFee ??
+            3000,
+          realEstateAdDurationDays:
+            db.config.realEstateAdDurationDays ??
+            db.config.realEstateSubscriptionDurationDays ??
+            30,
+          realEstateFreeAdsPerUser: db.config.realEstateFreeAdsPerUser ?? 1,
+          realEstateMonthlySubscriptionFee:
+            db.config.realEstateListingFee ??
+            db.config.realEstateMonthlySubscriptionFee ??
+            3000,
+          realEstateSubscriptionDurationDays:
+            db.config.realEstateAdDurationDays ??
+            db.config.realEstateSubscriptionDurationDays ??
+            30,
+          jobsConfig: normalizeJobsSectionConfig(
+            db.config.jobsConfig || DEFAULT_JOBS_SECTION_CONFIG
+          ),
           transportVehicleMultipliers: db.config.transportVehicleMultipliers,
           interDistrictSurcharge: db.config.interDistrictSurcharge,
           interGovernorateSurcharge: db.config.interGovernorateSurcharge,
@@ -9349,14 +9382,129 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
             )
           )
         ),
+        harajFreeAdsPerUser: Math.max(
+          0,
+          Math.min(
+            20,
+            Math.round(
+              finiteOr(
+                incoming.harajFreeAdsPerUser,
+                db.config.harajFreeAdsPerUser ?? 1
+              )
+            )
+          )
+        ),
+        harajAdFee: Math.max(
+          0,
+          Math.min(
+            1000000,
+            Math.round(
+              finiteOr(
+                incoming.harajAdFee ?? incoming.harajMonthlySubscriptionFee,
+                db.config.harajAdFee ??
+                  db.config.harajMonthlySubscriptionFee ??
+                  2000
+              )
+            )
+          )
+        ),
+        harajAdDurationDays: Math.max(
+          1,
+          Math.min(
+            365,
+            Math.round(
+              finiteOr(
+                incoming.harajAdDurationDays ??
+                  incoming.harajSubscriptionDurationDays,
+                db.config.harajAdDurationDays ??
+                  db.config.harajSubscriptionDurationDays ??
+                  30
+              )
+            )
+          )
+        ),
+        harajMonthlySubscriptionFee: Math.max(
+          0,
+          Math.min(
+            1000000,
+            Math.round(
+              finiteOr(
+                incoming.harajAdFee ?? incoming.harajMonthlySubscriptionFee,
+                db.config.harajAdFee ??
+                  db.config.harajMonthlySubscriptionFee ??
+                  2000
+              )
+            )
+          )
+        ),
+        harajSubscriptionDurationDays: Math.max(
+          1,
+          Math.min(
+            365,
+            Math.round(
+              finiteOr(
+                incoming.harajAdDurationDays ??
+                  incoming.harajSubscriptionDurationDays,
+                db.config.harajAdDurationDays ??
+                  db.config.harajSubscriptionDurationDays ??
+                  30
+              )
+            )
+          )
+        ),
+        realEstateFreeAdsPerUser: Math.max(
+          0,
+          Math.min(
+            20,
+            Math.round(
+              finiteOr(
+                incoming.realEstateFreeAdsPerUser,
+                db.config.realEstateFreeAdsPerUser ?? 1
+              )
+            )
+          )
+        ),
+        realEstateMonthlySubscriptionFee: Math.max(
+          0,
+          Math.min(
+            1000000,
+            Math.round(
+              finiteOr(
+                incoming.realEstateListingFee ??
+                  incoming.realEstateMonthlySubscriptionFee,
+                db.config.realEstateListingFee ??
+                  db.config.realEstateMonthlySubscriptionFee ??
+                  3000
+              )
+            )
+          )
+        ),
+        realEstateSubscriptionDurationDays: Math.max(
+          1,
+          Math.min(
+            365,
+            Math.round(
+              finiteOr(
+                incoming.realEstateAdDurationDays ??
+                  incoming.realEstateSubscriptionDurationDays,
+                db.config.realEstateAdDurationDays ??
+                  db.config.realEstateSubscriptionDurationDays ??
+                  30
+              )
+            )
+          )
+        ),
         realEstateListingFee: Math.max(
           0,
           Math.min(
-            100000,
+            1000000,
             Math.round(
               finiteOr(
-                incoming.realEstateListingFee,
-                db.config.realEstateListingFee ?? 3000
+                incoming.realEstateListingFee ??
+                  incoming.realEstateMonthlySubscriptionFee,
+                db.config.realEstateListingFee ??
+                  db.config.realEstateMonthlySubscriptionFee ??
+                  3000
               )
             )
           )
@@ -9367,12 +9515,25 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
             365,
             Math.round(
               finiteOr(
-                incoming.realEstateAdDurationDays,
-                db.config.realEstateAdDurationDays ?? 30
+                incoming.realEstateAdDurationDays ??
+                  incoming.realEstateSubscriptionDurationDays,
+                db.config.realEstateAdDurationDays ??
+                  db.config.realEstateSubscriptionDurationDays ??
+                  30
               )
             )
           )
         ),
+        ...(incoming.jobsConfig
+          ? {
+              jobsConfig: normalizeJobsSectionConfig({
+                ...normalizeJobsSectionConfig(
+                  db.config.jobsConfig || DEFAULT_JOBS_SECTION_CONFIG
+                ),
+                ...incoming.jobsConfig,
+              }),
+            }
+          : {}),
         transportVehicleMultipliers: incoming.transportVehicleMultipliers
           ? (
               Object.keys(DEFAULT_VEHICLE_MULTIPLIERS) as TransportVehicleType[]
@@ -13312,6 +13473,36 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       db.config.jobsConfig = normalizeJobsSectionConfig(next);
       saveDb();
     },
+    getUserJobsQuota: (userId) => {
+      const user = db.users.find((u) => u.id === userId);
+      return {
+        publishedCount:
+          typeof user?.jobsPublishedCount === 'number' &&
+          Number.isFinite(user.jobsPublishedCount)
+            ? Math.max(0, Math.floor(user.jobsPublishedCount))
+            : 0,
+        freeAdConsumedAt: user?.jobsFreeAdConsumedAt,
+      };
+    },
+    markUserJobPublished: async ({
+      userId,
+      publishedCount,
+      consumedFreeSlot,
+      nowIso,
+    }) => {
+      await withDbLock(() => {
+        const user = db.users.find((u) => u.id === userId);
+        if (!user) return;
+        user.jobsPublishedCount = Math.max(
+          user.jobsPublishedCount || 0,
+          publishedCount
+        );
+        if (consumedFreeSlot && !user.jobsFreeAdConsumedAt) {
+          user.jobsFreeAdConsumedAt = nowIso;
+        }
+        saveDb();
+      });
+    },
     chargeJobPostingFee: async ({ userId, amountYer, referenceCode, note }) => {
       return withDbLock(() => {
         const payer = db.users.find((u) => u.id === userId);
@@ -13453,6 +13644,67 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       });
     },
   });
+
+  const runExpiredAdsCleanupSweep = async () => {
+    try {
+      const nowMs = Date.now();
+      let deletedHaraj = 0;
+      let deletedRealEstate = 0;
+
+      await withDbLock(() => {
+        const harajPart = partitionExpiredAds(db.harajListings, {
+          nowMs,
+          // Never auto-delete listings locked in an active escrow order
+          shouldPreserve: (item) => Boolean(item.escrowOrderId),
+        });
+        if (harajPart.expired.length > 0) {
+          db.harajListings = harajPart.kept;
+          deletedHaraj = harajPart.expired.length;
+        }
+
+        const rePart = partitionExpiredAds(db.realEstateAds, { nowMs });
+        if (rePart.expired.length > 0) {
+          db.realEstateAds = rePart.kept;
+          deletedRealEstate = rePart.expired.length;
+        }
+
+        if (deletedHaraj > 0 || deletedRealEstate > 0) {
+          appendAudit(
+            'نظام الصيانة التلقائي',
+            'admin',
+            `حذف تلقائي للإعلانات المنتهية (الحراج: ${deletedHaraj}، العقارات: ${deletedRealEstate}) لعدم التجديد خلال المدة المحددة`,
+            'auto-expiry-sweep',
+            'info'
+          );
+          saveDb();
+        }
+      });
+
+      const deletedJobs = await purgeExpiredJobs(nowMs);
+      if (deletedJobs > 0) {
+        appendAudit(
+          'نظام الصيانة التلقائي',
+          'admin',
+          `حذف تلقائي لإعلانات الوظائف المنتهية (${deletedJobs}) لعدم التجديد خلال المدة المحددة`,
+          'auto-expiry-sweep',
+          'info'
+        );
+        saveDb();
+      }
+    } catch {
+      // Non-fatal periodic sweep error
+    }
+  };
+
+  const startupSweepTimer = setTimeout(() => {
+    void runExpiredAdsCleanupSweep();
+  }, 5000);
+  startupSweepTimer.unref?.();
+
+  const hourlySweepTimer = setInterval(() => {
+    void runExpiredAdsCleanupSweep();
+  }, 60 * 60 * 1000);
+  hourlySweepTimer.unref?.();
 
   return {
     app,

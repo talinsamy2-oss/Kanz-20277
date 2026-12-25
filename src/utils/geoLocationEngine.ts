@@ -10,7 +10,7 @@ export interface GeoPoint {
  */
 export const YEMEN_GOVERNORATE_CENTERS: Record<string, GeoPoint> = {
   'أمانة العاصمة': { lat: 15.3694, lng: 44.191 },
-  'صنعاء': { lat: 15.3694, lng: 44.191 },
+  'صنعاء': { lat: 15.225, lng: 44.265 },
   'عدن': { lat: 12.7855, lng: 45.0187 },
   'تعز': { lat: 13.5779, lng: 44.0178 },
   'حضرموت': { lat: 14.5425, lng: 49.1242 },
@@ -35,16 +35,44 @@ export const YEMEN_GOVERNORATE_CENTERS: Record<string, GeoPoint> = {
 
 export const DEFAULT_YEMEN_CENTER: GeoPoint = { lat: 15.3694, lng: 44.191 };
 
+export function normalizeGovernorateName(governorate?: string | null): string {
+  if (!governorate) return '';
+  const cleaned = governorate
+    .trim()
+    .replace(/^محافظة\s+/, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ');
+  if (
+    cleaned.includes('امانه العاصمه') ||
+    cleaned.includes('صنعاء (الامانه)') ||
+    cleaned === 'الامانه'
+  ) {
+    return 'امانه العاصمه';
+  }
+  return cleaned;
+}
+
+export function doesGovernorateMatch(
+  itemGov?: string | null,
+  filterGov?: string | null
+): boolean {
+  if (!filterGov || filterGov === 'all') return true;
+  if (!itemGov) return false;
+  if (itemGov === filterGov) return true;
+  return normalizeGovernorateName(itemGov) === normalizeGovernorateName(filterGov);
+}
+
 export function getGovernorateCenter(governorate?: string | null): GeoPoint {
   if (!governorate) return DEFAULT_YEMEN_CENTER;
   const trimmed = governorate.trim();
   if (YEMEN_GOVERNORATE_CENTERS[trimmed]) {
     return YEMEN_GOVERNORATE_CENTERS[trimmed];
   }
-  const normalized = trimmed.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه');
+  const normalized = normalizeGovernorateName(trimmed);
   for (const [key, coords] of Object.entries(YEMEN_GOVERNORATE_CENTERS)) {
-    const keyNorm = key.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه');
-    if (normalized.includes(keyNorm) || keyNorm.includes(normalized)) {
+    const keyNorm = normalizeGovernorateName(key);
+    if (normalized === keyNorm || normalized.includes(keyNorm) || keyNorm.includes(normalized)) {
       return coords;
     }
   }
@@ -93,6 +121,59 @@ export function haversineDistanceKm(
       Math.sin(dLng / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return Math.round(R * c * 100) / 100;
+}
+
+export interface ResolvedGovernorateMatch {
+  governorate: string;
+  distanceKm: number;
+  insideYemen: boolean;
+}
+
+/**
+ * Matches real GPS coordinates to the closest Yemen governorate using Haversine distance.
+ * Filters against `availableGovernorates` (active entries) when supplied.
+ */
+export function resolveNearestGovernorate(
+  coords: GeoPoint,
+  availableGovernorates?: Array<string | { name: string; active?: boolean }>
+): ResolvedGovernorateMatch {
+  const allNames = Object.keys(YEMEN_GOVERNORATE_CENTERS);
+  let globalMinKm = Infinity;
+  for (const name of allNames) {
+    const c = YEMEN_GOVERNORATE_CENTERS[name];
+    const d = haversineDistanceKm(coords.lat, coords.lng, c.lat, c.lng);
+    if (d < globalMinKm) {
+      globalMinKm = d;
+    }
+  }
+
+  const candidateNames =
+    availableGovernorates && availableGovernorates.length > 0
+      ? availableGovernorates
+          .filter((g) => typeof g === 'string' || g.active !== false)
+          .map((g) => (typeof g === 'string' ? g : g.name))
+          .filter((name) => Boolean(name && name.trim()))
+      : allNames;
+
+  const listToSearch = candidateNames.length > 0 ? candidateNames : allNames;
+
+  let bestName = listToSearch[0] || 'أمانة العاصمة';
+  let bestDistance = Infinity;
+
+  for (const name of listToSearch) {
+    const center = getGovernorateCenter(name);
+    const dist = haversineDistanceKm(coords.lat, coords.lng, center.lat, center.lng);
+    if (dist < bestDistance) {
+      bestDistance = dist;
+      bestName = name;
+    }
+  }
+
+  return {
+    governorate: bestName,
+    distanceKm: Number.isFinite(bestDistance) ? bestDistance : 0,
+    insideYemen: globalMinKm <= 280,
+  };
 }
 
 export function formatDistanceAr(km: number | null | undefined): string {
@@ -177,5 +258,129 @@ export function filterAndSortByProximity<T extends { lat?: number; lng?: number 
     if (a.distanceKm !== null) return -1;
     if (b.distanceKm !== null) return 1;
     return 0;
+  });
+}
+
+/**
+ * Sorts listing cards nearest-first using exact coordinates when available,
+ * and falls back to the listing's governorate center for listings without exact pins.
+ */
+export function sortItemsByNearestLocation<
+  T extends { lat?: number; lng?: number; governorate?: string }
+>(items: T[], origin: GeoPoint | null): T[] {
+  if (!origin || !isValidLatLng(origin.lat, origin.lng)) {
+    return items;
+  }
+
+  const getRankKm = (item: T): number => {
+    if (isValidLatLng(item.lat, item.lng)) {
+      return haversineDistanceKm(origin.lat, origin.lng, item.lat!, item.lng!);
+    }
+    if (item.governorate) {
+      const govCenter = getGovernorateCenter(item.governorate);
+      return haversineDistanceKm(origin.lat, origin.lng, govCenter.lat, govCenter.lng) + 0.5;
+    }
+    return Number.POSITIVE_INFINITY;
+  };
+
+  return items
+    .map((item, idx) => ({ item, idx, km: getRankKm(item) }))
+    .sort((a, b) => (a.km !== b.km ? a.km - b.km : a.idx - b.idx))
+    .map((entry) => entry.item);
+}
+
+export type BrowserGeoLocateResult =
+  | { ok: true; coords: GeoPoint; accuracy?: number }
+  | {
+      ok: false;
+      reason: 'unsupported' | 'denied' | 'timeout' | 'unavailable';
+      message: string;
+    };
+
+export function requestBrowserGeoPosition(options?: {
+  timeoutMs?: number;
+}): Promise<BrowserGeoLocateResult> {
+  return new Promise((resolve) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      resolve({
+        ok: false,
+        reason: 'unsupported',
+        message: 'المتصفح الحالي لا يدعم تحديد الموقع الجغرافي (GPS).',
+      });
+      return;
+    }
+
+    const totalTimeout = options?.timeoutMs ?? 10000;
+
+    const handleSuccess = (pos: GeolocationPosition) => {
+      const normalized = normalizeGeoCoords(
+        pos.coords.latitude,
+        pos.coords.longitude
+      );
+      if (!normalized) {
+        resolve({
+          ok: false,
+          reason: 'unavailable',
+          message: 'تعذر قراءة إحداثيات GPS صالحة من الجهاز.',
+        });
+        return;
+      }
+      resolve({
+        ok: true,
+        coords: normalized,
+        accuracy: Number.isFinite(pos.coords.accuracy)
+          ? Math.round(pos.coords.accuracy)
+          : undefined,
+      });
+    };
+
+    const handleFinalError = (err: GeolocationPositionError) => {
+      if (err?.code === 1) {
+        resolve({
+          ok: false,
+          reason: 'denied',
+          message:
+            'يرجى السماح بصلاحية الوصول إلى الموقع (GPS) في المتصفح لتحديد منطقتك الفعلية.',
+        });
+        return;
+      }
+      if (err?.code === 3) {
+        resolve({
+          ok: false,
+          reason: 'timeout',
+          message:
+            'انتهت مهلة تحديد الموقع. تأكد من تفعيل خدمة الموقع وأعد المحاولة.',
+        });
+        return;
+      }
+      resolve({
+        ok: false,
+        reason: 'unavailable',
+        message:
+          'تعذر تحديد موقعك الفعلي حالياً. يمكنك اختيار المحافظة يدوياً.',
+      });
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      handleSuccess,
+      (err) => {
+        // Permission denied cannot recover via fallback
+        if (err?.code === 1) {
+          handleFinalError(err);
+          return;
+        }
+        // Retry once with standard/Wi-Fi accuracy and fresh live reading (maximumAge: 0)
+        navigator.geolocation.getCurrentPosition(handleSuccess, handleFinalError, {
+          enableHighAccuracy: false,
+          timeout: Math.max(4000, Math.round(totalTimeout * 0.6)),
+          maximumAge: 0,
+        });
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: Math.max(4000, Math.round(totalTimeout * 0.7)),
+        maximumAge: 0,
+      }
+    );
   });
 }

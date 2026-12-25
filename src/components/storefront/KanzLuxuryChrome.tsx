@@ -85,9 +85,9 @@ export const LuxuryHeroCarousel: React.FC<LuxuryHeroCarouselProps> = ({
     >
       <div
         dir="rtl"
-        className="relative overflow-hidden rounded-2xl border border-[#E6DCCA] bg-[#F3ECE1] min-h-[168px] sm:min-h-[210px] lg:min-h-[238px] flex items-center"
+        className="kanz-hero-banner relative overflow-hidden rounded-2xl border border-[#E6DCCA] bg-[#F3ECE1] min-h-[168px] sm:min-h-[210px] lg:min-h-[238px] flex items-center"
       >
-        {/* Background artwork positioned on left side (RTL end) with smooth ivory blend */}
+        {/* Background artwork positioned on left side (RTL end) with smooth theme blend */}
         <img
           src={activeSlide.image}
           alt={activeSlide.title}
@@ -100,11 +100,7 @@ export const LuxuryHeroCarousel: React.FC<LuxuryHeroCarouselProps> = ({
         />
         <div
           aria-hidden="true"
-          className="absolute inset-0 pointer-events-none"
-          style={{
-            backgroundImage:
-              'linear-gradient(to left, #F3ECE1 0%, #F3ECE1 36%, rgba(243,236,225,0.88) 50%, rgba(243,236,225,0.28) 68%, rgba(243,236,225,0) 86%)',
-          }}
+          className="kanz-hero-fade absolute inset-0 pointer-events-none"
         />
 
         {/* Editorial copy on the right side (RTL start) */}

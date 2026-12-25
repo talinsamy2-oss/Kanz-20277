@@ -645,7 +645,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       },
       {
         id: 'marketplace_styles',
-        label: 'هندسة الواجهات والأنماط',
+        label: 'تخصيص الواجهات والثيمات',
         group: 'design',
         icon: <Layers className="w-4 h-4 shrink-0" />,
         allowed: canManageSiteContent || hasPermission(currentUser, 'manage_ai_settings'),
@@ -861,10 +861,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     onActiveTabChange?.(tab);
   }, [tab, onActiveTabChange]);
 
+  const lastExternalTabTokenRef = useRef<number | null>(null);
+
   useEffect(() => {
     if (!externalTabRequest?.tab) return;
+    if (lastExternalTabTokenRef.current === externalTabRequest.token) return;
     const target = externalTabRequest.tab as AdminTab;
     if (availableTabs.some((t) => t.id === target)) {
+      lastExternalTabTokenRef.current = externalTabRequest.token;
       setTab(target);
     }
   }, [externalTabRequest, availableTabs]);
@@ -1709,6 +1713,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             {canManageSiteContent && (
               <button
                 type="button"
+                data-testid="admin-marketplace-styles-btn"
                 onClick={() => setTab('marketplace_styles')}
                 className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold border cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   tab === 'marketplace_styles'
@@ -1717,7 +1722,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 }`}
               >
                 <Layers className="w-4 h-4" />
-                <span>استوديو هندسة الواجهات</span>
+                <span>تخصيص الواجهات والثيمات</span>
               </button>
             )}
             {onPreviewStorefront && (
@@ -2859,54 +2864,343 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 />
               </div>
 
-              <div>
-                <label
-                  htmlFor="cfg-re-fee"
-                  className="block text-xs font-semibold text-[#121619] mb-1.5"
-                >
-                  رسوم نشر الإعلان العقاري (ر.ي)
-                </label>
-                <input
-                  id="cfg-re-fee"
-                  type="number"
-                  min={0}
-                  max={100000}
-                  step={500}
-                  value={draftConfig.realEstateListingFee ?? 3000}
-                  onChange={(e) =>
-                    setDraftConfig({
-                      ...draftConfig,
-                      realEstateListingFee: Number(e.target.value),
-                    })
-                  }
-                  className="w-full px-3 py-2 text-sm bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
-                />
+              <div className="sm:col-span-2 lg:col-span-4 rounded-xl border border-[#E2DFD7] bg-[#FAF9F5] p-3 text-xs text-[#4B5563] leading-relaxed">
+                أول إعلان في كل قسم مجاني لمرة واحدة فقط لكل مستخدم (لا يُعاد الرصيد المجاني عند الحذف). تُخصم رسوم كل إعلان تالٍ أو تجديد مباشرة لكل إعلان، ويُحذف الإعلان تلقائياً عند انتهاء مدة العرض إن لم يُجدّد.
+              </div>
+            </div>
+
+            {/* Unified Per-Ad Fee & Auto-Expiry Controls for Haraj, Real Estate & Jobs */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-1">
+              {/* Haraj */}
+              <div className="rounded-xl border border-[#E2DFD7] bg-white p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-bold text-[#0E5B3A]">
+                    سوق الحراج
+                  </h4>
+                  <span className="text-[11px] font-semibold text-[#5B4636] bg-[#FDF8EE] border border-[#E6CE9A] px-2 py-0.5 rounded-md">
+                    لكل إعلان
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="cfg-haraj-free"
+                      className="block text-[11px] font-semibold text-[#121619] mb-1"
+                    >
+                      عدد الإعلانات المجانية (أولاً)
+                    </label>
+                    <input
+                      id="cfg-haraj-free"
+                      type="number"
+                      min={0}
+                      max={20}
+                      step={1}
+                      value={draftConfig.harajFreeAdsPerUser ?? 1}
+                      onChange={(e) =>
+                        setDraftConfig({
+                          ...draftConfig,
+                          harajFreeAdsPerUser: Number(e.target.value),
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="cfg-haraj-ad-fee"
+                      className="block text-[11px] font-semibold text-[#121619] mb-1"
+                    >
+                      رسوم الإعلان التالي / التجديد (ر.ي)
+                    </label>
+                    <input
+                      id="cfg-haraj-ad-fee"
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      step={500}
+                      value={
+                        draftConfig.harajAdFee ??
+                        draftConfig.harajMonthlySubscriptionFee ??
+                        2000
+                      }
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setDraftConfig({
+                          ...draftConfig,
+                          harajAdFee: val,
+                          harajMonthlySubscriptionFee: val,
+                        });
+                      }}
+                      className="w-full px-3 py-2 text-sm bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="cfg-haraj-days"
+                      className="block text-[11px] font-semibold text-[#121619] mb-1"
+                    >
+                      مدة الإعلان قبل الحذف التلقائي (يوم)
+                    </label>
+                    <input
+                      id="cfg-haraj-days"
+                      type="number"
+                      min={1}
+                      max={365}
+                      step={1}
+                      value={
+                        draftConfig.harajAdDurationDays ??
+                        draftConfig.harajSubscriptionDurationDays ??
+                        30
+                      }
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setDraftConfig({
+                          ...draftConfig,
+                          harajAdDurationDays: val,
+                          harajSubscriptionDurationDays: val,
+                        });
+                      }}
+                      className="w-full px-3 py-2 text-sm bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
+                    />
+                  </div>
+                </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor="cfg-re-days"
-                  className="block text-xs font-semibold text-[#121619] mb-1.5"
-                >
-                  مدة ظهور الإعلان العقاري (بالأيام)
-                </label>
-                <input
-                  id="cfg-re-days"
-                  type="number"
-                  min={1}
-                  max={365}
-                  step={1}
-                  value={draftConfig.realEstateAdDurationDays ?? 30}
-                  onChange={(e) =>
-                    setDraftConfig({
-                      ...draftConfig,
-                      realEstateAdDurationDays: Number(e.target.value),
-                    })
-                  }
-                  className="w-full px-3 py-2 text-sm bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
-                />
+              {/* Real Estate */}
+              <div className="rounded-xl border border-[#E2DFD7] bg-white p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-bold text-[#0E5B3A]">
+                    قسم العقارات
+                  </h4>
+                  <span className="text-[11px] font-semibold text-[#5B4636] bg-[#FDF8EE] border border-[#E6CE9A] px-2 py-0.5 rounded-md">
+                    لكل إعلان
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="cfg-re-free"
+                      className="block text-[11px] font-semibold text-[#121619] mb-1"
+                    >
+                      عدد الإعلانات المجانية (أولاً)
+                    </label>
+                    <input
+                      id="cfg-re-free"
+                      type="number"
+                      min={0}
+                      max={20}
+                      step={1}
+                      value={draftConfig.realEstateFreeAdsPerUser ?? 1}
+                      onChange={(e) =>
+                        setDraftConfig({
+                          ...draftConfig,
+                          realEstateFreeAdsPerUser: Number(e.target.value),
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="cfg-re-fee"
+                      className="block text-[11px] font-semibold text-[#121619] mb-1"
+                    >
+                      رسوم الإعلان التالي / التجديد (ر.ي)
+                    </label>
+                    <input
+                      id="cfg-re-fee"
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      step={500}
+                      value={
+                        draftConfig.realEstateListingFee ??
+                        draftConfig.realEstateMonthlySubscriptionFee ??
+                        3000
+                      }
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setDraftConfig({
+                          ...draftConfig,
+                          realEstateListingFee: val,
+                          realEstateMonthlySubscriptionFee: val,
+                        });
+                      }}
+                      className="w-full px-3 py-2 text-sm bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="cfg-re-days"
+                      className="block text-[11px] font-semibold text-[#121619] mb-1"
+                    >
+                      مدة الإعلان قبل الحذف التلقائي (يوم)
+                    </label>
+                    <input
+                      id="cfg-re-days"
+                      type="number"
+                      min={1}
+                      max={365}
+                      step={1}
+                      value={
+                        draftConfig.realEstateAdDurationDays ??
+                        draftConfig.realEstateSubscriptionDurationDays ??
+                        30
+                      }
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setDraftConfig({
+                          ...draftConfig,
+                          realEstateAdDurationDays: val,
+                          realEstateSubscriptionDurationDays: val,
+                        });
+                      }}
+                      className="w-full px-3 py-2 text-sm bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
+                    />
+                  </div>
+                </div>
               </div>
 
+              {/* Jobs */}
+              <div className="rounded-xl border border-[#E2DFD7] bg-white p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-bold text-[#0E5B3A]">
+                    قسم الوظائف
+                  </h4>
+                  <span className="text-[11px] font-semibold text-[#5B4636] bg-[#FDF8EE] border border-[#E6CE9A] px-2 py-0.5 rounded-md">
+                    لكل إعلان
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="cfg-jobs-free"
+                      className="block text-[11px] font-semibold text-[#121619] mb-1"
+                    >
+                      عدد الإعلانات المجانية (أولاً)
+                    </label>
+                    <input
+                      id="cfg-jobs-free"
+                      type="number"
+                      min={0}
+                      max={20}
+                      step={1}
+                      value={draftConfig.jobsConfig?.freeAdsPerUser ?? 1}
+                      onChange={(e) =>
+                        setDraftConfig({
+                          ...draftConfig,
+                          jobsConfig: {
+                            enabled: draftConfig.jobsConfig?.enabled ?? true,
+                            postingFeeYer: draftConfig.jobsConfig?.postingFeeYer ?? 2000,
+                            featuredFeeYer: draftConfig.jobsConfig?.featuredFeeYer ?? 5000,
+                            allowedDurationsDays:
+                              draftConfig.jobsConfig?.allowedDurationsDays ?? [7, 14, 30, 60],
+                            defaultDurationDays:
+                              draftConfig.jobsConfig?.defaultDurationDays ?? 30,
+                            requireAdminApproval:
+                              draftConfig.jobsConfig?.requireAdminApproval ?? false,
+                            allowFreeForAdmins:
+                              draftConfig.jobsConfig?.allowFreeForAdmins ?? true,
+                            allowWalletPayment:
+                              draftConfig.jobsConfig?.allowWalletPayment ?? true,
+                            allowManualTransferRef:
+                              draftConfig.jobsConfig?.allowManualTransferRef ?? true,
+                            freeAdsPerUser: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="cfg-jobs-fee"
+                      className="block text-[11px] font-semibold text-[#121619] mb-1"
+                    >
+                      رسوم الإعلان التالي / التجديد (ر.ي)
+                    </label>
+                    <input
+                      id="cfg-jobs-fee"
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      step={500}
+                      value={draftConfig.jobsConfig?.postingFeeYer ?? 2000}
+                      onChange={(e) =>
+                        setDraftConfig({
+                          ...draftConfig,
+                          jobsConfig: {
+                            enabled: draftConfig.jobsConfig?.enabled ?? true,
+                            freeAdsPerUser: draftConfig.jobsConfig?.freeAdsPerUser ?? 1,
+                            featuredFeeYer: draftConfig.jobsConfig?.featuredFeeYer ?? 5000,
+                            allowedDurationsDays:
+                              draftConfig.jobsConfig?.allowedDurationsDays ?? [7, 14, 30, 60],
+                            defaultDurationDays:
+                              draftConfig.jobsConfig?.defaultDurationDays ?? 30,
+                            requireAdminApproval:
+                              draftConfig.jobsConfig?.requireAdminApproval ?? false,
+                            allowFreeForAdmins:
+                              draftConfig.jobsConfig?.allowFreeForAdmins ?? true,
+                            allowWalletPayment:
+                              draftConfig.jobsConfig?.allowWalletPayment ?? true,
+                            allowManualTransferRef:
+                              draftConfig.jobsConfig?.allowManualTransferRef ?? true,
+                            postingFeeYer: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="cfg-jobs-days"
+                      className="block text-[11px] font-semibold text-[#121619] mb-1"
+                    >
+                      مدة الإعلان قبل الحذف التلقائي (يوم)
+                    </label>
+                    <input
+                      id="cfg-jobs-days"
+                      type="number"
+                      min={1}
+                      max={365}
+                      step={1}
+                      value={draftConfig.jobsConfig?.defaultDurationDays ?? 30}
+                      onChange={(e) => {
+                        const val = Math.max(1, Math.min(365, Math.round(Number(e.target.value) || 30)));
+                        const baseAllowed =
+                          draftConfig.jobsConfig?.allowedDurationsDays ?? [7, 14, 30, 60];
+                        const nextAllowed = baseAllowed.includes(val)
+                          ? baseAllowed
+                          : Array.from(new Set([...baseAllowed, val])).sort((a, b) => a - b);
+                        setDraftConfig({
+                          ...draftConfig,
+                          jobsConfig: {
+                            enabled: draftConfig.jobsConfig?.enabled ?? true,
+                            freeAdsPerUser: draftConfig.jobsConfig?.freeAdsPerUser ?? 1,
+                            postingFeeYer: draftConfig.jobsConfig?.postingFeeYer ?? 2000,
+                            featuredFeeYer: draftConfig.jobsConfig?.featuredFeeYer ?? 5000,
+                            requireAdminApproval:
+                              draftConfig.jobsConfig?.requireAdminApproval ?? false,
+                            allowFreeForAdmins:
+                              draftConfig.jobsConfig?.allowFreeForAdmins ?? true,
+                            allowWalletPayment:
+                              draftConfig.jobsConfig?.allowWalletPayment ?? true,
+                            allowManualTransferRef:
+                              draftConfig.jobsConfig?.allowManualTransferRef ?? true,
+                            allowedDurationsDays: nextAllowed,
+                            defaultDurationDays: val,
+                          },
+                        });
+                      }}
+                      className="w-full px-3 py-2 text-sm bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg font-mono-num"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
               {(
                 [
                   'motorcycle',

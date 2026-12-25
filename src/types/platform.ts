@@ -423,6 +423,14 @@ export interface PlatformUser {
   rating: number;
   warningsCount?: number;
   postingRestrictedUntil?: string;
+  harajPublishedCount?: number;
+  harajFreeAdConsumedAt?: string;
+  harajSubscriptionExpiresAt?: string;
+  realEstatePublishedCount?: number;
+  realEstateFreeAdConsumedAt?: string;
+  realEstateSubscriptionExpiresAt?: string;
+  jobsPublishedCount?: number;
+  jobsFreeAdConsumedAt?: string;
   createdAt: string;
 }
 
@@ -900,6 +908,34 @@ export type BottomNavItemId =
   | 'tracking'
   | 'portal';
 
+export type StorefrontSectionId =
+  | 'hero'
+  | 'categories'
+  | 'products'
+  | 'trust'
+  | 'engagement_hub'
+  | 'stores'
+  | 'promo_banners';
+
+export type ComprehensiveThemeId =
+  | 'yemen_emerald_clean'
+  | 'midnight_executive'
+  | 'bento_editorial'
+  | 'express_compact'
+  | 'coastal_glass'
+  | 'sand_atelier';
+
+export type UiDensityMode = 'compact' | 'balanced' | 'comfortable';
+
+export interface CardElementFlags {
+  showImage?: boolean;
+  showLocation?: boolean;
+  showRatingOrViews?: boolean;
+  showSecondaryPrice?: boolean;
+  showQuickAction?: boolean;
+  showVerifiedBadge?: boolean;
+}
+
 export interface SiteContentConfig {
   siteName: string;
   siteTagline: string;
@@ -946,6 +982,12 @@ export interface SiteContentConfig {
   defaultDisplayFit?: DisplayFitModeId;
   defaultBottomNavEnabled?: boolean;
   defaultBottomNavItems?: BottomNavItemId[];
+  activeComprehensiveTheme?: ComprehensiveThemeId;
+  storefrontSectionOrder?: StorefrontSectionId[];
+  hiddenSections?: StorefrontSectionId[];
+  uiDensity?: UiDensityMode;
+  gridColumns?: 2 | 3 | 4;
+  cardElements?: CardElementFlags;
   transportKicker: string;
   transportTitle: string;
   transportSubtitle: string;
@@ -1048,6 +1090,14 @@ export interface CommissionConfig {
   healthcareCommissionPercent?: number;
   directTransportCommissionPercent?: number;
   harajEscrowCommissionPercent?: number;
+  harajFreeAdsPerUser?: number;
+  harajAdFee?: number;
+  harajAdDurationDays?: number;
+  harajMonthlySubscriptionFee?: number;
+  harajSubscriptionDurationDays?: number;
+  realEstateFreeAdsPerUser?: number;
+  realEstateMonthlySubscriptionFee?: number;
+  realEstateSubscriptionDurationDays?: number;
   transportVehicleMultipliers?: Record<TransportVehicleType, number>;
   interDistrictSurcharge: number;
   interGovernorateSurcharge: number;
@@ -1676,6 +1726,12 @@ export interface HarajListing {
   moderationFlags?: string[];
   moderatedAt?: string;
   moderatedByName?: string;
+  expiresAt?: string;
+  durationDays?: number;
+  listingFee?: number;
+  feePaymentReference?: string;
+  renewedCount?: number;
+  lastRenewedAt?: string;
   createdAt: string;
   updatedAt: string;
 }

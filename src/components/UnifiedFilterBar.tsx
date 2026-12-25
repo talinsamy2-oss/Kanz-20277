@@ -42,6 +42,7 @@ export interface UnifiedFilterBarProps {
   mobileExtraControls?: React.ReactNode;
   quickToggles?: UnifiedFilterQuickToggle[];
   categoryCards?: UnifiedCategoryCard[];
+  hideCategoryCardsOnDesktop?: boolean;
   activeFilterChips?: UnifiedFilterChip[];
   activeFilterCount: number;
   onResetFilters?: () => void;
@@ -74,6 +75,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
   mobileExtraControls,
   quickToggles = [],
   categoryCards = [],
+  hideCategoryCardsOnDesktop = false,
   activeFilterChips = [],
   activeFilterCount,
   onResetFilters,
@@ -285,9 +287,13 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
           </div>
         )}
 
-        {/* Row 2: Visual Category Cards Carousel */}
+        {/* Row 2: Visual Category Cards Carousel (hidden on desktop when sidebar already shows categories) */}
         {categoryCards.length > 0 && (
-          <div className="overflow-x-auto no-scrollbar flex items-stretch gap-2 sm:gap-2.5 pt-0.5">
+          <div
+            className={`overflow-x-auto no-scrollbar flex items-stretch gap-2 sm:gap-2.5 pt-0.5 ${
+              hideCategoryCardsOnDesktop ? 'lg:hidden' : ''
+            }`}
+          >
             {categoryCards.map((card) => {
               const isActive = Boolean(card.active);
               return (

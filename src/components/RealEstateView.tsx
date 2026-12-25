@@ -30,6 +30,12 @@ import {
   Columns,
   Table2,
   Flag,
+  Heart,
+  List,
+  Navigation,
+  Share2,
+  Wallet,
+  Camera,
 } from 'lucide-react';
 import type {
   CommissionConfig,
@@ -62,6 +68,36 @@ import {
   validateRealTransferReference,
 } from '../utils/paymentMethodsEngine';
 import {
+  CURRENCY_META,
+  SUPPORTED_CURRENCY_CODES,
+} from '../utils/currencyEngine';
+import {
+  countUserRealEstateAds,
+  getRealEstatePostingEligibility,
+} from '../utils/realEstateSubscriptionEngine';
+import {
+  doesGovernorateMatch,
+  requestBrowserGeoPosition,
+  resolveNearestGovernorate,
+  sortItemsByNearestLocation,
+  type GeoPoint,
+} from '../utils/geoLocationEngine';
+import {
+  REAL_ESTATE_FAVORITES_STORAGE_KEY,
+  formatRealEstatePrice,
+  formatRelativeTimeAr,
+  getRealEstateCategoryCounts,
+  getRealEstateGovernorateCounts,
+  getRealEstateListingTypeCounts,
+  getRealEstateShortCode,
+  getSellerAvatarTone,
+  getSellerInitials,
+  isListingFresh,
+  matchesRealEstateSearch,
+  toggleFavoriteId,
+} from '../utils/realEstateUiHelpers';
+import { notifySystem } from '../utils/systemNotifications';
+import {
   compressImageToDataUrl,
   readVideoToDataUrl,
 } from '../utils/imageHelpers';
@@ -79,6 +115,7 @@ import {
   type UnifiedFilterChip,
 } from './UnifiedFilterBar';
 import { ReportContentModal } from './ReportContentModal';
+import { RealEstateSidebar } from './realEstate/RealEstateSidebar';
 import type { AppSection } from './TopNavbar';
 
 interface RealEstateViewProps {
@@ -109,15 +146,16 @@ interface RealEstateViewProps {
     contactPhone?: string;
     images: string[];
     videoUrl?: string;
-    feeWalletProvider: WalletProvider;
-    feePaymentReference: string;
+    feeWalletProvider?: WalletProvider;
+    feePaymentReference?: string;
     paymentReceiptPhoto?: string;
   }) => Promise<void>;
   onRenewAd: (
     adId: string,
     payload: {
-      feeWalletProvider: WalletProvider;
-      feePaymentReference: string;
+      paymentMethod?: 'wallet' | 'transfer_ref';
+      feeWalletProvider?: WalletProvider;
+      feePaymentReference?: string;
       paymentReceiptPhoto?: string;
     }
   ) => Promise<void>;
@@ -139,6 +177,7 @@ interface RealEstateViewProps {
     reason: string;
     details?: string;
   }) => Promise<{ quarantined?: boolean } | void>;
+  onActivateSubscription?: () => Promise<void>;
   activeCurrency?: SupportedCurrencyCode;
   onChangeCurrency?: (currency: SupportedCurrencyCode) => void;
 }
@@ -157,6 +196,9 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
   onRequestCraftsmanService,
   onNavigateSection,
   onReportContent,
+  onActivateSubscription,
+  activeCurrency,
+  onChangeCurrency,
 }) => {
   const activeDigitalMethods = useMemo(
     () =>
@@ -205,9 +247,47 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
     }
   }, [currentUser?.id, currentUser?.governorate]);
   const [selectedFurnishing, setSelectedFurnishing] = useState<string>('all');
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [displayCurrency, setDisplayCurrency] = useState<SupportedCurrencyCode>(
+    activeCurrency || 'YER'
+  );
+  const [harajViewMode, setHarajViewMode] = useState<'list' | 'grid'>('list');
+  const [nearbyBusy, setNearbyBusy] = useState(false);
+  const [userGeoPoint, setUserGeoPoint] = useState<GeoPoint | null>(null);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem(REAL_ESTATE_FAVORITES_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((x): x is string => typeof x === 'string')
+        : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    if (activeCurrency) setDisplayCurrency(activeCurrency);
+  }, [activeCurrency]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(
+        REAL_ESTATE_FAVORITES_STORAGE_KEY,
+        JSON.stringify(favoriteIds)
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [favoriteIds]);
 
   // Modals
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [showSubModal, setShowSubModal] = useState(false);
+  const [subBusy, setSubBusy] = useState(false);
+  const [subError, setSubError] = useState('');
   const [selectedAdForDetail, setSelectedAdForDetail] =
     useState<RealEstateAd | null>(null);
   const [renewingAd, setRenewingAd] = useState<RealEstateAd | null>(null);
@@ -303,19 +383,40 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
     return ads.filter((a) => a.publisherId === currentUser.id);
   }, [ads, currentUser]);
 
+  const subscriptionEligibility = useMemo(() => {
+    const existingCount = currentUser
+      ? countUserRealEstateAds(currentUser.id, ads)
+      : 0;
+    return getRealEstatePostingEligibility({
+      user: currentUser,
+      existingAdsCount: existingCount,
+      config,
+      isAdminBypass: currentUser?.role === 'admin',
+    });
+  }, [currentUser, ads, config]);
+
+  const categoryCounts = useMemo(
+    () => getRealEstateCategoryCounts(activePublicAds),
+    [activePublicAds]
+  );
+  const listingTypeCounts = useMemo(
+    () => getRealEstateListingTypeCounts(activePublicAds),
+    [activePublicAds]
+  );
+  const governorateCounts = useMemo(
+    () => getRealEstateGovernorateCounts(activePublicAds, governorates),
+    [activePublicAds, governorates]
+  );
+
   const filteredMarketAds = useMemo(() => {
     let list = activePublicAds;
 
+    if (onlyFavorites) {
+      list = list.filter((a) => favoriteIds.includes(a.id));
+    }
+
     if (searchQuery.trim()) {
-      const q = searchQuery.trim().toLowerCase();
-      list = list.filter(
-        (a) =>
-          a.title.toLowerCase().includes(q) ||
-          a.description.toLowerCase().includes(q) ||
-          a.address.toLowerCase().includes(q) ||
-          a.district.toLowerCase().includes(q) ||
-          a.governorate.toLowerCase().includes(q)
-      );
+      list = list.filter((a) => matchesRealEstateSearch(a, searchQuery));
     }
 
     if (selectedCategory !== 'all') {
@@ -327,28 +428,87 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
     }
 
     if (selectedGovernorate !== 'all') {
-      list = list.filter((a) => a.governorate === selectedGovernorate);
+      list = list.filter((a) => doesGovernorateMatch(a.governorate, selectedGovernorate));
     }
 
     if (selectedFurnishing !== 'all') {
       list = list.filter((a) => a.furnishingStatus === selectedFurnishing);
     }
 
+    if (userGeoPoint) {
+      list = sortItemsByNearestLocation(list, userGeoPoint);
+    }
+
     return list;
   }, [
     activePublicAds,
+    onlyFavorites,
+    favoriteIds,
     searchQuery,
     selectedCategory,
     selectedListingType,
     selectedGovernorate,
     selectedFurnishing,
+    userGeoPoint,
   ]);
 
-  const handleOpenCreateModal = () => {
-    if (!currentUser) {
-      onOpenAuth();
+  const handleToggleFav = (adId: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const wasFav = favoriteIds.includes(adId);
+    setFavoriteIds((prev) => toggleFavoriteId(prev, adId));
+    notifySystem(
+      wasFav ? 'تمت إزالة العقار من المفضلة' : 'تم حفظ العقار في المفضلة',
+      'info'
+    );
+  };
+
+  const handleNearbyFilter = async () => {
+    setNearbyBusy(true);
+    const res = await requestBrowserGeoPosition({ timeoutMs: 10000 });
+    setNearbyBusy(false);
+    if (res.ok) {
+      setUserGeoPoint(res.coords);
+      const resolved = resolveNearestGovernorate(res.coords, governorates);
+      setSelectedGovernorate(resolved.governorate);
+      setActiveTab('market');
+      notifySystem(
+        resolved.insideYemen
+          ? `تم تحديد منطقتك الفعلية: ${resolved.governorate}`
+          : `موقعك خارج اليمن — عرض أقرب محافظة: ${resolved.governorate}`,
+        'success'
+      );
       return;
     }
+    if (currentUser?.governorate) {
+      setSelectedGovernorate(currentUser.governorate);
+      setActiveTab('market');
+      notifySystem(
+        `تعذر قراءة GPS؛ عرض عقارات ${currentUser.governorate}`,
+        'info'
+      );
+      return;
+    }
+    notifySystem(res.message, 'info');
+  };
+
+  const handleShareAd = async (ad: RealEstateAd) => {
+    const code = getRealEstateShortCode(ad);
+    const priceInfo = formatRealEstatePrice(
+      ad.price,
+      displayCurrency,
+      config.currencyConfig
+    );
+    const text = `${ad.title} (${code}) - ${priceInfo.primary}`;
+    try {
+      const url = `${window.location.origin}${window.location.pathname}?section=real_estate&ad=${encodeURIComponent(ad.id)}`;
+      await navigator.clipboard?.writeText(`${text}\n${url}`);
+      notifySystem('تم نسخ رابط العقار ورمزه للمشاركة', 'success');
+    } catch {
+      notifySystem(`رمز العقار: ${code}`, 'info');
+    }
+  };
+
+  const openCreateFormNow = () => {
     setFormError(null);
     setTitle('');
     setDescription('');
@@ -363,12 +523,15 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
     setFloorsCount(1);
     setFurnishingStatus('unfurnished');
     setSelectedAmenities(['ماء حكومي مستمر', 'كهرباء عمومي']);
-    setGovName(governorates[0]?.name || 'صنعاء (الأمانة)');
-    setDistrict(governorates[0]?.districts[0] || 'السبعين');
+    setGovName(currentUser?.governorate || governorates[0]?.name || 'صنعاء (الأمانة)');
+    const govMatch = governorates.find(
+      (g) => g.name === (currentUser?.governorate || governorates[0]?.name)
+    );
+    setDistrict(govMatch?.districts[0] || governorates[0]?.districts[0] || 'السبعين');
     setAddress('');
     setLat(undefined);
     setLng(undefined);
-    setContactPhone(currentUser.phone || '');
+    setContactPhone(currentUser?.phone || '');
     setUploadedPhotos([]);
     setVideoDataUrl('');
     setExternalVideoLink('');
@@ -376,6 +539,14 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
     setFeePaymentReference('');
     setReceiptPhoto('');
     setIsCreateModalOpen(true);
+  };
+
+  const handleOpenCreateModal = () => {
+    if (!currentUser) {
+      onOpenAuth();
+      return;
+    }
+    openCreateFormNow();
   };
 
   const handleFetchCurrentGps = () => {
@@ -480,11 +651,21 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
       setFormError('يرجى تحديد السعر / الإيجار بشكل صالح (500 ر.ي كحد أدنى).');
       return;
     }
-    const feeRefCheck = validateRealTransferReference(feePaymentReference);
-    if (!feeRefCheck.ok) {
-      setFormError(feeRefCheck.error);
-      return;
+    const isFreeOrSubscribed =
+      subscriptionEligibility.isAdminBypass ||
+      subscriptionEligibility.canPublishFree ||
+      subscriptionEligibility.hasActiveSubscription;
+
+    let cleanFeeRef: string | undefined;
+    if (!isFreeOrSubscribed) {
+      const feeRefCheck = validateRealTransferReference(feePaymentReference);
+      if (!feeRefCheck.ok) {
+        setFormError(feeRefCheck.error);
+        return;
+      }
+      cleanFeeRef = feeRefCheck.reference;
     }
+
     if (uploadedPhotos.length === 0) {
       setFormError('يرجى إرفاق صورة واحدة على الأقل للعقار.');
       return;
@@ -516,21 +697,28 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
         contactPhone: contactPhone.trim() || currentUser?.phone,
         images: uploadedPhotos,
         videoUrl: finalVideo,
-        feeWalletProvider,
-        feePaymentReference: feeRefCheck.reference,
+        feeWalletProvider: isFreeOrSubscribed ? 'jaib' : feeWalletProvider,
+        feePaymentReference: cleanFeeRef,
         paymentReceiptPhoto: receiptPhoto || undefined,
       });
 
       setIsCreateModalOpen(false);
       setActiveTab('my_ads');
       setActionSuccessMessage(
-        'تم تسجيل إعلانك العقاري بنجاح! الإعلان الآن بانتظار مطابقة الحوالة من قبل الإدارة وسينشر فور الاعتماد.'
+        isFreeOrSubscribed
+          ? 'تم نشر إعلانك العقاري بنجاح وتفعيله مباشرة!'
+          : 'تم تسجيل إعلانك العقاري بنجاح! الإعلان الآن بانتظار مطابقة الحوالة من قبل الإدارة وسينشر فور الاعتماد.'
       );
       setTimeout(() => setActionSuccessMessage(null), 7000);
     } catch (err: unknown) {
-      setFormError(
-        err instanceof Error ? err.message : 'فشل تسجيل الإعلان العقاري'
-      );
+      const msg = err instanceof Error ? err.message : 'فشل تسجيل الإعلان العقاري';
+      if (msg.includes('اشتراك') || msg.includes('المجاني')) {
+        setIsCreateModalOpen(false);
+        setSubError(msg);
+        setShowSubModal(true);
+      } else {
+        setFormError(msg);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -541,27 +729,47 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
     if (!renewingAd) return;
     setRenewError(null);
 
-    const renewRefCheck = validateRealTransferReference(renewRef);
-    if (!renewRefCheck.ok) {
-      setRenewError(renewRefCheck.error);
+    const hasManualRef = renewRef.trim().length > 0;
+    if (hasManualRef) {
+      const renewRefCheck = validateRealTransferReference(renewRef);
+      if (!renewRefCheck.ok) {
+        setRenewError(renewRefCheck.error);
+        return;
+      }
+      try {
+        setIsRenewingSubmitting(true);
+        await onRenewAd(renewingAd.id, {
+          paymentMethod: 'transfer_ref',
+          feeWalletProvider: renewWallet,
+          feePaymentReference: renewRefCheck.reference,
+          paymentReceiptPhoto: renewReceipt || undefined,
+        });
+        setRenewingAd(null);
+        setActionSuccessMessage(
+          'تم إرسال طلب تجديد الإعلان بنجاح، وستتم مراجعته وتفعيله فوراً من قبل الإدارة.'
+        );
+        setTimeout(() => setActionSuccessMessage(null), 7000);
+      } catch (err: unknown) {
+        setRenewError(
+          err instanceof Error ? err.message : 'تعذر إرسال طلب التجديد'
+        );
+      } finally {
+        setIsRenewingSubmitting(false);
+      }
       return;
     }
 
     try {
       setIsRenewingSubmitting(true);
-      await onRenewAd(renewingAd.id, {
-        feeWalletProvider: renewWallet,
-        feePaymentReference: renewRefCheck.reference,
-        paymentReceiptPhoto: renewReceipt || undefined,
-      });
+      await onRenewAd(renewingAd.id, { paymentMethod: 'wallet' });
       setRenewingAd(null);
       setActionSuccessMessage(
-        'تم إرسال طلب تجديد الإعلان بنجاح، وستتم مراجعته وتفعيله فوراً من قبل الإدارة.'
+        `تم تجديد الإعلان العقاري فوراً من المحفظة لمدة ${config.realEstateAdDurationDays || 30} يوماً.`
       );
       setTimeout(() => setActionSuccessMessage(null), 7000);
     } catch (err: unknown) {
       setRenewError(
-        err instanceof Error ? err.message : 'تعذر إرسال طلب التجديد'
+        err instanceof Error ? err.message : 'تعذر تجديد الإعلان من المحفظة'
       );
     } finally {
       setIsRenewingSubmitting(false);
@@ -676,6 +884,7 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
         }}
         searchPlaceholder="ابحث في العقارات (شقة، محل، شارع، حي)..."
         categoryCards={reCategoryCards}
+        hideCategoryCardsOnDesktop
         activeFilterChips={reActiveFilterChips}
         activeFilterCount={
           (searchQuery.trim() ? 1 : 0) +
@@ -694,25 +903,39 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
         resultCount={filteredMarketAds.length}
         resultLabel="عقار"
         primaryControls={
-          <select
-            id="re-gov-filter"
-            aria-label="تصفية حسب المحافظة"
-            value={selectedGovernorate}
-            onChange={(e) => {
-              setSelectedGovernorate(e.target.value);
-              setActiveTab('market');
-            }}
-            className="h-9 px-2 sm:px-2.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(255,255,255,0.12)] text-white border border-[rgba(253,230,138,0.30)] cursor-pointer max-w-[115px] sm:max-w-[160px]"
-          >
-            <option value="all" className="text-[#121619] bg-white">
-              كل المحافظات
-            </option>
-            {governorates.map((g) => (
-              <option key={g.id} value={g.name} className="text-[#121619] bg-white">
-                {g.name}
+          <div className="flex items-center gap-1.5">
+            <select
+              id="re-gov-filter"
+              aria-label="تصفية حسب المحافظة"
+              value={selectedGovernorate}
+              onChange={(e) => {
+                setSelectedGovernorate(e.target.value);
+                setActiveTab('market');
+              }}
+              className="h-9 px-2 sm:px-2.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(255,255,255,0.12)] text-white border border-[rgba(253,230,138,0.30)] cursor-pointer max-w-[115px] sm:max-w-[160px]"
+            >
+              <option value="all" className="text-[#121619] bg-white">
+                كل المحافظات
               </option>
-            ))}
-          </select>
+              {governorates.map((g) => (
+                <option key={g.id} value={g.name} className="text-[#121619] bg-white">
+                  {g.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleNearbyFilter}
+              disabled={nearbyBusy}
+              aria-label="تحديد الأقرب مني"
+              title="تحديد منطقتي الحالية وفرز الأقرب"
+              data-testid="re-top-nearby-btn"
+              className="h-9 px-2.5 rounded-lg bg-[rgba(255,255,255,0.12)] hover:bg-[rgba(255,255,255,0.2)] text-amber-200 border border-[rgba(253,230,138,0.35)] inline-flex items-center gap-1 text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              <Navigation className={`w-3.5 h-3.5 ${nearbyBusy ? 'animate-pulse' : ''}`} />
+              <span className="hidden sm:inline">الأقرب</span>
+            </button>
+          </div>
         }
         desktopExtraControls={
           <>
@@ -861,63 +1084,108 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
         ]}
       />
 
-      {/* Architectural Surface-Aware Header */}
-      <section
-        data-testid="realestate-hero"
-        className="relative kanz-theme-surface border-b border-[var(--kanz-border)] py-7 px-4 sm:px-6 overflow-hidden"
-      >
-        {realEstateCover && (
-          <img
-            src={realEstateCover}
-            alt=""
-            aria-hidden="true"
-            referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover opacity-10 pointer-events-none"
-          />
-        )}
-        <div className="relative max-w-7xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-5">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 text-xs font-bold text-[#0E7C5B]">
-              <Building2 className="w-4 h-4 text-[#D4A459]" />
-              <span>{siteContent.realEstateKicker}</span>
+      {/* Haraj-Style Emerald Full-Width Workspace */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-3">
+        {/* Compact Emerald Hero Banner matching Haraj */}
+        <section
+          data-testid="realestate-hero"
+          className="relative rounded-2xl bg-[#0E5B3A] text-white overflow-hidden"
+        >
+          {realEstateCover && (
+            <img
+              src={realEstateCover}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 w-full h-full object-cover opacity-10 pointer-events-none"
+            />
+          )}
+          <div className="relative p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex-1 min-w-0 text-right space-y-1">
+              <div className="inline-flex items-center gap-2 text-xs font-bold text-[#FDE68A]">
+                <Building2 className="w-4 h-4" />
+                <span>{siteContent.realEstateKicker}</span>
+              </div>
+              <h1 className="text-lg sm:text-xl font-bold leading-tight">
+                {siteContent.realEstateTitle}
+              </h1>
+              <p className="text-xs text-emerald-50/90 leading-relaxed max-w-2xl">
+                {siteContent.realEstateSubtitle}
+              </p>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 text-[11px] sm:text-xs font-semibold text-[#FDE68A] font-mono-num tabular-nums">
+                <span>{activePublicAds.length} عقار نشط</span>
+                <span>أول إعلان مجاني فقط</span>
+                <span>
+                  ثم {subscriptionEligibility.monthlyFeeYer.toLocaleString('en-US')} ر.ي لكل إعلان أو تجديد ({subscriptionEligibility.durationDays} يوماً ويُحذف تلقائياً إن لم يُجدّد)
+                </span>
+              </div>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold font-display tracking-tight text-[#121619]">
-              {siteContent.realEstateTitle}
-            </h1>
-            <p className="text-sm text-[#4B5563] max-w-2xl leading-relaxed">
-              {siteContent.realEstateSubtitle} (رسوم النشر:{' '}
-              <span className="font-bold font-mono-num tabular-nums text-[#0E7C5B]">
-                {formatYER(config.realEstateListingFee || 3000)}
-              </span>{' '}
-              لمدة{' '}
-              <span className="font-bold font-mono-num tabular-nums text-[#121619]">
-                {config.realEstateAdDurationDays || 30} يوماً
-              </span>
-              ).
-            </p>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={handleOpenCreateModal}
-              className="inline-flex items-center gap-2 bg-[#0E7C5B] hover:bg-[#0B6449] text-white font-bold px-5 py-3 rounded-xl transition-colors cursor-pointer min-h-[44px]"
+              className="min-h-[42px] px-4 sm:px-5 rounded-xl bg-[#D4A459] hover:bg-[#E0B56E] text-[#121619] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer whitespace-nowrap transition-colors"
             >
-              <Plus className="w-5 h-5" />
+              <Plus className="w-4 h-4" />
               <span>أضف إعلان عقار جديد</span>
             </button>
           </div>
-        </div>
-      </section>
 
-      {/* Main Container */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+          {currentUser && !subscriptionEligibility.isAdminBypass && (
+            <div
+              data-testid="real-estate-subscription-banner"
+              className={`relative px-4 sm:px-5 py-2 border-t flex flex-wrap items-center justify-between gap-2 text-xs ${
+                subscriptionEligibility.canPublishFree
+                  ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+                  : 'bg-[#FDF8EE] border-[#E6CE9A] text-[#5B4636]'
+              }`}
+            >
+              <span className="font-semibold">
+                {subscriptionEligibility.canPublishFree
+                  ? `رصيدك المتاح: إعلانك العقاري الأول مجاني بالكامل. بعد ذلك رسوم كل إعلان أو تجديد ${subscriptionEligibility.monthlyFeeYer.toLocaleString('en-US')} ر.ي لمدة ${subscriptionEligibility.durationDays} يوماً (يُحذف تلقائياً إن لم يُجدّد).`
+                  : `تم استخدام الإعلان العقاري المجاني الأول — رسوم نشر الإعلان الجديد أو تجديده ${subscriptionEligibility.monthlyFeeYer.toLocaleString('en-US')} ر.ي لكل إعلان من المحفظة أو بحوالة (مدة ${subscriptionEligibility.durationDays} يوماً ويُحذف تلقائياً إن لم يُجدّد).`}
+              </span>
+              <span className="font-bold font-mono-num tabular-nums text-[#0E5B3A]">
+                رصيدك: {formatYER(currentUser.walletBalance || 0)}
+              </span>
+            </div>
+          )}
+        </section>
+
         <InterfacePromoBanners
           config={config}
           placement="real_estate"
           onNavigateSection={onNavigateSection}
           compact
         />
+
+        {/* Compact Horizontal Categories, Listing Types & Popular Regions Bar */}
+        <RealEstateSidebar
+          categoryCounts={categoryCounts}
+          listingTypeCounts={listingTypeCounts}
+          totalActiveCount={activePublicAds.length}
+          selectedCategory={selectedCategory}
+          onSelectCategory={(cat) => {
+            setSelectedCategory(cat);
+            setActiveTab('market');
+          }}
+          selectedListingType={selectedListingType}
+          onSelectListingType={(type) => {
+            setSelectedListingType(type);
+            setActiveTab('market');
+          }}
+          governorateCounts={governorateCounts}
+          selectedGov={selectedGovernorate}
+          onSelectGov={(gov) => {
+            setSelectedGovernorate(gov);
+            setActiveTab('market');
+          }}
+          onAddAd={handleOpenCreateModal}
+          onNavigateSection={onNavigateSection}
+          subscriptionFeeYer={subscriptionEligibility.monthlyFeeYer}
+          subscriptionDays={subscriptionEligibility.durationDays}
+        />
+
         {/* Success Alert Banner */}
         {actionSuccessMessage && (
           <div className="bg-emerald-50 border border-emerald-300 text-emerald-800 p-4 rounded-xl flex items-center justify-between shadow-sm animate-fade-in">
@@ -1007,13 +1275,117 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
 
         {/* Tab 1: Market Ads View */}
         {activeTab === 'market' && (
-          <div className="space-y-6">
+          <div className="space-y-4">
+            {/* Haraj-Style Latest Properties Toolbar */}
+            <div className="bg-white border border-[#E2DFD7] rounded-2xl px-3 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-1.5">
+                <h2 className="text-sm sm:text-base font-bold text-[#121619]">
+                  أحدث العقارات
+                </h2>
+                <span className="text-xs font-mono-num tabular-nums text-[#6B7280]">
+                  · {filteredMarketAds.length} نتيجة
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar">
+                <button
+                  type="button"
+                  onClick={handleNearbyFilter}
+                  disabled={nearbyBusy}
+                  className="min-h-[36px] px-2.5 sm:px-3 py-1 rounded-xl border border-[#E2DFD7] bg-[#FAF9F5] text-[11px] sm:text-xs font-semibold text-[#374151] hover:border-[#0E5B3A]/50 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Navigation className="w-3.5 h-3.5 text-[#0E5B3A]" />
+                  <span>{nearbyBusy ? 'جاري التحديد...' : 'القريب'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="real-estate-favorites-toggle"
+                  aria-pressed={onlyFavorites}
+                  onClick={() => setOnlyFavorites((v) => !v)}
+                  className={`min-h-[36px] px-2.5 sm:px-3 py-1 rounded-xl border text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                    onlyFavorites
+                      ? 'bg-[#FEF2F2] border-[#DC2626] text-[#B91C1C]'
+                      : 'bg-[#FAF9F5] border-[#E2DFD7] text-[#374151] hover:border-[#DC2626]/50'
+                  }`}
+                >
+                  <Heart
+                    className={`w-3.5 h-3.5 ${
+                      onlyFavorites ? 'fill-current text-[#DC2626]' : ''
+                    }`}
+                  />
+                  <span>المفضلة</span>
+                  <span className="font-mono-num tabular-nums">
+                    ({favoriteIds.length})
+                  </span>
+                </button>
+
+                <select
+                  aria-label="العملة المعروضة في العقارات"
+                  value={displayCurrency}
+                  onChange={(e) => {
+                    const next = e.target.value as SupportedCurrencyCode;
+                    setDisplayCurrency(next);
+                    onChangeCurrency?.(next);
+                  }}
+                  className="min-h-[36px] px-2 py-1 rounded-xl border border-[#E2DFD7] bg-[#FAF9F5] text-[11px] sm:text-xs font-semibold text-[#121619] cursor-pointer shrink-0"
+                >
+                  {SUPPORTED_CURRENCY_CODES.map((code) => (
+                    <option key={code} value={code}>
+                      {CURRENCY_META[code].shortAr}
+                    </option>
+                  ))}
+                </select>
+
+                <div
+                  className="inline-flex items-center gap-0.5 p-0.5 rounded-xl border border-[#E2DFD7] bg-[#FAF9F5] shrink-0"
+                  role="group"
+                  aria-label="عرض قائمة أو شبكة"
+                >
+                  <button
+                    type="button"
+                    aria-label="عرض قائمة"
+                    aria-pressed={harajViewMode === 'list'}
+                    onClick={() => {
+                      setHarajViewMode('list');
+                      setVisitorReLayout('split_showcase');
+                    }}
+                    className={`w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer ${
+                      harajViewMode === 'list' && activeReLayout !== 'comparison_rows'
+                        ? 'bg-[#0E5B3A] text-white'
+                        : 'text-[#4B5563]'
+                    }`}
+                  >
+                    <List className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="عرض شبكة"
+                    aria-pressed={harajViewMode === 'grid'}
+                    onClick={() => {
+                      setHarajViewMode('grid');
+                      setVisitorReLayout('property_grid');
+                    }}
+                    className={`w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer ${
+                      harajViewMode === 'grid' && activeReLayout !== 'comparison_rows'
+                        ? 'bg-[#0E5B3A] text-white'
+                        : 'text-[#4B5563]'
+                    }`}
+                  >
+                    <LayoutGrid className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
             {/* Ads View (Admin + Visitor Controlled) */}
             {filteredMarketAds.length === 0 ? (
               <div className="bg-white rounded-2xl p-12 text-center border border-[#E2DFD7] space-y-3">
                 <Building2 className="w-12 h-12 text-[#6B7280] mx-auto" />
                 <h3 className="text-lg font-bold text-[#121619]">
-                  لا توجد إعلانات عقارية مطابقة حالياً
+                  {onlyFavorites
+                    ? 'لا توجد عقارات في المفضلة بعد'
+                    : 'لا توجد إعلانات عقارية مطابقة حالياً'}
                 </h3>
                 <p className="text-sm text-[#4B5563] max-w-md mx-auto">
                   جرب تغيير التصنيف أو المحافظة، أو كن أول من يضيف إعلاناً لهذا
@@ -1138,103 +1510,138 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
             ) : activeReLayout === 'split_showcase' ? (
               <div
                 data-testid="realestate-layout-split_showcase"
-                className="grid grid-cols-1 lg:grid-cols-2 gap-5"
+                className="flex flex-col gap-3"
               >
                 {filteredMarketAds.map((ad) => {
                   const specsSummary = formatRealEstateSpecsSummary(ad);
                   const firstImage = ad.images[0] || '';
+                  const isFav = favoriteIds.includes(ad.id);
+                  const priceInfo = formatRealEstatePrice(
+                    ad.price,
+                    displayCurrency,
+                    config.currencyConfig
+                  );
+                  const shortCode = getRealEstateShortCode(ad);
+                  const fresh = isListingFresh(ad.createdAt);
                   return (
                     <article
                       key={ad.id}
-                      className="cv-auto bg-white rounded-2xl overflow-hidden border border-[#E2DFD7] flex flex-col sm:flex-row group"
+                      onClick={() => handleOpenDetailModal(ad)}
+                      className="cv-auto bg-white border border-[#E2DFD7] rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-stretch justify-between gap-3.5 hover:border-[#0E5B3A]/60 transition-colors cursor-pointer group"
                     >
-                      <div className="relative w-full sm:w-52 aspect-[16/10] sm:aspect-auto bg-[#EFECE4] overflow-hidden shrink-0">
-                        {firstImage ? (
-                          <img
-                            src={sanitizeSafeMediaUrl(firstImage, '/src/assets/images/hero_yemen_commerce_1794956798825.jpg')}
-                            alt={ad.title}
-                            referrerPolicy="no-referrer"
-                            onError={(e) => {
-                              const img = e.currentTarget;
-                              if (!img.dataset.fbApplied) {
-                                img.dataset.fbApplied = '1';
-                                img.src = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
-                              }
-                            }}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            loading="lazy"
-                            decoding="async"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-[#0E7C5B] p-4">
-                            <Building2 className="w-9 h-9 opacity-80" />
-                            <span className="text-[11px] font-bold">
-                              {ad.governorate}
+                      <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                        <div className="relative w-28 h-24 sm:w-36 sm:h-28 rounded-xl bg-[#EFECE4] overflow-hidden shrink-0">
+                          {firstImage ? (
+                            <img
+                              src={sanitizeSafeMediaUrl(firstImage, '/src/assets/images/hero_yemen_commerce_1794956798825.jpg')}
+                              alt={ad.title}
+                              referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                const img = e.currentTarget;
+                                if (!img.dataset.fbApplied) {
+                                  img.dataset.fbApplied = '1';
+                                  img.src = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
+                                }
+                              }}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              loading="lazy"
+                              decoding="async"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-[#0E5B3A] p-2">
+                              <Building2 className="w-7 h-7 opacity-70" />
+                              <span className="text-[10px] font-bold">{ad.governorate}</span>
+                            </div>
+                          )}
+                          {ad.images.length > 0 && (
+                            <span className="absolute bottom-1.5 right-1.5 bg-[#121619]/75 text-white text-[10px] font-mono-num tabular-nums px-1.5 py-0.5 rounded inline-flex items-center gap-1">
+                              <Camera className="w-3 h-3" />
+                              {ad.images.length}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="text-[11px] text-[#6B7280] flex flex-wrap items-center gap-x-1.5">
+                            {fresh && (
+                              <>
+                                <span className="font-bold text-[#0E5B3A]">جديد</span>
+                                <span aria-hidden="true">·</span>
+                              </>
+                            )}
+                            <span className="font-semibold text-[#9A6F22]">
+                              {REAL_ESTATE_LISTING_TYPE_LABELS[ad.listingType]}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>{REAL_ESTATE_CATEGORY_LABELS[ad.category]}</span>
+                            <span aria-hidden="true">·</span>
+                            <span dir="ltr" className="font-mono-num inline-block">{shortCode}</span>
+                          </div>
+                          <h3 className="font-bold text-sm sm:text-base text-[#121619] line-clamp-1">
+                            {ad.title}
+                          </h3>
+                          <p className="text-xs text-[#4B5563] line-clamp-1">
+                            {specsSummary || ad.description}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#6B7280]">
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="w-3 h-3 text-[#0E5B3A]" />
+                              {ad.governorate} · {ad.district}
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="w-3 h-3" />
+                              {formatRelativeTimeAr(ad.createdAt)}
                             </span>
                           </div>
-                        )}
-                        <div className="absolute bottom-2.5 left-2.5 bg-black/65 text-white text-[11px] px-2 py-0.5 rounded-md flex items-center gap-1">
-                          <ImagePlus className="w-3 h-3" />
-                          <span>{ad.images.length}</span>
                         </div>
                       </div>
 
-                      <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                        <div className="space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
-                            <span className="text-[#0E7C5B]">
-                              {REAL_ESTATE_CATEGORY_LABELS[ad.category]}
-                            </span>
-                            <span className="text-[#6B7280]">·</span>
-                            <span className="text-[#9A6F22]">
-                              {REAL_ESTATE_LISTING_TYPE_LABELS[ad.listingType]}
-                            </span>
-                            <span className="text-[#6B7280]">·</span>
-                            <span className="text-[#6B7280]">
-                              {ad.governorate} - {ad.district}
-                            </span>
+                      <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0 border-t sm:border-t-0 pt-2.5 sm:pt-0 border-[#E2DFD7]">
+                        <div className="sm:text-left">
+                          <div className="text-base sm:text-lg font-bold font-mono-num tabular-nums text-[#0E5B3A] whitespace-nowrap">
+                            {priceInfo.primary}
                           </div>
-                          <h3 className="font-bold text-base text-[#121619] line-clamp-1">
-                            {ad.title}
-                          </h3>
-                          {specsSummary && (
-                            <p className="text-xs text-[#4B5563] font-medium">
-                              {specsSummary}
-                            </p>
+                          {ad.periodLabel && (
+                            <div className="text-[10px] text-[#6B7280]">/ {ad.periodLabel}</div>
                           )}
-                          <p className="text-xs text-[#6B7280] line-clamp-2">
-                            {ad.description}
-                          </p>
+                          {priceInfo.secondary && (
+                            <div className="text-[10px] font-mono-num tabular-nums text-[#6B7280]">
+                              ≈ {priceInfo.secondary}
+                            </div>
+                          )}
                         </div>
-
-                        <div className="pt-2.5 border-t border-[#E2DFD7] flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <span className="text-base font-extrabold font-mono-num tabular-nums text-[#0E7C5B]">
-                              {formatYER(ad.price)}
+                        <div className="flex items-center gap-1.5">
+                          <span className="hidden md:inline-flex items-center gap-1 text-[11px] text-[#4B5563]">
+                            <span
+                              className={`w-6 h-6 rounded-full text-[10px] font-bold inline-flex items-center justify-center ${getSellerAvatarTone(ad.publisherId)}`}
+                            >
+                              {getSellerInitials(ad.publisherName)}
                             </span>
-                            {ad.periodLabel && (
-                              <span className="text-xs text-[#6B7280] mr-1">
-                                / {ad.periodLabel}
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenDetailModal(ad)}
-                              className="px-3 py-1.5 rounded-lg bg-[#0E7C5B] text-white text-xs font-bold cursor-pointer"
-                            >
-                              التفاصيل
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onBookTransportForProperty?.(ad)}
-                              className="px-2.5 py-1.5 rounded-lg border border-[#E2DFD7] text-xs font-bold text-[#0E7C5B] inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Truck className="w-3.5 h-3.5" />
-                              <span>نقل</span>
-                            </button>
-                          </div>
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={isFav ? `إزالة ${ad.title} من المفضلة` : `حفظ ${ad.title} في المفضلة`}
+                            aria-pressed={isFav}
+                            onClick={(e) => handleToggleFav(ad.id, e)}
+                            className={`w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer ${
+                              isFav
+                                ? 'bg-[#FEF2F2] border-[#FCA5A5] text-[#DC2626]'
+                                : 'bg-[#FAF9F5] border-[#E2DFD7] text-[#6B7280] hover:text-[#DC2626]'
+                            }`}
+                          >
+                            <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onBookTransportForProperty?.(ad);
+                            }}
+                            className="h-9 px-2.5 rounded-xl border border-[#E2DFD7] text-[11px] font-bold text-[#0E5B3A] inline-flex items-center gap-1 cursor-pointer hover:bg-[#ECFDF5]"
+                          >
+                            <Truck className="w-3.5 h-3.5" />
+                            <span>نقل</span>
+                          </button>
                         </div>
                       </div>
                     </article>
@@ -1500,8 +1907,13 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                           {/* Remittance & Expiration Info */}
                           <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 pt-1">
                             <span>
-                              الحوالة: {WALLET_LABELS[ad.feeWalletProvider]} (مرجع:{' '}
-                              {ad.feePaymentReference})
+                              {ad.feePaymentReference === 'FREE-FIRST-AD'
+                                ? 'الباقة: إعلان أول مجاني بالكامل'
+                                : ad.feePaymentReference?.startsWith('SUB-ACTIVE-')
+                                  ? 'الباقة: ضمن اشتراك العقارات النشط'
+                                  : ad.feePaymentReference?.startsWith('ADMIN-')
+                                    ? 'الباقة: نشر مباشر من الإدارة'
+                                    : `الحوالة: ${WALLET_LABELS[ad.feeWalletProvider]} (مرجع: ${ad.feePaymentReference})`}
                             </span>
                             {ad.expiresAt && (
                               <span>
@@ -1654,14 +2066,38 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                   }
                 </span>
               </div>
-              <button
-                type="button"
-                aria-label="إغلاق تفاصيل العقار"
-                onClick={() => setSelectedAdForDetail(null)}
-                className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleToggleFav(selectedAdForDetail.id)}
+                  aria-label="حفظ في المفضلة"
+                  className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer"
+                >
+                  <Heart
+                    className={`w-4 h-4 ${
+                      favoriteIds.includes(selectedAdForDetail.id)
+                        ? 'fill-current text-[#DC2626]'
+                        : 'text-slate-600'
+                    }`}
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleShareAd(selectedAdForDetail)}
+                  aria-label="نسخ رابط العقار"
+                  className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 cursor-pointer"
+                >
+                  <Share2 className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="إغلاق تفاصيل العقار"
+                  onClick={() => setSelectedAdForDetail(null)}
+                  className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             <div className="p-6 space-y-6">
@@ -2562,129 +2998,161 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                 </div>
               </div>
 
-              {/* 5. Remittance Fee & Payment Verification */}
-              <div className="space-y-4 pt-2 border-t border-slate-100">
-                <div className="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 p-4 rounded-2xl space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-extrabold text-sm text-amber-900 flex items-center gap-1.5">
-                      <ShieldCheck className="w-4 h-4 text-amber-600" />
-                      <span>رسوم نشر الإعلان وتأكيد الحوالة</span>
-                    </span>
-                    <span className="bg-amber-200 text-amber-900 text-xs font-bold px-2.5 py-1 rounded-lg">
-                      {formatYER(config.realEstateListingFee || 3000)} /{' '}
-                      {config.realEstateAdDurationDays || 30} يوماً
-                    </span>
-                  </div>
-                  <p className="text-xs text-amber-800 leading-relaxed">
-                    يتم تفعيل الإعلان بعد مراجعة الحوالة بواسطة إدارة التطبيق.
-                    يرجى تحويل رسوم الإعلان إلى أحد حسابات المنصة المعتمدة:
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs pt-1">
-                    <div className="bg-white/80 p-2 rounded-lg border border-amber-200 font-medium">
-                      <span className="text-slate-500 block text-[10px]">
-                        محفظة جيب (Jaib):
-                      </span>
-                      <span className="font-bold text-slate-800">
-                        {config.platformJaibAccount || '777000111'}
-                      </span>
-                    </div>
-                    <div className="bg-white/80 p-2 rounded-lg border border-amber-200 font-medium">
-                      <span className="text-slate-500 block text-[10px]">
-                        ون كاش (OneCash):
-                      </span>
-                      <span className="font-bold text-slate-800">
-                        {config.platformOneCashAccount || '777000222'}
-                      </span>
-                    </div>
-                    <div className="bg-white/80 p-2 rounded-lg border border-amber-200 font-medium">
-                      <span className="text-slate-500 block text-[10px]">
-                        الكريمي حاسب:
-                      </span>
-                      <span className="font-bold text-slate-800">777000333</span>
+              {/* 5. First-Ad-Free Notice OR Remittance Fee */}
+              {subscriptionEligibility.isAdminBypass ||
+              subscriptionEligibility.canPublishFree ||
+              subscriptionEligibility.hasActiveSubscription ? (
+                <div className="pt-2 border-t border-slate-100">
+                  <div className="bg-[#ECFDF5] border border-[#A7F3D0] p-4 rounded-2xl flex items-start gap-3">
+                    <ShieldCheck className="w-5 h-5 text-[#0E5B3A] shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-bold text-sm text-[#065F46]">
+                        {subscriptionEligibility.isAdminBypass
+                          ? 'نشر مباشر بصلاحية الإدارة (بدون رسوم)'
+                          : subscriptionEligibility.canPublishFree
+                            ? 'إعلانك العقاري الأول مجاني بالكامل!'
+                            : 'مغطى باشتراكك النشط في العقارات'}
+                      </p>
+                      <p className="text-xs text-[#047857] leading-relaxed">
+                        {subscriptionEligibility.canPublishFree &&
+                        !subscriptionEligibility.isAdminBypass
+                          ? `لن يُخصم أي مبلغ عن هذا الإعلان الأول وسيتم تفعيله مباشرة. الإعلانات اللاحقة تتطلب اشتراكاً بقيمة ${formatYER(subscriptionEligibility.monthlyFeeYer)} / ${subscriptionEligibility.durationDays} يوماً.`
+                          : subscriptionEligibility.hasActiveSubscription
+                            ? `اشتراكك نشط حتى ${subscriptionEligibility.subscriptionExpiresAt?.slice(0, 10) || ''} ويمكنك النشر فوراً بدون حوالة.`
+                            : 'سيتم نشر الإعلان فوراً للباحثين.'}
+                      </p>
                     </div>
                   </div>
                 </div>
+              ) : (
+                <div className="space-y-4 pt-2 border-t border-slate-100">
+                  <div className="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 p-4 rounded-2xl space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-extrabold text-sm text-amber-900 flex items-center gap-1.5">
+                        <ShieldCheck className="w-4 h-4 text-amber-600" />
+                        <span>رسوم نشر الإعلان وتأكيد الحوالة</span>
+                      </span>
+                      <span className="bg-amber-200 text-amber-900 text-xs font-bold px-2.5 py-1 rounded-lg">
+                        {formatYER(subscriptionEligibility.monthlyFeeYer)} /{' '}
+                        {subscriptionEligibility.durationDays} يوماً
+                      </span>
+                    </div>
+                    <p className="text-xs text-amber-800 leading-relaxed">
+                      تم استهلاك إعلانك المجاني الأول. يمكنك تفعيل الاشتراك الفوري من المحفظة أو تحويل الرسوم وإدخال مرجع الحوالة:
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs pt-1">
+                      <div className="bg-white/80 p-2 rounded-lg border border-amber-200 font-medium">
+                        <span className="text-slate-500 block text-[10px]">
+                          محفظة جيب (Jaib):
+                        </span>
+                        <span className="font-bold text-slate-800">
+                          {config.platformJaibAccount || '777000111'}
+                        </span>
+                      </div>
+                      <div className="bg-white/80 p-2 rounded-lg border border-amber-200 font-medium">
+                        <span className="text-slate-500 block text-[10px]">
+                          ون كاش (OneCash):
+                        </span>
+                        <span className="font-bold text-slate-800">
+                          {config.platformOneCashAccount || '777000222'}
+                        </span>
+                      </div>
+                      <div className="bg-white/80 p-2 rounded-lg border border-amber-200 font-medium">
+                        <span className="text-slate-500 block text-[10px]">
+                          الكريمي حاسب:
+                        </span>
+                        <span className="font-bold text-slate-800">777000333</span>
+                      </div>
+                    </div>
+                  </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor="re-wallet"
-                      className="block text-xs font-bold text-slate-700 mb-1"
-                    >
-                      المحفظة / الحساب المحول إليه *
-                    </label>
-                    <select
-                      id="re-wallet"
-                      value={feeWalletProvider}
-                      onChange={(e) =>
-                        setFeeWalletProvider(e.target.value as WalletProvider)
-                      }
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
-                    >
-                      {activeDigitalMethods.map((pm) => (
-                        <option key={pm.code} value={pm.code}>
-                          {pm.nameAr || WALLET_LABELS[pm.code as WalletProvider] || pm.code}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="re-wallet"
+                        className="block text-xs font-bold text-slate-700 mb-1"
+                      >
+                        المحفظة / الحساب المحول إليه *
+                      </label>
+                      <select
+                        id="re-wallet"
+                        value={feeWalletProvider}
+                        onChange={(e) =>
+                          setFeeWalletProvider(e.target.value as WalletProvider)
+                        }
+                        className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+                      >
+                        {activeDigitalMethods.map((pm) => (
+                          <option key={pm.code} value={pm.code}>
+                            {pm.nameAr || WALLET_LABELS[pm.code as WalletProvider] || pm.code}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="re-ref"
+                        className="block text-xs font-bold text-slate-700 mb-1"
+                      >
+                        رقم مرجع الحوالة / العملية *
+                      </label>
+                      <input
+                        id="re-ref"
+                        type="text"
+                        required
+                        value={feePaymentReference}
+                        onChange={(e) => setFeePaymentReference(e.target.value)}
+                        placeholder="مثال: REF-994827"
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0E7C5B]"
+                      />
+                    </div>
                   </div>
 
                   <div>
                     <label
-                      htmlFor="re-ref"
+                      htmlFor="re-receipt"
                       className="block text-xs font-bold text-slate-700 mb-1"
                     >
-                      رقم مرجع الحوالة / العملية *
+                      صورة إشعار الحوالة (اختياري لتسريع التفعيل)
                     </label>
                     <input
-                      id="re-ref"
-                      type="text"
-                      required
-                      value={feePaymentReference}
-                      onChange={(e) => setFeePaymentReference(e.target.value)}
-                      placeholder="مثال: REF-994827"
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0E7C5B]"
+                      id="re-receipt"
+                      type="file"
+                      accept="image/*"
+                      onChange={handleReceiptUpload}
+                      className="w-full text-xs text-slate-500 file:mr-2 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200"
                     />
+                    {receiptPhoto && (
+                      <span className="text-[11px] text-emerald-600 font-bold mt-1 block">
+                        ✓ تم إرفاق صورة إشعار الحوالة
+                      </span>
+                    )}
                   </div>
                 </div>
-
-                <div>
-                  <label
-                    htmlFor="re-receipt"
-                    className="block text-xs font-bold text-slate-700 mb-1"
-                  >
-                    صورة إشعار الحوالة (اختياري لتسريع التفعيل)
-                  </label>
-                  <input
-                    id="re-receipt"
-                    type="file"
-                    accept="image/*"
-                    onChange={handleReceiptUpload}
-                    className="w-full text-xs text-slate-500 file:mr-2 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200"
-                  />
-                  {receiptPhoto && (
-                    <span className="text-[11px] text-emerald-600 font-bold mt-1 block">
-                      ✓ تم إرفاق صورة إشعار الحوالة
-                    </span>
-                  )}
-                </div>
-              </div>
+              )}
 
               {/* Submit Buttons */}
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
                 <button
                   type="button"
                   onClick={() => setIsCreateModalOpen(false)}
-                  className="px-5 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                  className="px-5 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
                   إلغاء
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="bg-[#0E7C5B] hover:bg-[#0b6348] text-white text-xs font-bold px-6 py-2.5 rounded-xl shadow-lg transition-all disabled:opacity-50"
+                  className="bg-[#0E5B3A] hover:bg-[#0B4A2F] text-white text-xs font-bold px-6 py-2.5 rounded-xl shadow-lg transition-all disabled:opacity-50 cursor-pointer"
                 >
-                  {isSubmitting ? 'جاري تسجيل الإعلان...' : 'إرسال الإعلان للمراجعة'}
+                  {isSubmitting
+                    ? 'جاري تسجيل الإعلان...'
+                    : subscriptionEligibility.isAdminBypass ||
+                        subscriptionEligibility.canPublishFree ||
+                        subscriptionEligibility.hasActiveSubscription
+                      ? 'نشر الإعلان العقاري الآن'
+                      : 'إرسال الإعلان للمراجعة'}
                 </button>
               </div>
             </form>
@@ -2764,20 +3232,26 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                 </select>
               </div>
 
+              <div className="p-3 bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl text-xs text-[#065F46] space-y-1">
+                <div className="font-bold">تجديد فوري من المحفظة (الافتراضي)</div>
+                <div>
+                  اترك رقم الحوالة فارغاً ليُخصم المبلغ ({formatYER(config.realEstateListingFee || 3000)}) فوراً من محفظتك ({formatYER(currentUser?.walletBalance || 0)}) وتتم إعادة تفعيل الإعلان مباشرة.
+                </div>
+              </div>
+
               <div>
                 <label
                   htmlFor="re-renew-ref"
                   className="block text-xs font-bold text-slate-700 mb-1"
                 >
-                  رقم مرجع الحوالة الجديد *
+                  رقم مرجع الحوالة اليدوية (اختياري)
                 </label>
                 <input
                   id="re-renew-ref"
                   type="text"
-                  required
                   value={renewRef}
                   onChange={(e) => setRenewRef(e.target.value)}
-                  placeholder="رقم إشعار أو مرجع الحوالة"
+                  placeholder="اتركه فارغاً للدفع الفوري من المحفظة"
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
                 />
               </div>
@@ -2811,13 +3285,124 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                   disabled={isRenewingSubmitting}
                   className="bg-[#0E7C5B] hover:bg-[#0b6348] text-white text-xs font-bold px-5 py-2 rounded-xl shadow-md disabled:opacity-50"
                 >
-                  {isRenewingSubmitting ? 'جاري الإرسال...' : 'تأكيد طلب التجديد'}
+                  {isRenewingSubmitting
+                    ? 'جاري التجديد...'
+                    : renewRef.trim()
+                      ? 'تأكيد طلب التجديد بالحوالة'
+                      : `تجديد فوري من المحفظة (${formatYER(config.realEstateListingFee || 3000)})`}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+      {/* Real Estate Subscription Activation Modal */}
+      {showSubModal && (
+        <div
+          className="fixed inset-0 z-[120] bg-[#121619]/65 backdrop-blur-xs flex items-center justify-center p-3"
+          role="dialog"
+          aria-modal="true"
+          aria-label="تفعيل اشتراك نشر إعلانات العقارات"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !subBusy) setShowSubModal(false);
+          }}
+        >
+          <div className="bg-white border border-[#E2DFD7] rounded-2xl w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E2DFD7] flex items-center justify-between bg-[#FCFBF8]">
+              <h2 className="text-base font-bold text-[#121619]">
+                باقة نشر إعلانات العقارات
+              </h2>
+              <button
+                type="button"
+                disabled={subBusy}
+                onClick={() => setShowSubModal(false)}
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-[#4B5563] hover:bg-[#F7F6F2] cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div className="bg-[#FDF8EE] border border-[#E6CE9A] rounded-2xl p-4 space-y-1.5 text-center">
+                <div className="text-xs font-semibold text-[#5B4636]">
+                  تم استهلاك إعلانك العقاري المجاني الأول
+                </div>
+                <div className="text-2xl font-bold font-mono-num tabular-nums text-[#0E5B3A]">
+                  {formatYER(subscriptionEligibility.monthlyFeeYer)}
+                </div>
+                <div className="text-xs text-[#4B5563]">
+                  نشر إعلانات عقارية مفتوحة لمدة {subscriptionEligibility.durationDays} يوماً
+                </div>
+              </div>
+
+              {currentUser && (
+                <div className="flex items-center justify-between text-xs bg-[#FAF9F5] border border-[#E2DFD7] rounded-xl px-3.5 py-2.5">
+                  <span className="text-[#4B5563] font-semibold flex items-center gap-1.5">
+                    <Wallet className="w-4 h-4 text-[#0E5B3A]" />
+                    رصيد محفظتك الحالي
+                  </span>
+                  <span className="font-bold font-mono-num tabular-nums text-[#121619]">
+                    {formatYER(currentUser.walletBalance || 0)}
+                  </span>
+                </div>
+              )}
+
+              {subError && (
+                <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{subError}</span>
+                </div>
+              )}
+
+              <p className="text-xs text-[#6B7280] leading-relaxed">
+                يتم خصم رسوم الباقة مباشرة من رصيد محفظتك في المنصة وتفعيل الاشتراك فوراً. يمكنك بعدها نشر إعلانات عقارية إضافية طوال مدة الباقة.
+              </p>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={subBusy}
+                  onClick={() => setShowSubModal(false)}
+                  className="min-h-[44px] px-4 rounded-xl border border-[#D1CEC5] text-xs font-semibold text-[#4B5563] cursor-pointer"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="button"
+                  disabled={subBusy || !onActivateSubscription}
+                  onClick={async () => {
+                    if (!onActivateSubscription) return;
+                    setSubError('');
+                    setSubBusy(true);
+                    try {
+                      await onActivateSubscription();
+                      setShowSubModal(false);
+                      setActionSuccessMessage(
+                        'تم تفعيل اشتراك العقارات بنجاح! يمكنك نشر إعلانك الآن.'
+                      );
+                      openCreateFormNow();
+                    } catch (err) {
+                      setSubError(
+                        err instanceof Error
+                          ? err.message
+                          : 'تعذر تفعيل الاشتراك. تأكد من كفاية رصيد المحفظة.'
+                      );
+                    } finally {
+                      setSubBusy(false);
+                    }
+                  }}
+                  className="min-h-[44px] px-5 rounded-xl bg-[#0E5B3A] hover:bg-[#0B4A2F] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {subBusy
+                    ? 'جاري التفعيل...'
+                    : `تفعيل الاشتراك (${formatYER(subscriptionEligibility.monthlyFeeYer)})`}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {reportingAd && onReportContent && (
         <ReportContentModal
           isOpen={true}

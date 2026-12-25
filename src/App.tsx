@@ -2165,6 +2165,18 @@ export default function App() {
     return data.listing;
   };
 
+  const handleActivateHarajSubscription = async () => {
+    const res = await apiFetch('/api/haraj/subscription/activate', {
+      method: 'POST',
+    });
+    const data = (await res.json().catch(() => ({}))) as { message?: string };
+    await refreshState();
+    notifySystem(
+      data.message || 'تم تفعيل اشتراك نشر إعلانات الحراج بنجاح.',
+      'success'
+    );
+  };
+
   const handleUpdateHarajListing = async (
     listingId: string,
     payload: Partial<HarajListing>
@@ -2278,6 +2290,18 @@ export default function App() {
     await refreshState();
   };
 
+  const handleActivateRealEstateSubscription = async () => {
+    const res = await apiFetch('/api/real-estate/subscription/activate', {
+      method: 'POST',
+    });
+    const data = (await res.json().catch(() => ({}))) as { message?: string };
+    await refreshState();
+    notifySystem(
+      data.message || 'تم تفعيل اشتراك نشر إعلانات العقارات بنجاح.',
+      'success'
+    );
+  };
+
   const handleCreateRealEstateAd = async (payload: {
     title: string;
     description: string;
@@ -2300,8 +2324,8 @@ export default function App() {
     contactPhone?: string;
     images: string[];
     videoUrl?: string;
-    feeWalletProvider: WalletProvider;
-    feePaymentReference: string;
+    feeWalletProvider?: WalletProvider;
+    feePaymentReference?: string;
     paymentReceiptPhoto?: string;
     currencyCode?: SupportedCurrencyCode;
   }) => {
@@ -2318,8 +2342,9 @@ export default function App() {
   const handleRenewRealEstateAd = async (
     adId: string,
     payload: {
-      feeWalletProvider: WalletProvider;
-      feePaymentReference: string;
+      paymentMethod?: 'wallet' | 'transfer_ref';
+      feeWalletProvider?: WalletProvider;
+      feePaymentReference?: string;
       paymentReceiptPhoto?: string;
     }
   ) => {
@@ -2662,6 +2687,8 @@ export default function App() {
       dir="rtl"
       data-app-shell={activeShellMode.id}
       data-platform-theme={activeSurfaceTheme.id}
+      data-comprehensive-theme={mergedSiteContent.activeComprehensiveTheme || 'yemen_emerald_clean'}
+      data-density={mergedSiteContent.uiDensity || 'balanced'}
       data-card-style={activeCardStyle.id}
       data-display-fit={displayPrefs.displayFit}
       data-bottom-nav={displayPrefs.bottomNavEnabled ? 'on' : 'off'}
@@ -2894,6 +2921,7 @@ export default function App() {
                 currentUser={currentUser}
                 onOpenAuth={() => setAuthModalOpen(true)}
                 onCreateListing={handleCreateHarajListing}
+                onActivateSubscription={handleActivateHarajSubscription}
                 onUpdateListing={handleUpdateHarajListing}
                 onDeleteListing={handleDeleteHarajListing}
                 onSendMessage={handleSendHarajMessage}
@@ -2938,6 +2966,7 @@ export default function App() {
                 }}
                 onNavigateSection={setActiveSection}
                 onReportContent={handleReportContent}
+                onActivateSubscription={handleActivateRealEstateSubscription}
                 activeCurrency={activeCurrency}
                 onChangeCurrency={handleChangeCurrency}
               />

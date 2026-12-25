@@ -198,6 +198,7 @@ export type JobPaymentMethod = 'free' | 'wallet' | 'transfer_ref';
 
 export interface JobsSectionConfig {
   enabled: boolean;
+  freeAdsPerUser?: number;
   postingFeeYer: number;
   featuredFeeYer: number;
   allowedDurationsDays: number[];
@@ -210,6 +211,7 @@ export interface JobsSectionConfig {
 
 export const DEFAULT_JOBS_SECTION_CONFIG: JobsSectionConfig = {
   enabled: true,
+  freeAdsPerUser: 1,
   postingFeeYer: 2000,
   featuredFeeYer: 5000,
   allowedDurationsDays: [7, 14, 30, 60],
@@ -1197,9 +1199,14 @@ export function normalizeJobsSectionConfig(raw?: Partial<JobsSectionConfig> | nu
 
   const postingFee = Number(raw.postingFeeYer);
   const featuredFee = Number(raw.featuredFeeYer);
+  const freeAdsRaw = Number(raw.freeAdsPerUser);
 
   return {
     enabled: typeof raw.enabled === 'boolean' ? raw.enabled : base.enabled,
+    freeAdsPerUser:
+      Number.isFinite(freeAdsRaw) && freeAdsRaw >= 0
+        ? Math.min(20, Math.round(freeAdsRaw))
+        : base.freeAdsPerUser ?? 1,
     postingFeeYer: Number.isFinite(postingFee) && postingFee >= 0 ? Math.min(1_000_000, Math.round(postingFee)) : base.postingFeeYer,
     featuredFeeYer: Number.isFinite(featuredFee) && featuredFee >= 0 ? Math.min(1_000_000, Math.round(featuredFee)) : base.featuredFeeYer,
     allowedDurationsDays: finalAllowed,
@@ -1222,6 +1229,12 @@ export function normalizeJobsSectionConfig(raw?: Partial<JobsSectionConfig> | nu
 export function validateJobsConfigInput(
   raw: Record<string, unknown>
 ): { ok: true; data: JobsSectionConfig } | { ok: false; error: string } {
+  if (raw.freeAdsPerUser !== undefined) {
+    const n = Number(raw.freeAdsPerUser);
+    if (!Number.isFinite(n) || n < 0 || n > 20) {
+      return { ok: false, error: 'عدد الإعلانات المجانية لكل مستخدم يجب أن يكون بين 0 و 20.' };
+    }
+  }
   if (raw.postingFeeYer !== undefined) {
     const n = Number(raw.postingFeeYer);
     if (!Number.isFinite(n) || n < 0 || n > 1_000_000) {
@@ -1287,14 +1300,15 @@ export function computeJobFeeSummary(params: {
   config: JobsSectionConfig;
   featured: boolean;
   isAdmin: boolean;
-}): { feeYer: number; featuredFeeYer: number; totalFeeYer: number } {
-  const { config, featured, isAdmin } = params;
+  isFirstFreeAd?: boolean;
+}): { feeYer: number; featuredFeeYer: number; totalFeeYer: number; isFirstFreeAd: boolean } {
+  const { config, featured, isAdmin, isFirstFreeAd = false } = params;
   if (isAdmin && config.allowFreeForAdmins) {
-    return { feeYer: 0, featuredFeeYer: 0, totalFeeYer: 0 };
+    return { feeYer: 0, featuredFeeYer: 0, totalFeeYer: 0, isFirstFreeAd: false };
   }
-  const feeYer = Math.max(0, Math.round(config.postingFeeYer || 0));
+  const feeYer = isFirstFreeAd ? 0 : Math.max(0, Math.round(config.postingFeeYer || 0));
   const featuredFeeYer = featured ? Math.max(0, Math.round(config.featuredFeeYer || 0)) : 0;
-  return { feeYer, featuredFeeYer, totalFeeYer: feeYer + featuredFeeYer };
+  return { feeYer, featuredFeeYer, totalFeeYer: feeYer + featuredFeeYer, isFirstFreeAd };
 }
 
 export function enrichJobWithLifecycle(job: JobListing, nowMs = Date.now()): JobListing {

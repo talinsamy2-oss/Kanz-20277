@@ -592,12 +592,8 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
   );
 
   // MODE 1: Smart Collapsible Sidebar Rail (Compact 248px / 72px)
-  if (shellMode === 'sidebar_rail') {
-    return (
-      <div className="min-h-screen flex flex-col">
-        {announcementBar}
-        <div className="flex-1 flex items-stretch">
-          {/* Desktop Persistent Collapsible Sidebar */}
+  const sidebarRailAside =
+    shellMode === 'sidebar_rail' ? (
           <aside
             data-testid="app-sidebar-rail"
             aria-label="شريط البوابات الجانبي"
@@ -788,9 +784,10 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
               </div>
             )}
           </aside>
+    ) : null;
 
-          {/* Main Content Column */}
-          <div className="flex-1 min-w-0 flex flex-col">
+  const sidebarRailHeader =
+    shellMode === 'sidebar_rail' ? (
             <header
               data-testid="app-shell-header"
               className="sticky top-0 z-40 h-14 md:h-16 px-3 sm:px-6 border-b backdrop-blur-md flex items-center justify-between gap-3"
@@ -842,23 +839,14 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
 
               {headerUtilityActions}
             </header>
-
-            <div className="flex-1 min-w-0">{children}</div>
-          </div>
-        </div>
-        {universalSidebarDrawer}
-      </div>
-    );
-  }
+    ) : null;
 
   // MODE 2: Clean Single Top Bar (Full-width 1520px Canvas + Overflow Menu)
-  if (shellMode === 'top_bar') {
-    const primaryTopItems = visibleNavItems.slice(0, 5);
-    const overflowTopItems = visibleNavItems.slice(5);
-    const activeInOverflow = overflowTopItems.some((item) => item.id === activeSection);
-    return (
-      <div className="min-h-screen flex flex-col">
-        {announcementBar}
+  const primaryTopItems = visibleNavItems.slice(0, 5);
+  const overflowTopItems = visibleNavItems.slice(5);
+  const activeInOverflow = overflowTopItems.some((item) => item.id === activeSection);
+  const topBarHeader =
+    shellMode === 'top_bar' ? (
         <header
           data-testid="app-top-bar"
           className="sticky top-0 z-40 border-b backdrop-blur-md"
@@ -1011,18 +999,11 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
             {headerUtilityActions}
           </div>
         </header>
-
-        <div className="flex-1 min-w-0">{children}</div>
-        {universalSidebarDrawer}
-      </div>
-    );
-  }
+    ) : null;
 
   // MODE 3: Focus Canvas + Collapsible Floating Bar (92%+ Viewport for Media & Listings)
-  if (shellMode === 'floating_dock') {
-    return (
-      <div className="min-h-screen flex flex-col">
-        {announcementBar}
+  const floatingDockHeader =
+    shellMode === 'floating_dock' ? (
         <header
           data-testid="app-shell-header"
           className="sticky top-0 z-40 border-b backdrop-blur-md"
@@ -1079,13 +1060,10 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
             {headerUtilityActions}
           </div>
         </header>
+    ) : null;
 
-        {/* Safe bottom padding ensures the floating bar never covers card baselines */}
-        <div className={`flex-1 min-w-0 ${focusBarHidden ? 'pb-4' : 'md:pb-20'}`}>
-          {children}
-        </div>
-
-        {/* Collapsible Focus Floating Bar (Desktop/Tablet) */}
+  const floatingDockBar =
+    shellMode === 'floating_dock' ? (
         <div
           data-testid="app-floating-dock"
           className="no-print hidden md:flex fixed bottom-3 left-1/2 -translate-x-1/2 z-40 items-center gap-1.5"
@@ -1158,16 +1136,11 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
             </nav>
           )}
         </div>
-
-        {universalSidebarDrawer}
-      </div>
-    );
-  }
+    ) : null;
 
   // MODE 4: Dual-Tier Operations Bar (Compact 48px + 44px = 92px total)
-  return (
-    <div className="min-h-screen flex flex-col">
-      {announcementBar}
+  const commandBarHeader =
+    shellMode === 'command_bar' ? (
       <header
         data-testid="app-command-bar"
         className="sticky top-0 z-40 border-b backdrop-blur-md"
@@ -1270,8 +1243,32 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
           </div>
         </nav>
       </header>
+    ) : null;
 
-      <div className="flex-1 min-w-0">{children}</div>
+  return (
+    <div className="min-h-screen flex flex-col">
+      {announcementBar}
+      {topBarHeader}
+      {floatingDockHeader}
+      {commandBarHeader}
+      <div className="flex-1 flex items-stretch">
+        {sidebarRailAside}
+        <div className="flex-1 min-w-0 flex flex-col">
+          {sidebarRailHeader}
+          <div
+            className={`flex-1 min-w-0 ${
+              shellMode === 'floating_dock'
+                ? focusBarHidden
+                  ? 'pb-4'
+                  : 'md:pb-20'
+                : ''
+            }`}
+          >
+            {children}
+          </div>
+        </div>
+      </div>
+      {floatingDockBar}
       {universalSidebarDrawer}
     </div>
   );

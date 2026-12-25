@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { getAuthBearerHeaders } from '../services/localAppStorage';
 import {
   AlertCircle,
+  ArrowUpDown,
   BadgeCheck,
   Briefcase,
   Building2,
@@ -10,11 +11,13 @@ import {
   Clock,
   ExternalLink,
   GraduationCap,
+  LocateFixed,
   Mail,
   MapPin,
   Phone,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Share2,
@@ -45,11 +48,30 @@ import {
   type JobsSectionConfig,
 } from '../utils/communityHubEngine';
 import { WebMediaSearchModal } from './media/WebMediaSearchModal';
+import {
+  doesGovernorateMatch,
+  getGovernorateCenter,
+  requestBrowserGeoPosition,
+  resolveNearestGovernorate,
+  sortItemsByNearestLocation,
+  type GeoPoint,
+} from '../utils/geoLocationEngine';
+import { notifySystem } from '../utils/systemNotifications';
 
 export interface JobsViewProps {
   currentUser: PlatformUser | null;
   governorates?: Array<{ id: string; name: string }>;
   onOpenAuth: () => void;
+  externalSearchQuery?: string;
+  onExternalSearchChange?: (q: string) => void;
+  externalSortBy?: 'newest' | 'deadline' | 'salary' | 'nearest';
+  onExternalSortChange?: (s: 'newest' | 'deadline' | 'salary' | 'nearest') => void;
+  externalGov?: string;
+  onExternalGovChange?: (gov: string) => void;
+  userGeoPoint?: GeoPoint | null;
+  onUserGeoPointChange?: (pt: GeoPoint) => void;
+  hideInnerSearch?: boolean;
+  hideInnerGovFilter?: boolean;
 }
 
 function getAuthHeaders(): Record<string, string> {
@@ -74,22 +96,78 @@ export const JobsView: React.FC<JobsViewProps> = ({
   currentUser,
   governorates = [],
   onOpenAuth,
+  externalSearchQuery,
+  onExternalSearchChange,
+  externalSortBy,
+  onExternalSortChange,
+  externalGov,
+  onExternalGovChange,
+  userGeoPoint: externalUserGeoPoint,
+  onUserGeoPointChange,
+  hideInnerSearch = false,
+  hideInnerGovFilter = false,
 }) => {
   const [activeTab, setActiveTab] = useState<'browse' | 'my_apps' | 'posted'>('browse');
   const [jobs, setJobs] = useState<JobListing[]>([]);
   const [myPostedJobs, setMyPostedJobs] = useState<JobListing[]>([]);
   const [jobsConfig, setJobsConfig] = useState<JobsSectionConfig>(DEFAULT_JOBS_SECTION_CONFIG);
+  const [jobsQuota, setJobsQuota] = useState<{
+    freeAdsPerUser: number;
+    publishedCount: number;
+    freeAdsRemaining: number;
+    isFirstFreeAd: boolean;
+    isAdminFree: boolean;
+    postingFeeYer: number;
+    durationDays: number;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Filters
-  const [searchQuery, setSearchQuery] = useState('');
+  const [localSearchQuery, setLocalSearchQuery] = useState('');
   const [selectedCat, setSelectedCat] = useState<'all' | JobCategory>('all');
   const [selectedWorkType, setSelectedWorkType] = useState<'all' | JobWorkType>('all');
-  const [selectedGov, setSelectedGov] = useState('all');
+  const [localSelectedGov, setLocalSelectedGov] = useState('all');
+  const [localUserGeoPoint, setLocalUserGeoPoint] = useState<GeoPoint | null>(null);
+  const [nearbyBusy, setNearbyBusy] = useState(false);
   const [quickFilter, setQuickFilter] = useState<'all' | 'featured' | 'closing_soon'>('all');
-  const [sortBy, setSortBy] = useState<'newest' | 'deadline' | 'salary'>('newest');
+  const [localSortBy, setLocalSortBy] = useState<'newest' | 'deadline' | 'salary' | 'nearest'>('newest');
+
+  const searchQuery = externalSearchQuery !== undefined ? externalSearchQuery : localSearchQuery;
+  const setSearchQuery = onExternalSearchChange || setLocalSearchQuery;
+  const sortBy = externalSortBy !== undefined ? externalSortBy : localSortBy;
+  const setSortBy = onExternalSortChange || setLocalSortBy;
+  const selectedGov = externalGov !== undefined ? externalGov : localSelectedGov;
+  const setSelectedGov = onExternalGovChange || setLocalSelectedGov;
+  const activeGeoPoint = externalUserGeoPoint !== undefined ? externalUserGeoPoint : localUserGeoPoint;
+  const updateGeoPoint = (pt: GeoPoint) => {
+    setLocalUserGeoPoint(pt);
+    onUserGeoPointChange?.(pt);
+  };
+
+  const handleLocateNearby = async () => {
+    setNearbyBusy(true);
+    const res = await requestBrowserGeoPosition({ timeoutMs: 10000 });
+    setNearbyBusy(false);
+    if (!res.ok) {
+      notifySystem(res.message, 'info');
+      return;
+    }
+    updateGeoPoint(res.coords);
+    const resolved = resolveNearestGovernorate(
+      res.coords,
+      governorates.length > 0 ? governorates : govOptions
+    );
+    setSelectedGov(resolved.governorate);
+    setSortBy('nearest');
+    notifySystem(
+      resolved.insideYemen
+        ? `تم تحديد منطقتك الفعلية: ${resolved.governorate} وفرز الأقرب`
+        : `موقعك خارج اليمن — عرض أقرب محافظة: ${resolved.governorate}`,
+      'success'
+    );
+  };
 
   // Detail modal
   const [detailJob, setDetailJob] = useState<JobListing | null>(null);
@@ -177,12 +255,28 @@ export const JobsView: React.FC<JobsViewProps> = ({
         setJobDurationDays(data.config.defaultDurationDays || 30);
         setRenewDuration(data.config.defaultDurationDays || 30);
       }
+      if (currentUser) {
+        try {
+          const qRes = await fetch('/api/jobs/config', {
+            headers: getAuthHeaders(),
+            credentials: 'include',
+          });
+          const qData = await qRes.json().catch(() => ({}));
+          if (qRes.ok && qData.quota) {
+            setJobsQuota(qData.quota);
+          }
+        } catch {
+          // Non-fatal quota preview error
+        }
+      } else {
+        setJobsQuota(null);
+      }
     } catch {
       setError('تعذر الاتصال بالخادم.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentUser]);
 
   const fetchMyPostedJobs = useCallback(async () => {
     if (!currentUser) return;
@@ -252,7 +346,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
     const result = publicJobs.filter((j) => {
       if (selectedCat !== 'all' && j.category !== selectedCat) return false;
       if (selectedWorkType !== 'all' && j.workType !== selectedWorkType) return false;
-      if (selectedGov !== 'all' && j.governorate !== selectedGov) return false;
+      if (selectedGov !== 'all' && !doesGovernorateMatch(j.governorate, selectedGov)) return false;
       if (quickFilter === 'featured' && !j.featured) return false;
       if (
         quickFilter === 'closing_soon' &&
@@ -267,6 +361,15 @@ export const JobsView: React.FC<JobsViewProps> = ({
       return true;
     });
 
+    if (sortBy === 'nearest') {
+      const origin =
+        activeGeoPoint ||
+        (selectedGov !== 'all' ? getGovernorateCenter(selectedGov) : null);
+      if (origin) {
+        return sortItemsByNearestLocation(result, origin);
+      }
+    }
+
     return [...result].sort((a, b) => {
       if (Boolean(a.featured) !== Boolean(b.featured)) return a.featured ? -1 : 1;
       if (sortBy === 'deadline') {
@@ -277,7 +380,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
       }
       return Date.parse(b.createdAt) - Date.parse(a.createdAt);
     });
-  }, [publicJobs, selectedCat, selectedWorkType, selectedGov, quickFilter, searchQuery, sortBy]);
+  }, [publicJobs, selectedCat, selectedWorkType, selectedGov, quickFilter, searchQuery, sortBy, activeGeoPoint]);
 
   const kpiStats = useMemo(() => {
     const active = publicJobs.filter((j) => j.status === 'open').length;
@@ -294,8 +397,9 @@ export const JobsView: React.FC<JobsViewProps> = ({
         config: jobsConfig,
         featured: jobFeatured,
         isAdmin,
+        isFirstFreeAd: Boolean(jobsQuota?.isFirstFreeAd),
       }),
-    [jobsConfig, jobFeatured, isAdmin]
+    [jobsConfig, jobFeatured, isAdmin, jobsQuota?.isFirstFreeAd]
   );
 
   const computedExpiryPreview = useMemo(
@@ -594,6 +698,110 @@ export const JobsView: React.FC<JobsViewProps> = ({
       data-testid="jobs-view"
       className="max-w-[1440px] mx-auto px-3.5 sm:px-6 py-4 sm:py-6 space-y-5"
     >
+      {/* Sticky Unified Obsidian Top Search, Governorate & Sort Bar (Standalone / Logged-in mode) */}
+      {!hideInnerSearch && (
+        <div
+          data-testid="jobs-top-search-sort-bar"
+          className="sticky top-14 md:top-16 z-30 -mx-3.5 sm:-mx-6 -mt-4 sm:-mt-6 bg-[#171614]/95 backdrop-blur-md border-b border-[#2D2922] shadow-sm"
+        >
+          <div className="max-w-[1440px] mx-auto px-2.5 sm:px-6 py-2.5 flex flex-nowrap items-center gap-1.5 sm:gap-2">
+            <div className="relative flex-1 min-w-0 flex items-center bg-white rounded-xl ring-1 ring-white/10 focus-within:ring-2 focus-within:ring-[#C8A24D]">
+              <Search className="w-4 h-4 text-[#78716C] absolute right-2.5 sm:right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="ابحث بالمسمى الوظيفي، أو الجهة..."
+                aria-label="بحث في الوظائف"
+                className="w-full min-h-[42px] rounded-xl bg-transparent pr-8 sm:pr-10 pl-8 text-xs sm:text-sm text-[#1C1917] placeholder:text-[#8C8478] focus:outline-none truncate"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="مسح البحث"
+                  className="absolute left-2 w-7 h-7 rounded-lg inline-flex items-center justify-center text-[#78716C] hover:text-[#1C1917] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div className="relative flex items-center shrink-0">
+                <MapPin className="w-3.5 h-3.5 text-[#D4AF5A] absolute right-2 sm:right-2.5 pointer-events-none" />
+                <select
+                  value={selectedGov}
+                  onChange={(e) => setSelectedGov(e.target.value)}
+                  aria-label="فرز حسب المحافظة"
+                  className="min-h-[42px] max-w-[92px] sm:max-w-[160px] rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-6 sm:pr-7 pl-1.5 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer"
+                >
+                  <option value="all" className="text-[#121619] bg-white">كل المحافظات</option>
+                  {govOptions.map((g) => (
+                    <option key={g} value={g} className="text-[#121619] bg-white">
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                data-testid="jobs-top-nearby-btn"
+                onClick={handleLocateNearby}
+                disabled={nearbyBusy}
+                aria-label="تحديد الأقرب مني"
+                title="تحديد منطقتي الحالية وفرز الأقرب"
+                className="min-h-[42px] w-[38px] sm:w-auto sm:px-3 rounded-xl border border-[#C8A24D]/45 bg-[#25211A] hover:bg-[#312B22] text-[#E5C97B] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                <LocateFixed className={`w-3.5 h-3.5 shrink-0 ${nearbyBusy ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline whitespace-nowrap">الأقرب</span>
+              </button>
+            </div>
+            <div className="relative flex items-center shrink-0">
+              <ArrowUpDown className="w-3.5 h-3.5 text-[#D4AF5A] absolute right-2 sm:right-3 pointer-events-none" />
+              <select
+                value={sortBy}
+                onChange={(e) => {
+                  const next = e.target.value as 'newest' | 'deadline' | 'salary' | 'nearest';
+                  setSortBy(next);
+                  if (next === 'nearest' && !activeGeoPoint) {
+                    void handleLocateNearby();
+                  }
+                }}
+                aria-label="ترتيب الوظائف"
+                className="min-h-[42px] max-w-[84px] sm:max-w-none rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-6 sm:pr-8 pl-1.5 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer"
+              >
+                <option value="newest" className="text-[#121619] bg-white">الأحدث</option>
+                <option value="nearest" className="text-[#121619] bg-white">الأقرب لموقعي</option>
+                <option value="deadline" className="text-[#121619] bg-white">الأقرب إغلاقاً</option>
+                <option value="salary" className="text-[#121619] bg-white">الأعلى راتباً</option>
+              </select>
+            </div>
+            {(searchQuery.trim() ||
+              sortBy !== 'newest' ||
+              selectedGov !== 'all' ||
+              selectedCat !== 'all' ||
+              selectedWorkType !== 'all' ||
+              quickFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSortBy('newest');
+                  setSelectedGov('all');
+                  setSelectedCat('all');
+                  setSelectedWorkType('all');
+                  setQuickFilter('all');
+                }}
+                className="min-h-[42px] px-3 rounded-xl bg-[#C8A24D] text-[#171614] hover:bg-[#B89038] text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>إعادة ضبط</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Editorial YemenHR-style Header */}
       <div className="rounded-2xl bg-[#121619] text-[#F5F2EB] border border-[#272D33] p-5 sm:p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-2 max-w-2xl">
@@ -655,9 +863,11 @@ export const JobsView: React.FC<JobsViewProps> = ({
             {jobsConfig.enabled
               ? isAdmin && jobsConfig.allowFreeForAdmins
                 ? 'النشر مجاني لحساب الإدارة'
-                : jobsConfig.postingFeeYer > 0
-                  ? `رسوم النشر: ${jobsConfig.postingFeeYer.toLocaleString('en-US')} ر.ي • مدة افتراضية ${jobsConfig.defaultDurationDays} يوم`
-                  : `نشر مجاني • مدة العرض ${jobsConfig.defaultDurationDays} يوم`
+                : jobsQuota?.isFirstFreeAd
+                  ? `إعلانك الأول مجاني • ثم ${jobsConfig.postingFeeYer.toLocaleString('en-US')} ر.ي لكل إعلان/تجديد • يُحذف تلقائياً بعد ${jobsConfig.defaultDurationDays} يوماً`
+                  : jobsConfig.postingFeeYer > 0
+                    ? `أول إعلان مجاني • الإعلان التالي/التجديد: ${jobsConfig.postingFeeYer.toLocaleString('en-US')} ر.ي • يُحذف تلقائياً بعد ${jobsConfig.defaultDurationDays} يوماً`
+                    : `نشر مجاني • مدة العرض ${jobsConfig.defaultDurationDays} يوماً`
               : 'النشر متوقف مؤقتاً من الإدارة'}
           </span>
         </div>
@@ -724,39 +934,33 @@ export const JobsView: React.FC<JobsViewProps> = ({
       {/* BROWSE TAB (YemenHR-style Structured Board) */}
       {activeTab === 'browse' && (
         <div className="space-y-4">
-          {/* Search & Filter Panel */}
-          <div className="rounded-xl bg-white border border-[#E2DFD7] p-3.5 space-y-3 shadow-xs">
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
-              <div className="relative md:col-span-5">
-                <Search className="w-4 h-4 text-[#6B7280] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="ابحث بالمسمى الوظيفي، الجهة المعلنة، أو التخصص..."
-                  className="w-full min-h-[42px] pr-9 pl-3 rounded-lg border border-[#D1CEC5] text-sm bg-[#FAF9F6] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0E7C5B]"
-                />
-              </div>
-
-              <select
-                value={selectedGov}
-                onChange={(e) => setSelectedGov(e.target.value)}
-                aria-label="المحافظة"
-                className="md:col-span-2 min-h-[42px] px-2.5 rounded-lg border border-[#D1CEC5] text-xs sm:text-sm bg-[#FAF9F6]"
-              >
-                <option value="all">كل المحافظات</option>
-                {govOptions.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-              </select>
+          {/* Slim Single-Row Hairline Filter Bar (no duplicate search or sort boxes) */}
+          <div
+            id="jobs-filters-bar"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-[#E2DFD7] pb-3 scroll-mt-20"
+          >
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
+              {!hideInnerGovFilter && hideInnerSearch && (
+                <select
+                  value={selectedGov}
+                  onChange={(e) => setSelectedGov(e.target.value)}
+                  aria-label="المحافظة"
+                  className="min-h-[38px] px-3 rounded-lg border border-[#D1CEC5] text-xs font-semibold bg-white text-[#121619] cursor-pointer shrink-0"
+                >
+                  <option value="all">كل المحافظات</option>
+                  {govOptions.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              )}
 
               <select
                 value={selectedCat}
                 onChange={(e) => setSelectedCat(e.target.value as 'all' | JobCategory)}
                 aria-label="القطاع"
-                className="md:col-span-2 min-h-[42px] px-2.5 rounded-lg border border-[#D1CEC5] text-xs sm:text-sm bg-[#FAF9F6]"
+                className="min-h-[38px] px-3 rounded-lg border border-[#D1CEC5] text-xs font-semibold bg-white text-[#121619] cursor-pointer shrink-0"
               >
                 <option value="all">كل القطاعات</option>
                 {(Object.keys(JOB_CATEGORY_LABELS) as JobCategory[]).map((c) => (
@@ -770,7 +974,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
                 value={selectedWorkType}
                 onChange={(e) => setSelectedWorkType(e.target.value as 'all' | JobWorkType)}
                 aria-label="نوع الدوام"
-                className="md:col-span-3 min-h-[42px] px-2.5 rounded-lg border border-[#D1CEC5] text-xs sm:text-sm bg-[#FAF9F6]"
+                className="min-h-[38px] px-3 rounded-lg border border-[#D1CEC5] text-xs font-semibold bg-white text-[#121619] cursor-pointer shrink-0"
               >
                 <option value="all">كل أنواع الدوام</option>
                 {(Object.keys(JOB_WORK_TYPE_LABELS) as JobWorkType[]).map((w) => (
@@ -781,40 +985,28 @@ export const JobsView: React.FC<JobsViewProps> = ({
               </select>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#F0EDE6]">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[
-                  { id: 'all', label: 'الكل' },
-                  { id: 'featured', label: 'وظائف مميزة' },
-                  { id: 'closing_soon', label: 'تنتهي خلال 3 أيام' },
-                ].map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setQuickFilter(opt.id as 'all' | 'featured' | 'closing_soon')}
-                    className={`px-3 py-1.5 rounded-md text-xs font-bold border transition cursor-pointer ${
-                      quickFilter === opt.id
-                        ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
-                        : 'bg-[#FAF9F6] text-[#374151] border-[#D1CEC5] hover:bg-white'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-[#5B646D] font-semibold">الترتيب:</span>
-                <select
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as 'newest' | 'deadline' | 'salary')}
-                  className="px-2.5 py-1.5 rounded-md border border-[#D1CEC5] bg-[#FAF9F6] text-xs font-bold"
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {[
+                { id: 'all', label: 'الكل' },
+                { id: 'featured', label: 'مميزة' },
+                { id: 'closing_soon', label: 'تنتهي قريباً' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setQuickFilter(opt.id as 'all' | 'featured' | 'closing_soon')}
+                  className={`min-h-[36px] px-3 rounded-lg text-xs font-bold border whitespace-nowrap shrink-0 transition cursor-pointer ${
+                    quickFilter === opt.id
+                      ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
+                      : 'bg-white text-[#374151] border-[#D1CEC5] hover:bg-[#FAF9F6]'
+                  }`}
                 >
-                  <option value="newest">الأحدث نشراً</option>
-                  <option value="deadline">الأقرب إغلاقاً</option>
-                  <option value="salary">الأعلى راتباً</option>
-                </select>
-              </div>
+                  {opt.label}
+                </button>
+              ))}
+              <span className="text-xs text-[#6B7280] font-mono-num tabular-nums pr-1 whitespace-nowrap">
+                · {filteredJobs.length} نتيجة
+              </span>
             </div>
           </div>
 

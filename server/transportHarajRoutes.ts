@@ -27,6 +27,17 @@ import {
   validateHarajListingPayload,
 } from '../src/utils/transportHarajEngine';
 import {
+  calculateHarajSubscriptionExpiry,
+  countUserHarajListings,
+  getHarajPostingEligibility,
+} from '../src/utils/harajSubscriptionEngine';
+import {
+  calculateAdExpiryIso,
+  calculateRenewalExpiryIso,
+  computeAdPublishDecision,
+  resolveSectionAdFeeConfig,
+} from '../src/utils/adLifecycleEngine';
+import {
   calculateDeliveryFee,
   isValidYemeniMobile,
   normalizeYemeniPhone,
@@ -885,6 +896,111 @@ export function registerTransportHarajRoutes(
   // 2. Customer Haraj Marketplace (Used & New + Escrow + Shipping)
   // ==========================================================
 
+  app.get('/api/haraj/subscription-status', (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    const dbUser = db.users.find((u) => u.id === actor.id) || actor;
+    const existingCount = countUserHarajListings(dbUser.id, db.harajListings);
+    const isAdminBypass =
+      dbUser.role === 'admin' || hasPermission(dbUser, 'admin_dashboard');
+    const eligibility = getHarajPostingEligibility({
+      user: dbUser,
+      existingListingsCount: existingCount,
+      config: db.config,
+      isAdminBypass,
+    });
+    res.json({ subscription: eligibility, walletBalance: dbUser.walletBalance });
+  });
+
+  app.post('/api/haraj/subscription/activate', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+
+    await withDbLock(() => {
+      const dbUser = db.users.find((u) => u.id === actor.id);
+      if (!dbUser) {
+        res.status(404).json({ error: 'تعذر العثور على حساب المستخدم.' });
+        return;
+      }
+
+      const existingCount = countUserHarajListings(dbUser.id, db.harajListings);
+      const isAdminBypass =
+        dbUser.role === 'admin' || hasPermission(dbUser, 'admin_dashboard');
+      const currentEligibility = getHarajPostingEligibility({
+        user: dbUser,
+        existingListingsCount: existingCount,
+        config: db.config,
+        isAdminBypass,
+      });
+
+      const fee = currentEligibility.monthlyFeeYer;
+      const days = currentEligibility.durationDays;
+
+      if (fee > 0 && (dbUser.walletBalance || 0) < fee) {
+        res.status(400).json({
+          error: `رصيد محفظتك الحالي (${(dbUser.walletBalance || 0).toLocaleString('en-US')} ر.ي) غير كافٍ لتفعيل باقة الاشتراك (${fee.toLocaleString('en-US')} ر.ي). يرجى شحن المحفظة أولاً.`,
+          code: 'INSUFFICIENT_WALLET_BALANCE',
+          requiredAmount: fee,
+          currentBalance: dbUser.walletBalance || 0,
+        });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const nextExpiry = calculateHarajSubscriptionExpiry(
+        dbUser.harajSubscriptionExpiresAt,
+        days
+      );
+
+      if (fee > 0) {
+        dbUser.walletBalance = Math.max(0, Math.round((dbUser.walletBalance || 0) - fee));
+        db.transactions.unshift({
+          id: `tx-hrj-sub-${Date.now()}-${Math.floor(Math.random() * 900)}`,
+          actorUserId: dbUser.id,
+          fromUser: dbUser.name,
+          toUser: 'منصة كنز اليمن — اشتراكات الحراج',
+          walletProvider: 'jaib',
+          referenceCode: `HRJ-SUB-${Date.now().toString().slice(-6)}`,
+          amount: fee,
+          currencyCode: 'YER',
+          originalAmount: fee,
+          exchangeRateToYer: 1,
+          txType: 'order_commission',
+          status: 'verified',
+          note: `اشتراك نشر إعلانات الحراج (${days} يوماً)`,
+          createdAt: now,
+        });
+      }
+
+      dbUser.harajSubscriptionExpiresAt = nextExpiry;
+      dbUser.harajFreeAdConsumedAt = dbUser.harajFreeAdConsumedAt || now;
+
+      appendAudit(
+        dbUser.name,
+        dbUser.role,
+        `تفعيل اشتراك نشر إعلانات الحراج لمدة ${days} يوماً بمبلغ ${fee.toLocaleString('en-US')} ر.ي حتى ${nextExpiry.slice(0, 10)}`,
+        dbUser.id,
+        'info'
+      );
+
+      saveDb();
+
+      const updatedEligibility = getHarajPostingEligibility({
+        user: dbUser,
+        existingListingsCount: existingCount,
+        config: db.config,
+        isAdminBypass,
+      });
+
+      res.json({
+        ok: true,
+        subscription: updatedEligibility,
+        walletBalance: dbUser.walletBalance,
+        message: `تم تفعيل باقة نشر إعلانات الحراج بنجاح لمدة ${days} يوماً.`,
+      });
+    });
+  });
+
   app.post('/api/haraj/listings', async (req, res) => {
     const actor = enforcePermission(req, res, 'haraj_market');
     if (!actor) return;
@@ -960,6 +1076,20 @@ export function registerTransportHarajRoutes(
     }
 
     await withDbLock(() => {
+      const dbUser = db.users.find((u) => u.id === actor.id) || actor;
+      const existingCount = countUserHarajListings(dbUser.id, db.harajListings);
+      const isAdminBypass =
+        dbUser.role === 'admin' || hasPermission(dbUser, 'admin_dashboard');
+      const feeConfig = resolveSectionAdFeeConfig('haraj', db.config);
+      const decision = computeAdPublishDecision({
+        section: 'haraj',
+        lifetimePublishedCount: dbUser.harajPublishedCount || 0,
+        existingAdsCount: existingCount,
+        freeAdConsumedAt: dbUser.harajFreeAdConsumedAt,
+        feeConfig,
+        isAdminBypass,
+      });
+
       const sameSellerTitles = db.harajListings
         .filter((l) => l.sellerId === actor.id && l.status !== 'sold')
         .map((l) => l.title);
@@ -968,6 +1098,46 @@ export function registerTransportHarajRoutes(
           error: 'لديك إعلان حراج مطابق منشور مسبقاً بهذا العنوان.',
         });
         return;
+      }
+
+      const requiredFee = decision.feeYer;
+      const now = new Date().toISOString();
+      let feePaymentReference = decision.isAdminFree
+        ? `ADMIN-${Date.now().toString().slice(-6)}`
+        : 'FREE-FIRST-AD';
+
+      if (!isAdminBypass && requiredFee > 0) {
+        if ((dbUser.walletBalance || 0) < requiredFee) {
+          res.status(402).json({
+            error: `أول إعلان في الحراج مجاني فقط. رسوم نشر هذا الإعلان ${requiredFee.toLocaleString('en-US')} ر.ي (مدة ${decision.durationDays} يوماً ويُحذف تلقائياً إن لم يُجدد). رصيد محفظتك الحالي: ${(dbUser.walletBalance || 0).toLocaleString('en-US')} ر.ي.`,
+            code: 'HARAJ_AD_FEE_REQUIRED',
+            requiredAmount: requiredFee,
+            currentBalance: dbUser.walletBalance || 0,
+            durationDays: decision.durationDays,
+          });
+          return;
+        }
+        feePaymentReference = `HRJ-AD-${Date.now().toString().slice(-6)}`;
+        dbUser.walletBalance = Math.max(
+          0,
+          Math.round((dbUser.walletBalance || 0) - requiredFee)
+        );
+        db.transactions.unshift({
+          id: `tx-hrj-ad-${Date.now()}-${Math.floor(Math.random() * 900)}`,
+          actorUserId: dbUser.id,
+          fromUser: dbUser.name,
+          toUser: 'منصة كنز اليمن — رسوم إعلانات الحراج',
+          walletProvider: dbUser.preferredWallet || 'jaib',
+          referenceCode: feePaymentReference,
+          amount: requiredFee,
+          currencyCode: 'YER',
+          originalAmount: requiredFee,
+          exchangeRateToYer: 1,
+          txType: 'order_commission',
+          status: 'verified',
+          note: `رسوم نشر إعلان حراج: ${body.title!.trim().slice(0, 50)} (${decision.durationDays} يوماً)`,
+          createdAt: now,
+        });
       }
 
       const vehicle: TransportVehicleType =
@@ -982,8 +1152,8 @@ export function registerTransportHarajRoutes(
               ? 'motorcycle'
               : 'sedan';
 
-      const now = new Date().toISOString();
       const requiresReview = screening.decision === 'review';
+      const expiresAt = calculateAdExpiryIso(decision.durationDays, now);
       const listing: HarajListing = {
         id: `hrj-${Date.now()}-${Math.floor(Math.random() * 900)}`,
         sellerId: actor.id,
@@ -1009,17 +1179,40 @@ export function registerTransportHarajRoutes(
         moderationNote: requiresReview ? screening.reason : undefined,
         moderationStatus: screening.moderationStatus,
         moderationFlags: screening.flags.length ? screening.flags : undefined,
+        expiresAt,
+        durationDays: decision.durationDays,
+        listingFee: requiredFee,
+        feePaymentReference,
+        renewedCount: 0,
         createdAt: now,
         updatedAt: now,
       };
 
       db.harajListings.unshift(listing);
+      if (!isAdminBypass) {
+        dbUser.harajPublishedCount = decision.publishedAdsCount + 1;
+        if (!dbUser.harajFreeAdConsumedAt && decision.isFirstFreeAd) {
+          dbUser.harajFreeAdConsumedAt = now;
+        }
+      }
+      const nextEligibility = getHarajPostingEligibility({
+        user: dbUser,
+        existingListingsCount: existingCount + 1,
+        config: db.config,
+        isAdminBypass,
+      });
       appendAudit(
         actor.name,
         actor.role,
         requiresReview
           ? `إحالة إعلان حراج للمراجعة: ${listing.title} (${screening.reason})`
-          : `نشر إعلان في سوق الحراج: ${listing.title} (${listing.price.toLocaleString()} ر.ي)`,
+          : `نشر إعلان في سوق الحراج: ${listing.title} (${
+              decision.isFirstFreeAd
+                ? 'إعلان أول مجاني'
+                : requiredFee > 0
+                  ? `رسوم ${requiredFee.toLocaleString('en-US')} ر.ي`
+                  : 'مجاني'
+            } · ${decision.durationDays} يوماً)`,
         listing.id,
         requiresReview ? 'warning' : 'info'
       );
@@ -1061,7 +1254,101 @@ export function registerTransportHarajRoutes(
       res.status(201).json({
         listing,
         requiresReview,
+        chargedFeeYer: requiredFee,
+        walletBalance: dbUser.walletBalance,
+        subscription: nextEligibility,
         moderationMessage: requiresReview ? screening.reason : undefined,
+      });
+    });
+  });
+
+  app.post('/api/haraj/listings/:id/renew', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+
+    await withDbLock(() => {
+      const listing = db.harajListings.find((l) => l.id === req.params.id);
+      if (!listing) {
+        res.status(404).json({ error: 'إعلان الحراج غير موجود أو تم حذفه لانتهاء المدة.' });
+        return;
+      }
+
+      const dbUser = db.users.find((u) => u.id === actor.id) || actor;
+      const isAdminBypass =
+        dbUser.role === 'admin' || hasPermission(dbUser, 'admin_dashboard');
+      if (listing.sellerId !== dbUser.id && !isAdminBypass) {
+        res.status(403).json({ error: 'غير مصرح بتجديد إعلان لا يخص حسابك.' });
+        return;
+      }
+
+      const feeConfig = resolveSectionAdFeeConfig('haraj', db.config);
+      const feeYer = isAdminBypass ? 0 : feeConfig.renewalFeeYer;
+      const durationDays = feeConfig.durationDays;
+
+      if (!isAdminBypass && feeYer > 0 && (dbUser.walletBalance || 0) < feeYer) {
+        res.status(402).json({
+          error: `رصيد محفظتك الحالي (${(dbUser.walletBalance || 0).toLocaleString('en-US')} ر.ي) غير كافٍ لتجديد الإعلان (${feeYer.toLocaleString('en-US')} ر.ي).`,
+          code: 'INSUFFICIENT_WALLET_BALANCE',
+          requiredAmount: feeYer,
+          currentBalance: dbUser.walletBalance || 0,
+        });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const refCode = isAdminBypass
+        ? `ADMIN-HRJR-${Date.now().toString().slice(-6)}`
+        : `HRJ-RNW-${Date.now().toString().slice(-6)}`;
+
+      if (!isAdminBypass && feeYer > 0) {
+        dbUser.walletBalance = Math.max(
+          0,
+          Math.round((dbUser.walletBalance || 0) - feeYer)
+        );
+        db.transactions.unshift({
+          id: `tx-hrj-rnw-${Date.now()}-${Math.floor(Math.random() * 900)}`,
+          actorUserId: dbUser.id,
+          fromUser: dbUser.name,
+          toUser: 'منصة كنز اليمن — تجديد إعلانات الحراج',
+          walletProvider: dbUser.preferredWallet || 'jaib',
+          referenceCode: refCode,
+          amount: feeYer,
+          currencyCode: 'YER',
+          originalAmount: feeYer,
+          exchangeRateToYer: 1,
+          txType: 'order_commission',
+          status: 'verified',
+          note: `تجديد إعلان حراج: ${listing.title.slice(0, 50)} (+${durationDays} يوماً)`,
+          createdAt: now,
+        });
+      }
+
+      const nextExpiry = calculateRenewalExpiryIso(listing.expiresAt, durationDays);
+      listing.expiresAt = nextExpiry;
+      listing.durationDays = durationDays;
+      listing.renewedCount = (listing.renewedCount || 0) + 1;
+      listing.lastRenewedAt = now;
+      listing.listingFee = (listing.listingFee || 0) + feeYer;
+      listing.feePaymentReference = refCode;
+      if (listing.status === 'suspended' && listing.moderationStatus === 'approved') {
+        listing.status = 'active';
+      }
+      listing.updatedAt = now;
+
+      appendAudit(
+        dbUser.name,
+        dbUser.role,
+        `تجديد إعلان حراج (${listing.title}) لمدة ${durationDays} يوماً بمبلغ ${feeYer.toLocaleString('en-US')} ر.ي`,
+        listing.id,
+        'info'
+      );
+      saveDb();
+      res.json({
+        ok: true,
+        listing,
+        chargedFeeYer: feeYer,
+        walletBalance: dbUser.walletBalance,
+        message: `تم تجديد إعلان الحراج لمدة ${durationDays} يوماً حتى ${nextExpiry.slice(0, 10)}.`,
       });
     });
   });

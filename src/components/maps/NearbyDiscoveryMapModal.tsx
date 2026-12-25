@@ -30,6 +30,7 @@ import {
   getGovernorateCenter,
   isValidLatLng,
   normalizeGeoCoords,
+  resolveNearestGovernorate,
   type GeoPoint,
 } from '../../utils/geoLocationEngine';
 
@@ -318,7 +319,12 @@ export const NearbyDiscoveryMapModal: React.FC<NearbyDiscoveryMapModalProps> = (
         setOrigin(normalized);
         onUserLocationChange?.(normalized);
         setFitVersion((v) => v + 1);
-        setGeoMessage('تم تحديد موقعك وترتيب النتائج من الأقرب إلى الأبعد.');
+        const matched = resolveNearestGovernorate(normalized);
+        setGeoMessage(
+          matched.insideYemen
+            ? `تم تحديد موقعك الفعلي (${matched.governorate}) وترتيب النتائج من الأقرب إلى الأبعد.`
+            : `موقعك خارج اليمن — تم ترتيب النتائج من موقعك الفعلي (أقرب محافظة: ${matched.governorate}).`
+        );
       },
       () => {
         setLocating(false);

@@ -930,13 +930,25 @@ function extractModerationMeta(snapshot: SqlPlatformSnapshot) {
       (h.moderationStatus && h.moderationStatus !== 'approved') ||
       (h.moderationFlags && h.moderationFlags.length > 0) ||
       h.moderatedAt ||
-      h.moderatedByName
+      h.moderatedByName ||
+      h.expiresAt ||
+      typeof h.durationDays === 'number' ||
+      typeof h.listingFee === 'number' ||
+      h.feePaymentReference ||
+      (h.renewedCount && h.renewedCount > 0) ||
+      h.lastRenewedAt
     ) {
       harajMeta[h.id] = {
         ...(h.moderationStatus ? { moderationStatus: h.moderationStatus } : {}),
         ...(h.moderationFlags?.length ? { moderationFlags: h.moderationFlags } : {}),
         ...(h.moderatedAt ? { moderatedAt: h.moderatedAt } : {}),
         ...(h.moderatedByName ? { moderatedByName: h.moderatedByName } : {}),
+        ...(h.expiresAt ? { expiresAt: h.expiresAt } : {}),
+        ...(typeof h.durationDays === 'number' ? { durationDays: h.durationDays } : {}),
+        ...(typeof h.listingFee === 'number' ? { listingFee: h.listingFee } : {}),
+        ...(h.feePaymentReference ? { feePaymentReference: h.feePaymentReference } : {}),
+        ...(h.renewedCount ? { renewedCount: h.renewedCount } : {}),
+        ...(h.lastRenewedAt ? { lastRenewedAt: h.lastRenewedAt } : {}),
       };
     }
   }
@@ -962,11 +974,42 @@ function extractModerationMeta(snapshot: SqlPlatformSnapshot) {
 
   const usersMeta: Record<string, Partial<PlatformUser>> = {};
   for (const u of snapshot.users) {
-    if ((u.warningsCount && u.warningsCount > 0) || u.postingRestrictedUntil) {
+    if (
+      (u.warningsCount && u.warningsCount > 0) ||
+      u.postingRestrictedUntil ||
+      (u.harajPublishedCount && u.harajPublishedCount > 0) ||
+      u.harajFreeAdConsumedAt ||
+      u.harajSubscriptionExpiresAt ||
+      (u.realEstatePublishedCount && u.realEstatePublishedCount > 0) ||
+      u.realEstateFreeAdConsumedAt ||
+      u.realEstateSubscriptionExpiresAt ||
+      (u.jobsPublishedCount && u.jobsPublishedCount > 0) ||
+      u.jobsFreeAdConsumedAt
+    ) {
       usersMeta[u.id] = {
         ...(u.warningsCount ? { warningsCount: u.warningsCount } : {}),
         ...(u.postingRestrictedUntil
           ? { postingRestrictedUntil: u.postingRestrictedUntil }
+          : {}),
+        ...(u.harajPublishedCount ? { harajPublishedCount: u.harajPublishedCount } : {}),
+        ...(u.harajFreeAdConsumedAt
+          ? { harajFreeAdConsumedAt: u.harajFreeAdConsumedAt }
+          : {}),
+        ...(u.harajSubscriptionExpiresAt
+          ? { harajSubscriptionExpiresAt: u.harajSubscriptionExpiresAt }
+          : {}),
+        ...(u.realEstatePublishedCount
+          ? { realEstatePublishedCount: u.realEstatePublishedCount }
+          : {}),
+        ...(u.realEstateFreeAdConsumedAt
+          ? { realEstateFreeAdConsumedAt: u.realEstateFreeAdConsumedAt }
+          : {}),
+        ...(u.realEstateSubscriptionExpiresAt
+          ? { realEstateSubscriptionExpiresAt: u.realEstateSubscriptionExpiresAt }
+          : {}),
+        ...(u.jobsPublishedCount ? { jobsPublishedCount: u.jobsPublishedCount } : {}),
+        ...(u.jobsFreeAdConsumedAt
+          ? { jobsFreeAdConsumedAt: u.jobsFreeAdConsumedAt }
           : {}),
       };
     }

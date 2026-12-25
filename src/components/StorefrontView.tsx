@@ -59,12 +59,23 @@ import {
 import type { NearbyPlaceItem } from './maps/NearbyDiscoveryMapModal';
 import {
   buildGoogleMapsDirectionsUrl,
+  doesGovernorateMatch,
   formatDistanceAr,
+  getGovernorateCenter,
   haversineDistanceKm,
   isValidLatLng,
+  requestBrowserGeoPosition,
+  resolveNearestGovernorate,
+  sortItemsByNearestLocation,
   type GeoPoint,
 } from '../utils/geoLocationEngine';
 import type { HealthcareFacility } from '../utils/communityHubEngine';
+import {
+  isSectionVisible,
+  sanitizeCardElements,
+  sanitizeGridColumns,
+  sanitizeStorefrontSectionOrder,
+} from '../utils/uiLayoutControlEngine';
 const HERO_IMAGE_URL = '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
 
 const normalizeSearchText = (value: string) =>
@@ -360,14 +371,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [onlyOpenNow, setOnlyOpenNow] = useState(false);
   const [sortMode, setSortMode] = useState<StoreSortMode>('default');
-  const [gridColumns, setGridColumns] = useState<3 | 4>(() => {
+  const [gridColumns, setGridColumns] = useState<2 | 3 | 4>(() => {
     try {
       return window.localStorage.getItem('kanz_grid_columns') === '3' ? 3 : 4;
     } catch {
       return 4;
     }
   });
-  const handleSetGridColumns = (cols: 3 | 4) => {
+  const handleSetGridColumns = (cols: 2 | 3 | 4) => {
     setGridColumns(cols);
     try {
       window.localStorage.setItem('kanz_grid_columns', String(cols));
@@ -375,7 +386,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       // Ignore storage errors
     }
   };
-  const [productSortMode, setProductSortMode] = useState<'default' | 'priceAsc' | 'priceDesc' | 'inStock'>('default');
+  const [productSortMode, setProductSortMode] = useState<'default' | 'priceAsc' | 'priceDesc' | 'inStock' | 'nearest'>('default');
+  const [nearbyBusy, setNearbyBusy] = useState(false);
   const [optionsDrawerOpen, setOptionsDrawerOpen] = useState(false);
   const [storeMoreMenuOpen, setStoreMoreMenuOpen] = useState(false);
   const [craftQuotesDrawerOpen, setCraftQuotesDrawerOpen] = useState(false);
@@ -403,6 +415,27 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const [nearbyMapOpen, setNearbyMapOpen] = useState(false);
   const [nearbyHealthcare, setNearbyHealthcare] = useState<HealthcareFacility[]>([]);
   const [userGeoPoint, setUserGeoPoint] = useState<GeoPoint | null>(null);
+
+  const handleLocateNearbyRegion = async () => {
+    setNearbyBusy(true);
+    const res = await requestBrowserGeoPosition({ timeoutMs: 10000 });
+    setNearbyBusy(false);
+    if (!res.ok) {
+      notifySystem(res.message, 'info');
+      return;
+    }
+    setUserGeoPoint(res.coords);
+    const resolved = resolveNearestGovernorate(res.coords, governorates);
+    setSelectedGov(resolved.governorate);
+    setSelectedDistrict('all');
+    setProductSortMode('nearest');
+    notifySystem(
+      resolved.insideYemen
+        ? `تم تحديد منطقتك الفعلية: ${resolved.governorate} وفرز الأقرب`
+        : `موقعك خارج اليمن — عرض أقرب محافظة: ${resolved.governorate}`,
+      'success'
+    );
+  };
 
   const openUnifiedNearbyMap = () => {
     setNearbyMapOpen(true);
@@ -709,7 +742,28 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     () => resolveStorefrontColorPalette(siteContent.storefrontColorPalette),
     [siteContent.storefrontColorPalette]
   );
-  const showHeroSection = siteContent.showHeroSection !== false;
+  const showHeroSection = isSectionVisible('hero', siteContent);
+  const showCategoriesSection = isSectionVisible('categories', siteContent);
+  const cardElements = useMemo(
+    () => sanitizeCardElements(siteContent.cardElements),
+    [siteContent.cardElements]
+  );
+  const orderedSections = useMemo(
+    () => sanitizeStorefrontSectionOrder(siteContent.storefrontSectionOrder),
+    [siteContent.storefrontSectionOrder]
+  );
+  const adminGridColumns = sanitizeGridColumns(siteContent.gridColumns, 4);
+  useEffect(() => {
+    if (siteContent.gridColumns) {
+      setGridColumns(adminGridColumns);
+    }
+  }, [adminGridColumns, siteContent.gridColumns]);
+  const gridColsClass =
+    gridColumns === 2
+      ? 'lg:grid-cols-2'
+      : gridColumns === 3
+        ? 'lg:grid-cols-3'
+        : 'lg:grid-cols-4';
 
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
@@ -1032,7 +1086,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       if (vendorFilter !== 'all' && s.vendorType !== vendorFilter) return false;
       if (onlyFavorites && !favoriteSet.has(s.id)) return false;
       if (onlyOpenNow && !s.isOpen) return false;
-      if (selectedGov !== 'all' && s.governorate !== selectedGov) return false;
+      if (selectedGov !== 'all' && !doesGovernorateMatch(s.governorate, selectedGov)) return false;
       if (selectedDistrict !== 'all' && s.district !== selectedDistrict)
         return false;
       if (
@@ -1059,6 +1113,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       }
       return true;
     });
+    if (productSortMode === 'nearest') {
+      const origin =
+        userGeoPoint ||
+        (selectedGov !== 'all' ? getGovernorateCenter(selectedGov) : null);
+      if (origin) {
+        return sortItemsByNearestLocation(matched, origin);
+      }
+    }
     return sortStoresByPreference(matched, sortMode, favoriteSet);
   }, [
     stores,
@@ -1068,6 +1130,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     onlyOpenNow,
     favoriteSet,
     sortMode,
+    productSortMode,
+    userGeoPoint,
     selectedGov,
     selectedDistrict,
     selectedMainCategoryId,
@@ -1105,7 +1169,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       if (vendorFilter !== 'all' && parentStore && parentStore.vendorType !== vendorFilter) {
         return false;
       }
-      if (selectedGov !== 'all' && parentStore && parentStore.governorate !== selectedGov) {
+      if (selectedGov !== 'all' && parentStore && !doesGovernorateMatch(parentStore.governorate, selectedGov)) {
         return false;
       }
       if (selectedDistrict !== 'all' && parentStore && parentStore.district !== selectedDistrict) {
@@ -1152,6 +1216,27 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       return true;
     });
 
+    if (productSortMode === 'nearest') {
+      const origin =
+        userGeoPoint ||
+        (selectedGov !== 'all' ? getGovernorateCenter(selectedGov) : null);
+      if (origin) {
+        const ranked = sortItemsByNearestLocation(
+          filtered.map((p) => {
+            const st = storeById.get(p.storeId);
+            return {
+              product: p,
+              lat: st?.lat,
+              lng: st?.lng,
+              governorate: st?.governorate,
+            };
+          }),
+          origin
+        );
+        return ranked.map((entry) => entry.product);
+      }
+    }
+
     if (productSortMode === 'default') {
       return sortStorefrontProducts(filtered);
     }
@@ -1179,6 +1264,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     storeInnerSearch,
     searchQuery,
     productSortMode,
+    userGeoPoint,
   ]);
 
   useEffect(() => {
@@ -2147,9 +2233,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       ) : (
         <div
           data-testid="general-stores-grid"
-          className={`grid grid-cols-2 md:grid-cols-3 ${
-            gridColumns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
-          } gap-2.5 sm:gap-3.5 lg:gap-4`}
+          className={`grid grid-cols-2 md:grid-cols-3 ${gridColsClass} gap-2.5 sm:gap-3.5 lg:gap-4`}
         >
           {filteredStores.map((store) => {
             const storeCats = resolveItemCategoryLabels(store, categories);
@@ -2342,7 +2426,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         </section>
       )}
       {/* Top Animated Categories & Activities Image Carousel */}
-      {!activeStoreId && (
+      {!activeStoreId && (showHeroSection || showCategoriesSection) && (
         <div className="bg-white border-b border-[#EAE2D3]">
           <div className="max-w-[1520px] mx-auto px-3 sm:px-6 pt-3 sm:pt-4 pb-3 sm:pb-4 space-y-4">
             {showHeroSection && !activeSelectedStore && (
@@ -2354,8 +2438,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     subtitle:
                       siteContent.storefrontDescription ||
                       'أصالة التراث، جودة الحاضر — تسوّق بثقة مع حماية الضمان.',
-                    ctaLabel: 'تصفح الآن',
-                    image: LUXURY_HERO_BANNER_IMG,
+                    ctaLabel: siteContent.storefrontPrimaryCta || 'تصفح الآن',
+                    image:
+                      sanitizeSafeMediaUrl(siteContent.storefrontHeroImage, LUXURY_HERO_BANNER_IMG) ||
+                      LUXURY_HERO_BANNER_IMG,
                     imagePosition: 'object-left',
                     onAction: () =>
                       (
@@ -2414,7 +2500,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 ] satisfies LuxuryHeroSlide[]}
               />
             )}
-            {categoriesCarouselBanner}
+            {showCategoriesSection && categoriesCarouselBanner}
           </div>
         </div>
       )}
@@ -2484,6 +2570,49 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           </div>
 
           <div className="basis-full lg:basis-auto flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+            <div className="shrink-0 flex items-center gap-1.5 flex-1 sm:flex-none min-w-[135px]">
+              <label htmlFor="storefront-top-gov" className="sr-only">
+                تصفية حسب المحافظة
+              </label>
+              <select
+                id="storefront-top-gov"
+                data-testid="storefront-top-gov-select"
+                aria-label="تصفية حسب المحافظة"
+                value={selectedGov}
+                onChange={(e) => setSelectedGov(e.target.value)}
+                className="h-9 flex-1 sm:flex-none sm:w-auto max-w-[140px] px-2.5 text-xs font-bold rounded-lg border cursor-pointer"
+                style={{
+                  backgroundColor: marketPalette.secondaryBtnBg,
+                  color: marketPalette.heroText,
+                  borderColor: marketPalette.secondaryBtnBorder,
+                }}
+              >
+                <option value="all" className="text-[#121619] bg-white">كل المحافظات</option>
+                {governorates.map((g) => (
+                  <option key={g.id} value={g.name} className="text-[#121619] bg-white">
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                data-testid="storefront-top-nearby-btn"
+                onClick={handleLocateNearbyRegion}
+                disabled={nearbyBusy}
+                aria-label="تحديد الأقرب مني"
+                title="تحديد منطقتي الحالية وفرز الأقرب"
+                className="h-9 px-2.5 rounded-lg border inline-flex items-center gap-1 text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-60"
+                style={{
+                  backgroundColor: marketPalette.secondaryBtnBg,
+                  color: marketPalette.heroText,
+                  borderColor: marketPalette.secondaryBtnBorder,
+                }}
+              >
+                <LocateFixed className={`w-3.5 h-3.5 ${nearbyBusy ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">الأقرب</span>
+              </button>
+            </div>
+
             <div className="shrink-0 flex-1 sm:flex-none min-w-[115px]">
               <label htmlFor="product-sort" className="sr-only">
                 ترتيب نتائج المنتجات
@@ -2492,7 +2621,13 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 id="product-sort"
                 aria-label="ترتيب نتائج المنتجات"
                 value={productSortMode}
-                onChange={(e) => setProductSortMode(e.target.value as 'default' | 'priceAsc' | 'priceDesc' | 'inStock')}
+                onChange={(e) => {
+                  const next = e.target.value as 'default' | 'priceAsc' | 'priceDesc' | 'inStock' | 'nearest';
+                  setProductSortMode(next);
+                  if (next === 'nearest' && !userGeoPoint) {
+                    void handleLocateNearbyRegion();
+                  }
+                }}
                 className="h-9 w-full sm:w-auto px-2.5 text-xs font-bold rounded-lg border cursor-pointer"
                 style={{
                   backgroundColor: marketPalette.secondaryBtnBg,
@@ -2501,6 +2636,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 }}
               >
                 <option value="default" className="text-[#121619] bg-white">ترتيب افتراضي</option>
+                <option value="nearest" className="text-[#121619] bg-white">الأقرب لموقعي</option>
                 <option value="priceAsc" className="text-[#121619] bg-white">السعر: الأقل أولاً</option>
                 <option value="priceDesc" className="text-[#121619] bg-white">السعر: الأعلى أولاً</option>
                 <option value="inStock" className="text-[#121619] bg-white">المتوفر أولاً</option>
@@ -2637,60 +2773,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         )}
       </section>
 
-      {/* Modern Bento Engagement Hub: Live Stories, Flash Deals, Missions & Personalized Picks */}
-      {!activeStoreId && (
-        <div
-          id="storefront-engagement-hub"
-          className="max-w-[1520px] mx-auto px-3 sm:px-6 pt-4 pb-2 scroll-mt-20"
-        >
-          <BentoEngagementHub
-            isGuest={!currentUser}
-            gridColumns={gridColumns}
-            todayPick={siteContent.todayPick}
-            requestedTab={hubTabRequest}
-            products={products.map((p) => ({
-              id: p.id,
-              storeId: p.storeId,
-              title: p.title,
-              category: p.category,
-              price: p.price,
-              image: p.image,
-              unitLabel: p.unitLabel,
-              variants: p.variants,
-            }))}
-            stores={stores.map((s) => ({
-              id: s.id,
-              name: s.name,
-              category: s.category,
-              governorate: s.governorate,
-              image: s.image,
-              rating: s.rating,
-            }))}
-            harajCount={harajCount}
-            realEstateCount={realEstateCount}
-            heroImage={heroImageUrl}
-            onSelectProduct={(pid, sid) => {
-              const found = productById.get(pid);
-              if (found) {
-                setQuickViewProduct(found);
-                return;
-              }
-              if (sid) setActiveStoreId(sid);
-            }}
-            onSelectStore={(sid) => {
-              if (sid) setActiveStoreId(sid);
-            }}
-            onNavigateSection={(sec) => {
-              onNavigateSection?.(sec);
-            }}
-            onRequireAuth={() => {
-              _onOpenAuth?.();
-            }}
-          />
-        </div>
-      )}
-
-      {/* Compact Editorial Trust Stats Strip (no duplicate hero banner) */}
+      {/* Engagement Hub, Trust Strip & Promo Banners controlled below in section order */}
       {showHeroSection && !activeStoreId && siteContent.storefrontTrustStats?.length > 0 && (
         <section
           data-testid="storefront-hero"
@@ -2732,12 +2815,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             window.setTimeout(() => setShareNote(''), 4000);
           }}
         />
-        <InterfacePromoBanners
-          config={config}
-          placement="storefront"
-          onNavigateSection={onNavigateSection}
-          compact
-        />
 
         {/* Section 2: General Marketplace OR Dedicated Upscale Store */}
         <section
@@ -2770,160 +2847,256 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           )}
 
           {!activeSelectedStore ? (
-            <div className="space-y-8">
-              {/* Curated Best-Sellers Shelf matching luxury reference layout */}
-              {products.length > 0 && (
-                <section
-                  id="storefront-curated-products"
-                  aria-label="مختارات كنز الأكثر مبيعاً"
-                  className="space-y-3.5 scroll-mt-20"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-base sm:text-xl font-extrabold text-[#1C1917]">
-                      مختارات كنز | الأكثر مبيعاً
-                    </h2>
-                    <button
-                      type="button"
-                      data-testid="storefront-curated-view-all-btn"
-                      onClick={() => {
-                        if (hasActiveStoreFilters) {
-                          handleResetStorefrontFilters();
-                          setShowAllCuratedProducts(true);
-                        } else {
-                          setShowAllCuratedProducts((prev) => !prev);
-                        }
-                      }}
-                      className="inline-flex items-center gap-0.5 text-xs sm:text-sm font-bold text-[#B38E3A] hover:text-[#8C6D22] cursor-pointer whitespace-nowrap"
+            <div className="space-y-8" data-testid="storefront-ordered-sections">
+              {orderedSections.map((secId) => {
+                if (!isSectionVisible(secId, siteContent)) return null;
+
+                if (secId === 'products' && products.length > 0) {
+                  return (
+                    <section
+                      key={secId}
+                      data-section-id="products"
+                      id="storefront-curated-products"
+                      aria-label="مختارات كنز الأكثر مبيعاً"
+                      className="space-y-3.5 scroll-mt-20"
                     >
-                      <span>
-                        {showAllCuratedProducts && !hasActiveStoreFilters ? 'عرض أقل' : 'عرض الكل'}
-                      </span>
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                  </div>
-                  <div
-                    className={`grid grid-cols-2 md:grid-cols-3 ${
-                      gridColumns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
-                    } gap-3 sm:gap-4`}
-                  >
-                    {products
-                      .filter((p) => {
-                        if (p.moderationStatus && p.moderationStatus !== 'approved') return false;
-                        if (selectedMainCategoryId !== 'all') {
-                          return matchesCategorySelection(
-                            p,
-                            categories,
-                            selectedMainCategoryId,
-                            selectedSubCategoryId,
-                            storeById.get(p.storeId)
-                          );
-                        }
-                        if (searchQuery.trim()) {
-                          return isCloseSearchMatch(
-                            searchQuery,
-                            `${p.title} ${p.category} ${p.description || ''}`
-                          );
-                        }
-                        return true;
-                      })
-                      .slice(0, showAllCuratedProducts || hasActiveStoreFilters ? undefined : 8)
-                      .map((product) => {
-                        const parentStore = storeById.get(product.storeId);
-                        const storeClosed = Boolean(parentStore && !parentStore.isOpen);
-                        const hasVariants = Boolean(product.variants && product.variants.length > 0);
-                        const priceRange = getProductDisplayPriceRange(product);
-                        const inCartQty = getProductCartQty(product.id);
-                        const ratingVal = Number(parentStore?.rating || 4.8).toFixed(1);
-                        const isCraft =
-                          parentStore?.vendorType === 'craftsman' ||
-                          product.category.includes('حرف') ||
-                          product.title.includes('يدو');
-                        return (
-                          <article
-                            key={product.id}
-                            className="group cv-auto rounded-2xl border border-[#EAE2D3] bg-white overflow-hidden flex flex-col hover:border-[#C8A24D]/70 hover:-translate-y-0.5 transition-all duration-150 shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
-                          >
-                            <div
-                              onClick={() => setQuickViewProduct(product)}
-                              role="button"
-                              tabIndex={0}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  setQuickViewProduct(product);
-                                }
-                              }}
-                              aria-label={`عرض تفاصيل ${product.title}`}
-                              className="relative aspect-[4/3] sm:aspect-square w-full bg-[#F8F4ED] p-2.5 sm:p-4 overflow-hidden cursor-pointer flex items-center justify-center"
-                            >
-                              <img
-                                src={sanitizeSafeMediaUrl(product.image, DEFAULT_CATEGORY_FALLBACK_IMAGE)}
-                                alt={product.title}
-                                loading="lazy"
-                                decoding="async"
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-contain rounded-lg transition-transform duration-300 group-hover:scale-105"
-                                onError={(e) => {
-                                  const t = e.currentTarget;
-                                  if (!t.dataset.fbApplied) {
-                                    t.dataset.fbApplied = '1';
-                                    t.src = DEFAULT_CATEGORY_FALLBACK_IMAGE;
-                                  }
-                                }}
-                              />
-                              <span
-                                className={`absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold text-white ${
-                                  hasVariants && !isCraft ? 'bg-[#3FA374]' : 'bg-[#C8A24D]'
-                                }`}
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="text-base sm:text-xl font-extrabold text-[#1C1917]">
+                          مختارات كنز | الأكثر مبيعاً
+                        </h2>
+                        <button
+                          type="button"
+                          data-testid="storefront-curated-view-all-btn"
+                          onClick={() => {
+                            if (hasActiveStoreFilters) {
+                              handleResetStorefrontFilters();
+                              setShowAllCuratedProducts(true);
+                            } else {
+                              setShowAllCuratedProducts((prev) => !prev);
+                            }
+                          }}
+                          className="inline-flex items-center gap-0.5 text-xs sm:text-sm font-bold text-[#B38E3A] hover:text-[#8C6D22] cursor-pointer whitespace-nowrap"
+                        >
+                          <span>
+                            {showAllCuratedProducts && !hasActiveStoreFilters ? 'عرض أقل' : 'عرض الكل'}
+                          </span>
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <div
+                        className={`grid grid-cols-2 md:grid-cols-3 ${gridColsClass} gap-3 sm:gap-4`}
+                      >
+                        {products
+                          .filter((p) => {
+                            if (p.moderationStatus && p.moderationStatus !== 'approved') return false;
+                            if (selectedMainCategoryId !== 'all') {
+                              return matchesCategorySelection(
+                                p,
+                                categories,
+                                selectedMainCategoryId,
+                                selectedSubCategoryId,
+                                storeById.get(p.storeId)
+                              );
+                            }
+                            if (searchQuery.trim()) {
+                              return isCloseSearchMatch(
+                                searchQuery,
+                                `${p.title} ${p.category} ${p.description || ''}`
+                              );
+                            }
+                            return true;
+                          })
+                          .slice(0, showAllCuratedProducts || hasActiveStoreFilters ? undefined : 8)
+                          .map((product) => {
+                            const parentStore = storeById.get(product.storeId);
+                            const storeClosed = Boolean(parentStore && !parentStore.isOpen);
+                            const hasVariants = Boolean(product.variants && product.variants.length > 0);
+                            const priceRange = getProductDisplayPriceRange(product);
+                            const inCartQty = getProductCartQty(product.id);
+                            const ratingVal = Number(parentStore?.rating || 4.8).toFixed(1);
+                            const isCraft =
+                              parentStore?.vendorType === 'craftsman' ||
+                              product.category.includes('حرف') ||
+                              product.title.includes('يدو');
+                            return (
+                              <article
+                                key={product.id}
+                                className="group cv-auto rounded-2xl border border-[#EAE2D3] bg-white overflow-hidden flex flex-col hover:border-[#C8A24D]/70 hover:-translate-y-0.5 transition-all duration-150 shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
                               >
-                                {isCraft ? 'صنع يدوياً' : hasVariants ? 'خيارات متعددة' : 'حصري'}
-                              </span>
-                            </div>
-                            <div className="p-2.5 sm:p-3.5 flex flex-col flex-1 justify-between gap-2.5 bg-white">
-                              <div className="flex items-start justify-between gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => setQuickViewProduct(product)}
-                                  className="text-right flex-1 min-w-0 text-[13px] sm:text-sm font-extrabold text-[#1C1917] hover:text-[#9A7A2C] line-clamp-1 leading-snug cursor-pointer"
-                                >
-                                  {product.title}
-                                </button>
-                                <span className="inline-flex items-center gap-0.5 text-[11px] font-bold tabular-nums text-[#575046] shrink-0 mt-0.5">
-                                  <Star className="w-3 h-3 fill-[#C8A24D] text-[#C8A24D]" />
-                                  {ratingVal}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[13px] sm:text-[15px] font-extrabold text-[#1C1917] tabular-nums whitespace-nowrap">
-                                  {hasVariants && priceRange.hasRange
-                                    ? `من ${fmtPrice(priceRange.min)}`
-                                    : fmtPrice(hasVariants ? priceRange.min : product.price)}
-                                </span>
-                                <button
-                                  type="button"
-                                  disabled={!product.inStock || storeClosed}
-                                  onClick={() => handleModalQuickAdd(product)}
-                                  aria-label={hasVariants ? `اختيار أحجام ${product.title}` : `إضافة ${product.title} للسلة`}
-                                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#1D1B18] hover:bg-[#C8A24D] text-white hover:text-[#171614] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45"
-                                >
-                                  {inCartQty > 0 ? (
-                                    <span className="text-xs font-extrabold tabular-nums">{inCartQty}</span>
-                                  ) : (
-                                    <Plus className="w-4 h-4 stroke-[2.5]" />
-                                  )}
-                                </button>
-                              </div>
-                            </div>
-                          </article>
-                        );
-                      })}
-                  </div>
-                </section>
-              )}
+                                {cardElements.showImage && (
+                                  <div
+                                    onClick={() => setQuickViewProduct(product)}
+                                    role="button"
+                                    tabIndex={0}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        setQuickViewProduct(product);
+                                      }
+                                    }}
+                                    aria-label={`عرض تفاصيل ${product.title}`}
+                                    className="relative aspect-[4/3] sm:aspect-square w-full bg-[#F8F4ED] p-2.5 sm:p-4 overflow-hidden cursor-pointer flex items-center justify-center"
+                                  >
+                                    <img
+                                      src={sanitizeSafeMediaUrl(product.image, DEFAULT_CATEGORY_FALLBACK_IMAGE)}
+                                      alt={product.title}
+                                      loading="lazy"
+                                      decoding="async"
+                                      referrerPolicy="no-referrer"
+                                      className="w-full h-full object-contain rounded-lg transition-transform duration-300 group-hover:scale-105"
+                                      onError={(e) => {
+                                        const t = e.currentTarget;
+                                        if (!t.dataset.fbApplied) {
+                                          t.dataset.fbApplied = '1';
+                                          t.src = DEFAULT_CATEGORY_FALLBACK_IMAGE;
+                                        }
+                                      }}
+                                    />
+                                    {cardElements.showVerifiedBadge && (
+                                      <span
+                                        className={`absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold text-white ${
+                                          hasVariants && !isCraft ? 'bg-[#3FA374]' : 'bg-[#C8A24D]'
+                                        }`}
+                                      >
+                                        {isCraft ? 'صنع يدوياً' : hasVariants ? 'خيارات متعددة' : 'حصري'}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                                <div className="p-2.5 sm:p-3.5 flex flex-col flex-1 justify-between gap-2.5 bg-white">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setQuickViewProduct(product)}
+                                      className="text-right flex-1 min-w-0 text-[13px] sm:text-sm font-extrabold text-[#1C1917] hover:text-[#9A7A2C] line-clamp-1 leading-snug cursor-pointer"
+                                    >
+                                      {product.title}
+                                    </button>
+                                    {cardElements.showRatingOrViews && (
+                                      <span className="inline-flex items-center gap-0.5 text-[11px] font-bold tabular-nums text-[#575046] shrink-0 mt-0.5">
+                                        <Star className="w-3 h-3 fill-[#C8A24D] text-[#C8A24D]" />
+                                        {ratingVal}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[13px] sm:text-[15px] font-extrabold text-[#1C1917] tabular-nums whitespace-nowrap">
+                                      {hasVariants && priceRange.hasRange
+                                        ? `من ${fmtPrice(priceRange.min)}`
+                                        : fmtPrice(hasVariants ? priceRange.min : product.price)}
+                                    </span>
+                                    {cardElements.showQuickAction && (
+                                      <button
+                                        type="button"
+                                        disabled={!product.inStock || storeClosed}
+                                        onClick={() => handleModalQuickAdd(product)}
+                                        aria-label={hasVariants ? `اختيار أحجام ${product.title}` : `إضافة ${product.title} للسلة`}
+                                        className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#1D1B18] hover:bg-[#C8A24D] text-white hover:text-[#171614] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45"
+                                      >
+                                        {inCartQty > 0 ? (
+                                          <span className="text-xs font-extrabold tabular-nums">{inCartQty}</span>
+                                        ) : (
+                                          <Plus className="w-4 h-4 stroke-[2.5]" />
+                                        )}
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </article>
+                            );
+                          })}
+                      </div>
+                    </section>
+                  );
+                }
 
-              <StorefrontTrustStrip />
+                if (secId === 'trust') {
+                  return (
+                    <div key={secId} data-section-id="trust">
+                      <StorefrontTrustStrip />
+                    </div>
+                  );
+                }
 
-              {storesSectionContent}
+                if (secId === 'engagement_hub') {
+                  return (
+                    <div
+                      key={secId}
+                      data-section-id="engagement_hub"
+                      id="storefront-engagement-hub"
+                      className="scroll-mt-20"
+                    >
+                      <BentoEngagementHub
+                        isGuest={!currentUser}
+                        gridColumns={gridColumns === 2 ? 3 : gridColumns}
+                        todayPick={siteContent.todayPick}
+                        requestedTab={hubTabRequest}
+                        products={products.map((p) => ({
+                          id: p.id,
+                          storeId: p.storeId,
+                          title: p.title,
+                          category: p.category,
+                          price: p.price,
+                          image: p.image,
+                          unitLabel: p.unitLabel,
+                          variants: p.variants,
+                        }))}
+                        stores={stores.map((s) => ({
+                          id: s.id,
+                          name: s.name,
+                          category: s.category,
+                          governorate: s.governorate,
+                          image: s.image,
+                          rating: s.rating,
+                        }))}
+                        harajCount={harajCount}
+                        realEstateCount={realEstateCount}
+                        heroImage={heroImageUrl}
+                        onSelectProduct={(pid, sid) => {
+                          const found = productById.get(pid);
+                          if (found) {
+                            setQuickViewProduct(found);
+                            return;
+                          }
+                          if (sid) setActiveStoreId(sid);
+                        }}
+                        onSelectStore={(sid) => {
+                          if (sid) setActiveStoreId(sid);
+                        }}
+                        onNavigateSection={(sec) => {
+                          onNavigateSection?.(sec);
+                        }}
+                        onRequireAuth={() => {
+                          _onOpenAuth?.();
+                        }}
+                      />
+                    </div>
+                  );
+                }
+
+                if (secId === 'promo_banners') {
+                  return (
+                    <div key={secId} data-section-id="promo_banners">
+                      <InterfacePromoBanners
+                        config={config}
+                        placement="storefront"
+                        onNavigateSection={onNavigateSection}
+                        compact
+                      />
+                    </div>
+                  );
+                }
+
+                if (secId === 'stores') {
+                  return (
+                    <div key={secId} data-section-id="stores">
+                      {storesSectionContent}
+                    </div>
+                  );
+                }
+
+                return null;
+              })}
             </div>
           ) : (
             <div className="space-y-6" data-testid="dedicated-store-view">
@@ -5542,9 +5715,16 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             onClose={() => setNearbyMapOpen(false)}
             apiKey={mapsApiKey}
             defaultFilter="all"
-            defaultGovernorate={currentUser?.governorate || 'أمانة العاصمة'}
+            defaultGovernorate={selectedGov !== 'all' ? selectedGov : currentUser?.governorate || 'أمانة العاصمة'}
         initialUserLocation={userGeoPoint}
-        onUserLocationChange={setUserGeoPoint}
+        onUserLocationChange={(pt) => {
+          setUserGeoPoint(pt);
+          const matched = resolveNearestGovernorate(pt, governorates);
+          if (matched.insideYemen) {
+            setSelectedGov(matched.governorate);
+            setSelectedDistrict('all');
+          }
+        }}
         items={[
           ...stores.map((s): NearbyPlaceItem => ({
             id: `store:${s.id}`,
