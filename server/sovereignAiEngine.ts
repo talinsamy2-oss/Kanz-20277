@@ -10,6 +10,7 @@ import {
   type AiMatchedItem,
 } from '../src/utils/kanzAiHelpers';
 import { formatYER } from '../src/utils/commissionEngine';
+import { getActivePaymentMethods } from '../src/utils/paymentMethodsEngine';
 import { YEMEN_GOVERNORATES } from '../src/data/yemenLocations';
 import type { AiInterfaceDomain } from '../src/lib/ai/privateModelCore';
 import {
@@ -36,7 +37,11 @@ import {
   type SovereignEvaluationSummary,
   type SovereignTrainingEntry,
 } from '../src/lib/ai/sovereignNlpCore';
-import type { HealthcareFacility, JobListing } from '../src/utils/communityHubEngine';
+import {
+  normalizeJobsSectionConfig,
+  type HealthcareFacility,
+  type JobListing,
+} from '../src/utils/communityHubEngine';
 import type { PlatformDatabase } from './app';
 
 export const SOVEREIGN_MODEL_ID = 'kanz-sovereign-arabic-v1';
@@ -648,6 +653,7 @@ export function runSovereignLocalAssistant(params: {
       params.interfaceDomain === 'storefront' &&
       e.domain === 'storefront' &&
       (e.id.includes('coffee') || e.id.includes('dialect-buy') || Boolean(params.budget));
+    let effectiveAnswerTemplate = e.answerTemplate;
     let dynamicAppendix = '';
     if (e.id === 'sov-pack-all-multi-currency' || e.id === 'sov-pack-admin-currency-portal') {
       dynamicAppendix = `\n\nأسعار الصرف المفعّلة حالياً: 1 ر.س = ${formatYER(currencyCfg.ratesToBaseYer.SAR)} · 1 دولار = ${formatYER(currencyCfg.ratesToBaseYer.USD)} · 1 درهم = ${formatYER(currencyCfg.ratesToBaseYer.AED)}.`;
@@ -671,13 +677,70 @@ export function runSovereignLocalAssistant(params: {
     } else if (e.id === 'sov-pack-all-governorates-22') {
       const activeStores = params.db.stores.filter((s) => s.isOpen !== false).length;
       dynamicAppendix = `\n\nالتغطية الحية الحالية: ${YEMEN_GOVERNORATES.length} محافظة يمنية، و${activeStores} متجراً ومنشأة مسجلة و${params.db.products.length} صنفاً متاحاً.`;
+    } else if (e.id === 'sov-pack-all-delivery-fees-yemen') {
+      const config = params.db.config;
+      effectiveAnswerTemplate = 'تُحسب رسوم التوصيل حسب نقطة الانطلاق والوجهة والتعرفة الأساسية وإضافات المسافة المضبوطة في المنصة. يظهر الإجمالي قبل تأكيد الطلب.';
+      dynamicAppendix = `\n\nالإضافات الحالية حسب إعدادات المنصة: بين المديريات ${formatYER(config.interDistrictSurcharge)}، وبين المحافظات ${formatYER(config.interGovernorateSurcharge)}. هذه إضافات على التعرفة الأساسية، وليست إجمالي التوصيل.`;
+    } else if (e.id === 'sov-pack-store-real-estate') {
+      const config = params.db.config;
+      const freeAds = Math.max(0, Math.round(config.realEstateFreeAdsPerUser ?? 1));
+      const fee = config.realEstateListingFee ?? config.realEstateMonthlySubscriptionFee ?? 3000;
+      const durationDays = config.realEstateAdDurationDays ?? config.realEstateSubscriptionDurationDays ?? 30;
+      effectiveAnswerTemplate = 'عدد الإعلانات المجانية ورسوم ومدة النشر تُحدد من إعدادات المنصة. اعتمد المبلغ والمدة الظاهرين في نموذج النشر قبل الدفع.';
+      dynamicAppendix = `\n\nالإعدادات الحالية: ${freeAds} إعلان مجاني لكل مستخدم، ثم ${formatYER(fee)} لكل إعلان لمدة ${durationDays} يوماً.`;
+    } else if (e.id === 'sov-pack-craft-payout-escrow') {
+      effectiveAnswerTemplate = 'تُحوّل مستحقات الحرفي بعد اكتمال التنفيذ وتأكيد الاستلام، مع خصم العمولة الحالية التي تضبطها الإدارة. راجع تفاصيل التسوية في المحفظة قبل طلب السحب.';
+      dynamicAppendix = `\n\nعمولة الحرفيين الحالية: ${params.db.config.craftsmanCommissionPercent}%.`;
+    } else if (e.id === 'sov-pack-admin-commissions-settings') {
+      const config = params.db.config;
+      const paymentNames = getActivePaymentMethods(config.paymentMethods, config)
+        .map((method) => method.nameAr)
+        .join('، ');
+      const jobsConfig = normalizeJobsSectionConfig(config.jobsConfig);
+      const estateFee = config.realEstateListingFee ?? config.realEstateMonthlySubscriptionFee ?? 3000;
+      const estateDuration = config.realEstateAdDurationDays ?? config.realEstateSubscriptionDurationDays ?? 30;
+      effectiveAnswerTemplate = 'تُدار النسب والرسوم من لوحة الإدارة، وتتغير حسب الإعدادات الحالية. استخدم القيم التالية ومعاينة العملية، ولا تعتمد أرقاماً محفوظة في نص قديم.';
+      dynamicAppendix = [
+        `\n\nالعمولات الحالية: المتاجر ${config.merchantCommissionPercent}%، الحرفيون ${config.craftsmanCommissionPercent}%، التوصيل ${config.driverDeliveryCommissionPercent}%، النقل المباشر ${config.directTransportCommissionPercent ?? 12}%، الحراج ${config.harajEscrowCommissionPercent ?? 3}%.`,
+        `رسوم العقار: ${formatYER(estateFee)} لمدة ${estateDuration} يوماً. رسوم الوظائف: عادي ${formatYER(jobsConfig.postingFeeYer)}، مميز ${formatYER(jobsConfig.featuredFeeYer)}؛ المدة الافتراضية ${jobsConfig.defaultDurationDays} يوماً.`,
+        `طرق الدفع المفعّلة: ${paymentNames || 'لا توجد طريقة دفع مفعّلة حالياً'}. الضريبة: ${config.taxVatPercent ?? 0}%.`,
+      ].join('\n');
+    } else if (e.id === 'sov-pack-all-payment-wallets') {
+      const paymentNames = getActivePaymentMethods(params.db.config.paymentMethods, params.db.config)
+        .map((method) => method.nameAr)
+        .join('، ');
+      effectiveAnswerTemplate = 'تختلف وسائل الدفع المتاحة حسب تفعيلها في إعدادات المنصة. استخدم فقط الوسائل التي تظهر لك في صفحة الدفع، وأدخل رقم المرجع إذا طُلب.';
+      dynamicAppendix = `\n\nوسائل الدفع النشطة حالياً: ${paymentNames || 'لا توجد طريقة دفع مفعّلة حالياً'}.`;
+    } else if (e.id === 'sov-pack-storefront-jobs-board') {
+      const jobsConfig = normalizeJobsSectionConfig(params.db.config.jobsConfig);
+      dynamicAppendix = `\n\nللجهات المعلنة، الرسوم الحالية: عادي ${formatYER(jobsConfig.postingFeeYer)}، مميز ${formatYER(jobsConfig.featuredFeeYer)}. المدد المتاحة: ${jobsConfig.allowedDurationsDays.join('، ')} يوماً؛ ويُطبّق رصيد يصل إلى ${jobsConfig.freeAdsPerUser ?? 1} إعلان مجاني حسب الأهلية.`;
+    } else if (
+      e.id === 'sov-pack-admin-driver-custody' ||
+      e.id === 'sov-pack-admin-driver-tiers-payouts'
+    ) {
+      const limitsByTier = new Map<string, number[]>();
+      for (const wallet of params.db.driverWallets || []) {
+        const limits = limitsByTier.get(wallet.tier) || [];
+        limits.push(wallet.creditLimit);
+        limitsByTier.set(wallet.tier, limits);
+      }
+      const tierLines = Array.from(limitsByTier.entries()).map(([tier, limits]) => {
+        const minLimit = Math.min(...limits);
+        const maxLimit = Math.max(...limits);
+        const limitText = minLimit === maxLimit
+          ? formatYER(minLimit)
+          : `${formatYER(minLimit)} إلى ${formatYER(maxLimit)}`;
+        return `• ${tier}: ${limitText} (${limits.length} محفظة)`;
+      });
+      effectiveAnswerTemplate = 'يمكن للإدارة متابعة حالة المحافظ، العهدة النقدية والسقف الائتماني للسائقين. تختلف الحدود حسب المحفظة والفئة، لذلك اعتمد الأرقام الحية أدناه بدلاً من حد ثابت.';
+      dynamicAppendix = `\n\nحدود الائتمان الحالية حسب محافظ السائقين:${tierLines.length ? `\n${tierLines.join('\n')}` : '\nلا توجد محافظ سائقين مسجلة حالياً.'}`;
     }
     return finalize({
       mode: params.mode,
       model: SOVEREIGN_MODEL_ID,
       engineUsed: 'sovereign_local',
       interfaceDomain: params.interfaceDomain,
-      reply: `${opener}\n\n${e.answerTemplate}${dynamicAppendix}`,
+      reply: `${opener}\n\n${effectiveAnswerTemplate}${dynamicAppendix}`,
       matches: shouldSuggestStoreProducts
         ? searchCatalogMatches({
             db: params.db,
@@ -689,7 +752,7 @@ export function runSovereignLocalAssistant(params: {
       suggestedActions: [],
       followUpChips: ['استعراض المزيد', 'اسأل النموذج المستقل سؤالاً آخر'],
       generatedTitle: e.suggestedTitle,
-      generatedDescription: e.answerTemplate,
+      generatedDescription: effectiveAnswerTemplate,
       promoOfferText: e.promoHint,
       matchedRule: {
         id: e.id,

@@ -24,6 +24,7 @@ import {
 import {
   buildScopedStateQuery,
   mergeScopedPlatformState,
+  normalizeGovernorateRecords,
   resolveScopesForUiView,
 } from '../services/platformDataClient';
 
@@ -70,6 +71,17 @@ test('parseRequestedSections and resolveSectionsForUiRoute normalize scopes clea
   assert.deepEqual(resolveSectionsForUiRoute('haraj'), ['core', 'haraj']);
   assert.deepEqual(resolveSectionsForUiRoute('admin'), ['all']);
   assert.equal(resolveSectionsForUiRoute('easy_mode').includes('haraj'), true);
+});
+
+test('normalizeGovernorateRecords removes duplicate React keys and preserves districts', () => {
+  const normalized = normalizeGovernorateRecords([
+    { id: 'gov-taiz', name: 'تعز', code: 'YE-TA', baseDeliveryFee: 1400, active: true, districts: ['القاهرة'] },
+    { id: 'gov-taiz', name: 'تعز', code: 'YE-TA', baseDeliveryFee: 1400, active: true, districts: ['صالة'] },
+  ]);
+
+  assert.equal(normalized.length, 1);
+  assert.equal(normalized[0].id, 'gov-taiz');
+  assert.deepEqual(normalized[0].districts, ['القاهرة', 'صالة']);
 });
 
 test('lite projections shrink media arrays, strip videos/huge base64, and truncate long text', () => {
@@ -339,6 +351,10 @@ test('platformDataClient helpers build scoped queries and preserve unloaded stat
       harajListings: [{ id: 'h-new' }],
       stores: [],
       products: [],
+      governorates: [
+        { id: 'gov-taiz', name: 'تعز', code: 'YE-TA', baseDeliveryFee: 1400, active: true, districts: ['القاهرة'] },
+        { id: 'gov-taiz', name: 'تعز', code: 'YE-TA', baseDeliveryFee: 1400, active: true, districts: ['صالة'] },
+      ],
     },
     ['core', 'haraj'],
     (a, b) => (JSON.stringify(a) === JSON.stringify(b) ? a : b)
@@ -347,7 +363,8 @@ test('platformDataClient helpers build scoped queries and preserve unloaded stat
   assert.deepEqual(merged.harajListings, [{ id: 'h-new' }]);
   assert.deepEqual(merged.stores, [{ id: 's-existing' }]);
   assert.deepEqual(merged.products, [{ id: 'p-existing' }]);
-  assert.equal(merged.governorates, prev.governorates);
+  assert.equal(merged.governorates.length, 1);
+  assert.deepEqual(merged.governorates[0].districts, ['القاهرة', 'صالة']);
 });
 
 test('HTTP integration: scoped /api/state, ETag 304, Brotli/Gzip negotiation, bootstrap, and admin compact', async () => {

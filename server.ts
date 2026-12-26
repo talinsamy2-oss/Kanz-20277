@@ -209,7 +209,7 @@ async function startServer() {
     });
   }
 
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT || 3000);
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Kanz Al-Yemen server running on http://0.0.0.0:${PORT}`);
   });

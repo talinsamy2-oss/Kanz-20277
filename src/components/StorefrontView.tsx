@@ -231,6 +231,12 @@ interface StorefrontViewProps {
   mapsApiKey?: string;
   customerTrustScore?: CustomerTrustScore;
   initialStoreId?: string | null;
+  resumeGuestCheckout?: {
+    productId: string;
+    storeId: string;
+    variantId?: string;
+  } | null;
+  onResumeGuestCheckout?: () => void;
   favoriteStoreIds?: string[];
   followedStoreIds?: string[];
   followedProductIds?: string[];
@@ -334,6 +340,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   mapsApiKey = '',
   customerTrustScore,
   initialStoreId,
+  resumeGuestCheckout,
+  onResumeGuestCheckout,
   favoriteStoreIds = [],
   followedStoreIds = [],
   followedProductIds = [],
@@ -600,6 +608,26 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const [shareNote, setShareNote] = useState('');
   const [orderConfirmation, setOrderConfirmation] = useState<PlatformOrder | null>(null);
   const [policyModalOpen, setPolicyModalOpen] = useState(false);
+
+  const handleShareProduct = async (product: ProductItem) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('section', 'storefront');
+    url.searchParams.set('store', product.storeId);
+    url.searchParams.set('product', product.id);
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: `${product.title} | كنز اليمن`, url: url.toString() });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(url.toString());
+        setShareNote('تم نسخ رابط المنتج للمشاركة.');
+      } else {
+        setShareNote(`رابط المنتج جاهز: ${url.toString()}`);
+      }
+    } catch {
+      setShareNote(`رابط المنتج جاهز: ${url.toString()}`);
+    }
+    window.setTimeout(() => setShareNote(''), 3500);
+  };
 
   useEffect(() => {
     if (shareNote) notifySystem(shareNote, 'success');
@@ -1520,6 +1548,35 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       setCartOpen(true);
     }
   };
+
+  const resumedGuestCheckoutRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!resumeGuestCheckout) return;
+    const intentKey = `${resumeGuestCheckout.productId}:${resumeGuestCheckout.variantId || ''}`;
+    if (resumedGuestCheckoutRef.current === intentKey) return;
+    const product = products.find((item) => item.id === resumeGuestCheckout.productId);
+    if (!product) return;
+
+    resumedGuestCheckoutRef.current = intentKey;
+    setActiveStoreId(product.storeId);
+    const variant = resumeGuestCheckout.variantId
+      ? product.variants?.find((item) => item.id === resumeGuestCheckout.variantId)
+      : undefined;
+    if (resumeGuestCheckout.variantId && !variant) {
+      setQuickViewProduct(product);
+      notifySystem('تعذر استعادة الخيار المحدد. اختر الخيار المناسب لإكمال الطلب.', 'info');
+    } else if (
+      (variant && !isVariantAvailable(variant, product.inStock)) ||
+      (!variant && !product.inStock)
+    ) {
+      setQuickViewProduct(product);
+      notifySystem('المنتج لم يعد متاحاً للطلب. تحقق من الخيارات المتاحة.', 'info');
+    } else {
+      addToCart(product, undefined, { openDrawer: true, variant });
+      notifySystem('أُضيف المنتج إلى السلة. راجع العنوان وطريقة الدفع لإكمال الطلب.', 'success');
+    }
+    onResumeGuestCheckout?.();
+  }, [resumeGuestCheckout, products, addToCart, onResumeGuestCheckout]);
 
   const updateCartQty = (
     productId: string,
@@ -5540,6 +5597,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             setQuickViewProduct(null);
             setCartOpen(true);
           }}
+          onShareProduct={() => void handleShareProduct(quickViewProduct)}
           isFollowed={followedProductSet.has(quickViewProduct.id)}
           onToggleFollow={
             onToggleFollowProduct && currentUser

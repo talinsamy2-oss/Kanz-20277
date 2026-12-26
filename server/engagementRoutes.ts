@@ -24,6 +24,7 @@ import type { PlatformDatabase } from './app';
 import {
   BADGE_CATALOG,
   buildEngagementFunnel,
+  buildEngagementSessionFunnel,
   computeNextStreak,
   detectPriceDrop,
   resolveEarnedBadges,
@@ -1877,11 +1878,25 @@ export function registerEngagementRoutes(deps: EngagementRouteDeps): void {
         notifCountRow,
       ] = await Promise.all([
         sqlDb
-          .select()
+          .select({
+            name: analyticsEvents.name,
+            sessionId: analyticsEvents.sessionId,
+            userId: analyticsEvents.userId,
+            isGuest: analyticsEvents.isGuest,
+            searchQuery: analyticsEvents.searchQuery,
+            resultCount: analyticsEvents.resultCount,
+            eventCount: sql<number>`count(*)::int`,
+          })
           .from(analyticsEvents)
           .where(gte(analyticsEvents.occurredAt, sinceIso))
-          .orderBy(desc(analyticsEvents.occurredAt))
-          .limit(5000),
+          .groupBy(
+            analyticsEvents.name,
+            analyticsEvents.sessionId,
+            analyticsEvents.userId,
+            analyticsEvents.isGuest,
+            analyticsEvents.searchQuery,
+            analyticsEvents.resultCount
+          ),
         sqlDb
           .select()
           .from(merchantStories)
@@ -1905,20 +1920,32 @@ export function registerEngagementRoutes(deps: EngagementRouteDeps): void {
       const eventCounts: Record<string, number> = {};
       const searchCounts = new Map<string, number>();
       const zeroSearches = new Map<string, number>();
-      let guestVisits = 0;
-      let memberVisits = 0;
-      let conversions = 0;
+      const guestVisitSessions = new Set<string>();
+      const memberVisitSessions = new Set<string>();
+      const convertedSessions = new Set<string>();
+      const funnelEvents: Array<{ name: string; sessionId: string | null; userId: string | null }> = [];
+      let totalEvents = 0;
 
       for (const ev of eventsRows) {
-        eventCounts[ev.name] = (eventCounts[ev.name] || 0) + 1;
-        if (ev.name === 'guest_visit') guestVisits += 1;
-        if (ev.name === 'storefront_visit' && !ev.isGuest) memberVisits += 1;
-        if (ev.name === 'guest_converted') conversions += 1;
+        const eventCount = Number(ev.eventCount || 0);
+        totalEvents += eventCount;
+        eventCounts[ev.name] = (eventCounts[ev.name] || 0) + eventCount;
+        funnelEvents.push({ name: ev.name, sessionId: ev.sessionId, userId: ev.userId });
+        const sessionKey = ev.sessionId
+          ? `session:${ev.sessionId}`
+          : ev.userId
+            ? `user:${ev.userId}`
+            : null;
+        if (sessionKey && ev.name === 'guest_visit') guestVisitSessions.add(sessionKey);
+        if (sessionKey && ev.name === 'storefront_visit' && !ev.isGuest) {
+          memberVisitSessions.add(sessionKey);
+        }
+        if (sessionKey && ev.name === 'guest_converted') convertedSessions.add(sessionKey);
         if (ev.name === 'search_submit' && ev.searchQuery) {
           const q = ev.searchQuery.trim();
-          searchCounts.set(q, (searchCounts.get(q) || 0) + 1);
+          searchCounts.set(q, (searchCounts.get(q) || 0) + eventCount);
           if (ev.resultCount === 0) {
-            zeroSearches.set(q, (zeroSearches.get(q) || 0) + 1);
+            zeroSearches.set(q, (zeroSearches.get(q) || 0) + eventCount);
           }
         }
       }
@@ -1936,11 +1963,11 @@ export function registerEngagementRoutes(deps: EngagementRouteDeps): void {
       res.json({
         ok: true,
         days,
-        totalEvents: eventsRows.length,
-        guestVisits,
-        memberVisits,
-        conversions,
-        funnel: buildEngagementFunnel(eventCounts),
+        totalEvents,
+        guestVisits: guestVisitSessions.size,
+        memberVisits: memberVisitSessions.size,
+        conversions: convertedSessions.size,
+        funnel: buildEngagementSessionFunnel(funnelEvents),
         eventCounts,
         topSearches,
         zeroResultSearches,

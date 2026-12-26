@@ -1,0 +1,1 @@
+import{r as e}from"./ai-CRquUCXX.js";var t=`storefront`,n={domain:t,askConcierge(n){return e({interfaceDomain:t,mode:n.mode||`customer_chat`,prompt:n.prompt,personaId:n.personaId,activeScreen:n.activeScreen||`storefront`,budget:n.budget,history:n.history,imageBase64:n.imageBase64,imageMimeType:n.imageMimeType,signal:n.signal})}};export{n as t};

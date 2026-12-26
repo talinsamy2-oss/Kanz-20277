@@ -31,6 +31,7 @@ import {
   repairAndUpgradeAiAssistantSettings,
 } from '../../utils/kanzAiHelpers';
 import type { AiAssistantSettings } from '../../types/platform';
+import type { AiInterfaceDomain } from './privateModelCore';
 
 test('COMPREHENSIVE_SOVEREIGN_TRAINING_SEEDS are valid, unique, and cover every app domain', () => {
   assert.ok(
@@ -185,6 +186,143 @@ test('runSovereignLocalAssistant matches comprehensive trained rules across doma
     });
     assert.equal(telemetryRes.matchedRule, undefined);
     assert.ok(telemetryRes.reply.includes('350,000') || telemetryRes.reply.includes('إعادة التوريد'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('sovereign fee and payment answers follow current config across customer, craftsman, job, and admin domains', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanz-sov-config-'));
+  try {
+    const { db } = createPlatformApp({
+      dbFilePath: path.join(tmpDir, 'db.json'),
+      mediaDir: path.join(tmpDir, 'media'),
+      sessionSecret: 'test-secret-key-32-chars-minimum!!',
+      disableRateLimit: true,
+    });
+    const customer = db.users.find((user) => user.role === 'customer')!;
+    const craftsman = db.users.find((user) => user.role === 'craftsman')!;
+    const admin = db.users.find((user) => user.role === 'admin')!;
+    const driver = { ...customer, id: 'test-driver', role: 'driver' as const };
+    const doctor = { ...customer, id: 'test-doctor', role: 'doctor' as const };
+    const wholesaler = { ...customer, id: 'test-medical-wholesaler', role: 'medical_wholesaler' as const };
+    db.config.interDistrictSurcharge = 675;
+    db.config.interGovernorateSurcharge = 3450;
+    db.config.realEstateFreeAdsPerUser = 2;
+    db.config.realEstateListingFee = 4750;
+    db.config.realEstateAdDurationDays = 45;
+    db.config.craftsmanCommissionPercent = 11;
+    db.config.merchantCommissionPercent = 9;
+    db.config.driverDeliveryCommissionPercent = 14;
+    db.config.directTransportCommissionPercent = 13;
+    db.config.harajEscrowCommissionPercent = 4;
+    db.config.taxVatPercent = 5;
+    db.config.jobsConfig = {
+      enabled: true,
+      freeAdsPerUser: 1,
+      postingFeeYer: 2350,
+      featuredFeeYer: 6250,
+      allowedDurationsDays: [7, 14, 30],
+      defaultDurationDays: 14,
+      requireAdminApproval: false,
+      allowFreeForAdmins: true,
+      allowWalletPayment: true,
+      allowManualTransferRef: true,
+    };
+    const staleBuiltIns: Array<[string, string]> = [
+      ['sov-pack-all-delivery-fees-yemen', 'فرق المديريات 500 ر.ي وبين المحافظات 2,000 ر.ي.'],
+      ['sov-pack-store-real-estate', 'رسوم نشر العقار 3,000 ر.ي لمدة 30 يوماً.'],
+      ['sov-pack-craft-payout-escrow', 'عمولة الحرفيين 5% افتراضياً.'],
+      ['sov-pack-admin-commissions-settings', 'عمولة التاجر 5% افتراضياً.'],
+      ['sov-pack-all-payment-wallets', 'الدفع عبر جيب وون كاش فقط.'],
+      ['sov-pack-storefront-jobs-board', 'رسوم الوظائف ثابتة 2,000 ر.ي لمدة 30 يوماً.'],
+      ['sov-pack-admin-driver-custody', 'سقف الفئة البرونزية ثابت عند 50,000 ر.ي مبدئياً.'],
+    ];
+    for (const [id, answerTemplate] of staleBuiltIns) {
+      const entry = db.sovereignTrainingEntries.find((item) => item.id === id);
+      assert.ok(entry, `Missing built-in training entry ${id}`);
+      entry.answerTemplate = answerTemplate;
+    }
+
+    const run = (actor: typeof customer, prompt: string, interfaceDomain: AiInterfaceDomain) =>
+      runSovereignLocalAssistant({
+        db,
+        actor,
+        interfaceDomain,
+        mode: 'customer_chat',
+        prompt,
+        dialect: 'yemeni_balanced',
+        personaName: 'كنز',
+      });
+    const ask = (actor: typeof customer, prompt: string, interfaceDomain: AiInterfaceDomain) =>
+      run(actor, prompt, interfaceDomain).reply;
+
+    const deliveryReply = ask(customer, 'كم رسوم التوصيل بين المديريات والمحافظات اليمنية؟', 'storefront');
+    assert.match(deliveryReply, /675/);
+    assert.match(deliveryReply, /3,450/);
+    assert.doesNotMatch(deliveryReply, /500 ر\.ي|2,000 ر\.ي/);
+
+    const realEstateReply = ask(customer, 'كيف أنشر إعلان عقار وما رسوم النشر؟', 'storefront');
+    assert.match(realEstateReply, /2 إعلان مجاني/);
+    assert.match(realEstateReply, /4,750 ر\.ي/);
+    assert.match(realEstateReply, /45 يوماً/);
+    assert.doesNotMatch(realEstateReply, /3,000 ر\.ي لمدة 30/);
+
+    const craftsmanReply = ask(craftsman, 'متى وكيف أستلم مستحقاتي المالية كحرفي بعد إنهاء العمل؟', 'craftsman_services');
+    assert.match(craftsmanReply, /11%/);
+    assert.doesNotMatch(craftsmanReply, /5% افتراضياً/);
+
+    const commissionsReply = ask(admin, 'كيف أضبط نسب العمولات والضريبة وطرق الدفع؟', 'admin_ops');
+    assert.match(commissionsReply, /المتاجر 9%/);
+    assert.match(commissionsReply, /الحرفيون 11%/);
+    assert.match(commissionsReply, /التوصيل 14%/);
+    assert.match(commissionsReply, /النقل المباشر 13%/);
+    assert.match(commissionsReply, /الحراج 4%/);
+    assert.match(commissionsReply, /2,350 ر\.ي/);
+    assert.match(commissionsReply, /6,250 ر\.ي/);
+    assert.match(commissionsReply, /الضريبة: 5%/);
+
+    const jobsReply = ask(customer, 'كيف أنشر وظيفة شاغرة وما هي الرسوم ومدة العرض؟', 'storefront');
+    assert.match(jobsReply, /2,350 ر\.ي/);
+    assert.match(jobsReply, /6,250 ر\.ي/);
+    assert.match(jobsReply, /7، 14، 30 يوماً/);
+    assert.match(jobsReply, /إعلان مجاني/);
+
+    const driverReply = run(driver, 'أنا سائق، كيف أقبل طلباً وأستلمه من المتجر وأسلمه للعميل وأسوي العهدة النقدية؟', 'storefront');
+    assert.equal(driverReply.matchedRule?.id, 'sov-pack-all-driver-order-workflow');
+    assert.match(driverReply.reply, /Pickup PIN/);
+    assert.match(driverReply.reply, /Delivery PIN/);
+    assert.match(driverReply.reply, /العهدة/);
+
+    const healthcareReply = run(doctor, 'كيف يستخدم المريض والطبيب والمنشأة الطبية بوابات المواعيد والاستشارات في كنز؟', 'storefront');
+    assert.equal(healthcareReply.matchedRule?.id, 'sov-pack-all-healthcare-roles-workflow');
+    assert.match(healthcareReply.reply, /المريض/);
+    assert.match(healthcareReply.reply, /الطبيب/);
+    assert.match(healthcareReply.reply, /المنشأة/);
+    assert.match(healthcareReply.reply, /بيانات المريض/);
+
+    const wholesalerReply = run(wholesaler, 'أنا مورد طبي، كيف أدير طلبات الجملة وأحدث حالتها؟', 'storefront');
+    assert.equal(wholesalerReply.matchedRule?.id, 'sov-pack-all-healthcare-roles-workflow');
+    assert.match(wholesalerReply.reply, /تبويب الجملة الطبية/);
+
+    db.driverWallets.push({
+      driverId: driver.id,
+      driverName: driver.name,
+      creditLimit: 73000,
+      currentCashCustody: 0,
+      availableEarnings: 0,
+      status: 'ACTIVE',
+      tier: 'BRONZE',
+      onTimeDeliveryRate: 98,
+      remittanceComplianceScore: 100,
+      totalOrdersDelivered: 0,
+      updatedAt: new Date().toISOString(),
+    });
+    const driverLimitReply = run(admin, 'كيف يعمل نظام العهدة النقدية والسقف الائتماني وترقيات الكباتن؟', 'admin_ops');
+    assert.equal(driverLimitReply.matchedRule?.id, 'sov-pack-admin-driver-custody');
+    assert.match(driverLimitReply.reply, /50,000 ر\.ي إلى 73,000 ر\.ي/);
+    assert.match(driverLimitReply.reply, /3 محفظة/);
+    assert.doesNotMatch(driverLimitReply.reply, /مبدئياً للفئة البرونزية/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
