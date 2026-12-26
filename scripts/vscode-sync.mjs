@@ -10,6 +10,7 @@ const BLOCKED_PATH_PREFIXES = [
   'data/',
   'dist/',
   'dev-dist/',
+  '.build-check/',
   'node_modules/',
   '.aistudio/',
   '.gmp_cache/',
@@ -58,12 +59,52 @@ export function isBlockedSyncPath(rawPath) {
     .replace(/\\/g, '/')
     .replace(/^\.\//, '');
   if (!normalized) return true;
-  if (BLOCKED_EXACT_PATHS.has(normalized) || normalized.startsWith('.env.')) {
-    return normalized !== '.env.example';
+  const baseName = path.posix.basename(normalized);
+  if (
+    BLOCKED_EXACT_PATHS.has(normalized) ||
+    BLOCKED_EXACT_PATHS.has(baseName) ||
+    normalized.startsWith('.env.') ||
+    baseName.startsWith('.env.')
+  ) {
+    return normalized !== '.env.example' && baseName !== '.env.example';
   }
   return BLOCKED_PATH_PREFIXES.some(
     (prefix) => normalized === prefix.slice(0, -1) || normalized.startsWith(prefix)
   );
+}
+
+export function collectSyncFiles(cwd, rawPath) {
+  const normalized = String(rawPath || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '');
+  if (!normalized || isBlockedSyncPath(normalized)) return [];
+
+  const root = path.resolve(cwd);
+  const absolutePath = path.resolve(root, normalized);
+  if (absolutePath !== root && !absolutePath.startsWith(`${root}${path.sep}`)) {
+    return [];
+  }
+
+  let stats;
+  try {
+    stats = fs.lstatSync(absolutePath);
+  } catch {
+    return [];
+  }
+  if (stats.isSymbolicLink()) return [];
+  if (stats.isFile()) {
+    return [path.relative(root, absolutePath).split(path.sep).join('/')];
+  }
+  if (!stats.isDirectory()) return [];
+
+  const files = [];
+  for (const entry of fs.readdirSync(absolutePath, { withFileTypes: true })) {
+    const childPath = path.posix.join(normalized, entry.name);
+    if (entry.isSymbolicLink() || isBlockedSyncPath(childPath)) continue;
+    files.push(...collectSyncFiles(cwd, childPath));
+  }
+  return files;
 }
 
 export function detectSensitiveContent(text) {
@@ -265,20 +306,23 @@ function handlePush(cwd, opts) {
   const statusOut = runGit(['-c', 'core.quotepath=false', 'status', '--porcelain'], cwd).stdout;
   const lines = statusOut ? statusOut.split('\n').filter(Boolean) : [];
   const filesToStage = [];
+  const stagedSet = new Set();
 
   for (const line of lines) {
     const rawFile = line.slice(3).trim().replace(/^"|"$/g, '');
-    const targetFile = rawFile.includes(' -> ') ? rawFile.split(' -> ').pop().trim() : rawFile;
-    if (isBlockedSyncPath(targetFile)) continue;
-    const absPath = path.join(cwd, targetFile);
-    if (fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
-      const content = fs.readFileSync(absPath, 'utf8');
+    const targetPath = rawFile.includes(' -> ') ? rawFile.split(' -> ').pop().trim() : rawFile;
+    for (const targetFile of collectSyncFiles(cwd, targetPath)) {
+      if (stagedSet.has(targetFile)) continue;
+      const ignored = runGit(['check-ignore', '-q', '--', targetFile], cwd, true);
+      if (ignored.status === 0) continue;
+      const content = fs.readFileSync(path.join(cwd, targetFile), 'utf8');
       const leak = detectSensitiveContent(content);
       if (leak) {
         throw new Error(`Security block: sensitive pattern (${leak}) found in ${targetFile}`);
       }
+      stagedSet.add(targetFile);
+      filesToStage.push(targetFile);
     }
-    filesToStage.push(targetFile);
   }
 
   if (filesToStage.length > 0) {
