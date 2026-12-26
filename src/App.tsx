@@ -139,7 +139,6 @@ import {
   LazyRoleGuideDrawer,
   LazyStoreNotificationPrefsModal,
   LazyStorefrontView,
-  LazyWaslaBusinessView,
   preloadSectionBundle,
 } from './utils/sectionLoader';
 import { ContextualGuideStrip } from './components/guide/ContextualGuideStrip';
@@ -288,11 +287,25 @@ export default function App() {
 
   const [state, setState] = useState<PlatformState>(EMPTY_PLATFORM_STATE);
   const [loading, setLoading] = useState(true);
-  const [activeSection, setActiveSection] = useState<AppSection>(() =>
-    initialTrackCode
-      ? 'tracking'
-      : initialSectionParam || 'storefront'
-  );
+  const [activeSection, setActiveSectionRaw] = useState<AppSection>(() => {
+    if (initialTrackCode) return 'tracking';
+    if (initialSectionParam === 'business') return 'merchant';
+    return initialSectionParam || 'storefront';
+  });
+  const [merchantInitialTab, setMerchantInitialTab] = useState<
+    'catalog' | 'inventory_storage' | 'reports' | 'accounting'
+  >(() => (initialSectionParam === 'business' ? 'accounting' : 'catalog'));
+  const setActiveSection = useCallback((sec: AppSection) => {
+    if (sec === 'business') {
+      setMerchantInitialTab('accounting');
+      setActiveSectionRaw('merchant');
+      return;
+    }
+    if (sec === 'merchant') {
+      setMerchantInitialTab('catalog');
+    }
+    setActiveSectionRaw(sec);
+  }, []);
   const [activeAdminTab, setActiveAdminTab] = useState<string>('overview');
   const [adminTabRequest, setAdminTabRequest] = useState<{
     tab: string;
@@ -3094,7 +3107,8 @@ export default function App() {
               />
             )}
 
-            {activeSection === 'merchant' && (
+            {(activeSection === 'merchant' ||
+              (activeSection === 'business' && hasBusinessAccess)) && (
               <LazyMerchantPortalView
                 categories={state.categories}
                 stores={state.stores}
@@ -3108,6 +3122,11 @@ export default function App() {
                 config={state.config}
                 currentUser={currentUser}
                 authHeaders={authHeaders}
+                initialTab={
+                  activeSection === 'business' ? 'accounting' : merchantInitialTab
+                }
+                storeMemberships={state.storeMemberships || []}
+                hasBusinessAccess={hasBusinessAccess}
                 onAddProduct={handleAddProduct}
                 onUpdateProduct={handleUpdateProduct}
                 onReorderProducts={handleReorderStoreProducts}
@@ -3118,11 +3137,6 @@ export default function App() {
                 onUpdateOrderStatus={handleUpdateOrderStatus}
                 onWithdrawPayout={handleWithdrawPayout}
                 onRefreshState={refreshState}
-                onOpenBusinessPortal={
-                  hasBusinessAccess
-                    ? () => setActiveSection('business')
-                    : undefined
-                }
                 onInspectOrder={(orderId: string) => {
                   setSelectedOrderId(orderId);
                   setActiveSection('tracking');
@@ -3133,30 +3147,6 @@ export default function App() {
                 onCreateStorageRequest={handleCreateStorageRequest}
                 onUpdateStorageRequest={handleUpdateStorageRequest}
                 onAdjustProductStock={handleAdjustProductStock}
-              />
-            )}
-
-            {activeSection === 'business' && hasBusinessAccess && (
-              <LazyWaslaBusinessView
-                currentUser={currentUser}
-                authHeaders={authHeaders}
-                categories={state.categories}
-                stores={state.stores}
-                governorates={state.governorates}
-                config={state.config}
-                onCreateCategory={handleCreateCategory}
-                onOpenMerchantStorefront={
-                  canAccessSection(currentUser, 'merchant', hasBusinessAccess)
-                    ? () => setActiveSection('merchant')
-                    : undefined
-                }
-                onRefreshPlatformState={async () => {
-                  await refreshState();
-                }}
-                onInspectOrder={(orderId: string) => {
-                  setSelectedOrderId(orderId);
-                  setActiveSection('tracking');
-                }}
               />
             )}
 

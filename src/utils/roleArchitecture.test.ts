@@ -157,3 +157,24 @@ test('Staff templates and task summaries produce actionable Arabic tasks', () =>
   const tasks = getUserTaskSummary(makeUser({ role: 'medical_wholesaler' }), true);
   assert.ok(tasks.length >= 3);
 });
+
+test('Unified Merchant + Kanz Business portal routes both merchant_portal and business_erp/store-staff cleanly to merchant section', () => {
+  const merchantUser = makeUser({ role: 'merchant' });
+  const merchantTarget = resolvePrimaryPortalTarget(merchantUser);
+  assert.equal(merchantTarget.section, 'merchant');
+  assert.equal(merchantTarget.allowed, true);
+
+  const erpOnlyUser = makeUser({
+    role: 'customer',
+    permissions: ['view_storefront', 'business_erp'],
+  });
+  assert.equal(resolvePrimaryPortalTarget(erpOnlyUser, true).section, 'merchant');
+  assert.equal(canUserAccessSection(erpOnlyUser, 'merchant', true), true);
+
+  const storeStaffCustomer = makeUser({
+    role: 'customer',
+    permissions: ['view_storefront', 'place_orders'],
+  });
+  assert.equal(canUserAccessSection(storeStaffCustomer, 'merchant', true), true);
+  assert.equal(resolvePrimaryPortalTarget(storeStaffCustomer, true).section, 'merchant');
+});

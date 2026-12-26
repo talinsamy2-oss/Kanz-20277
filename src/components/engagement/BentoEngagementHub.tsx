@@ -16,7 +16,11 @@ import {
   Eye,
   Compass,
 } from 'lucide-react';
-import type { ProductVariant, TodayPickConfig } from '../../types/platform';
+import type { BusinessOffer, ProductVariant, TodayPickConfig } from '../../types/platform';
+import {
+  mergeMarketFlashDeals,
+  toFlashDealItem,
+} from '../../utils/offersShowcaseEngine';
 import type {
   EngagementFeedResponse,
   EngagementStoryItem,
@@ -73,6 +77,7 @@ interface BentoEngagementHubProps {
   formatPrice?: (amountYer: number) => string;
   gridColumns?: 3 | 4;
   todayPick?: TodayPickConfig;
+  publishedOffers?: BusinessOffer[];
   requestedTab?: {
     tab: 'recommended' | 'following' | 'deals' | 'recent';
     seq: number;
@@ -147,6 +152,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
   formatPrice = defaultFormatPrice,
   gridColumns = 4,
   todayPick,
+  publishedOffers = [],
   requestedTab,
 }) => {
   const [feed, setFeed] = useState<EngagementFeedResponse | null>(null);
@@ -241,7 +247,29 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
   }, []);
 
   const stories = feed?.stories || [];
-  const deals = feed?.flashDeals || [];
+  const deals = useMemo<FlashDealItem[]>(() => {
+    const merged = mergeMarketFlashDeals({
+      flashDeals: feed?.flashDeals || [],
+      publishedOffers,
+      products: products.map((p) => ({
+        id: p.id,
+        storeId: p.storeId,
+        title: p.title,
+        price: p.price,
+        image: p.image,
+        inStock: true,
+        isFeatured: false,
+      })),
+      stores: stores.map((s) => ({
+        id: s.id,
+        name: s.name,
+        isOpen: true,
+      })),
+      nowMs,
+      maxItems: 8,
+    });
+    return merged.map((item) => toFlashDealItem(item));
+  }, [feed?.flashDeals, publishedOffers, products, stores, nowMs]);
   const primaryDeal: FlashDealItem | null = deals[0] || null;
   const activeStory: EngagementStoryItem | null =
     activeStoryIndex !== null ? stories[activeStoryIndex] || null : null;

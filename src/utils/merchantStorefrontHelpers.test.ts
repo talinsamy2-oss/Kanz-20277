@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import {
   computeUnifiedMerchantAccountingSummary,
   deriveStoreCategoryFilters,
+  groupKanzBusinessTabs,
   moveProductInList,
+  resolveBusinessTabGroup,
+  shouldShowMerchantLifecycleStrip,
   sortStorefrontProducts,
 } from './merchantStorefrontHelpers';
 import type { PlatformCategory, PlatformOrder, ProductItem } from '../types/platform';
@@ -79,10 +82,10 @@ test('computeUnifiedMerchantAccountingSummary combines platform orders and busin
       id: 'ord-1',
       status: 'delivered',
       financials: {
-        subtotal: 20000,
+        orderSubtotal: 20000,
         deliveryFee: 1500,
         totalCharged: 21500,
-        platformFee: 1000,
+        platformOrderCommission: 1000,
         merchantNetPayout: 19000,
         driverNetPayout: 1500,
         platformNetProfit: 1000,
@@ -93,10 +96,10 @@ test('computeUnifiedMerchantAccountingSummary combines platform orders and busin
       id: 'ord-cancelled',
       status: 'cancelled',
       financials: {
-        subtotal: 9999,
+        orderSubtotal: 9999,
         deliveryFee: 1000,
         totalCharged: 10999,
-        platformFee: 500,
+        platformOrderCommission: 500,
         merchantNetPayout: 9499,
         driverNetPayout: 1000,
         platformNetProfit: 500,
@@ -142,8 +145,36 @@ test('computeUnifiedMerchantAccountingSummary combines platform orders and busin
   assert.equal(result.platformCommissionTotal, 1000);
   assert.equal(result.directSalesTotal, 35000);
   assert.equal(result.combinedNetRevenue, 54000);
-  assert.equal(result.cashAndWalletBalance, 30000);
+  assert.equal(result.cashAndWalletBalance, 39500);
   assert.equal(result.lowStockCount, 1);
   assert.equal(result.outOfStockCount, 1);
   assert.equal(result.trialBalanceBalanced, true);
 });
+
+test('shouldShowMerchantLifecycleStrip limits order pipeline strip to catalog and inventory views', () => {
+  assert.equal(shouldShowMerchantLifecycleStrip('catalog'), true);
+  assert.equal(shouldShowMerchantLifecycleStrip('inventory_storage'), true);
+  assert.equal(shouldShowMerchantLifecycleStrip('reports'), false);
+  assert.equal(shouldShowMerchantLifecycleStrip('accounting'), false);
+});
+
+test('groupKanzBusinessTabs organizes permitted tabs into three balanced groups', () => {
+  const sampleTabs = [
+    { id: 'overview', label: 'ملخص' },
+    { id: 'pos', label: 'POS' },
+    { id: 'invoices', label: 'فواتير' },
+    { id: 'stocktake', label: 'جرد' },
+    { id: 'finance', label: 'مالية' },
+    { id: 'offers', label: 'عروض' },
+  ];
+  const groups = groupKanzBusinessTabs(sampleTabs);
+  assert.equal(groups.length, 3);
+  assert.deepEqual(
+    groups.map((g) => g.tabs.map((t) => t.id)),
+    [['overview', 'pos', 'invoices'], ['stocktake'], ['finance', 'offers']]
+  );
+  assert.equal(resolveBusinessTabGroup('vouchers'), 'finance_admin');
+  assert.equal(resolveBusinessTabGroup('contacts'), 'stock_relations');
+  assert.equal(resolveBusinessTabGroup('pos'), 'operations');
+});
+

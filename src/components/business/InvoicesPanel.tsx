@@ -574,7 +574,7 @@ export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setComposeModalOpen(true)}
-                className="min-h-[44px] px-4 py-2 bg-amber-600 text-white text-xs sm:text-sm font-bold rounded-xl hover:bg-amber-700 flex items-center gap-1.5 cursor-pointer shadow-sm animate-pulse"
+                className="min-h-[44px] px-4 py-2 bg-amber-600 text-white text-xs sm:text-sm font-bold rounded-xl hover:bg-amber-700 flex items-center gap-1.5 cursor-pointer shadow-sm"
               >
                 <Layers className="w-4 h-4" />
                 <span>استكمال الفواتير المفتوحة ({sessions.length})</span>

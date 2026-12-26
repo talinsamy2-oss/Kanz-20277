@@ -6,11 +6,9 @@ import {
   Building2,
   CheckCircle2,
   ClipboardCheck,
-  FilePlus2,
   FileText,
   LayoutDashboard,
   Package,
-  Printer,
   Receipt,
   RefreshCw,
   ScanBarcode,
@@ -41,7 +39,11 @@ import {
 } from '../../utils/businessEngine';
 import { formatYER } from '../../utils/commissionEngine';
 import { buildFinancialReportPdfSpec, type PdfDocumentSpec } from '../../utils/pdfExport';
-import { computeUnifiedMerchantAccountingSummary } from '../../utils/merchantStorefrontHelpers';
+import {
+  computeUnifiedMerchantAccountingSummary,
+  groupKanzBusinessTabs,
+  resolveBusinessTabGroup,
+} from '../../utils/merchantStorefrontHelpers';
 import { UnifiedAccountingBridge } from '../merchant/UnifiedAccountingBridge';
 import type {
   AccessibleBusinessStore,
@@ -550,6 +552,14 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
     return tabs.filter((t) => t.allowed);
   }, [memberAccess, canPerm]);
 
+  const groupedTabs = useMemo(
+    () => groupKanzBusinessTabs(visibleTabs),
+    [visibleTabs]
+  );
+  const activeGroupId = resolveBusinessTabGroup(activeTab);
+  const activeGroup =
+    groupedTabs.find((g) => g.id === activeGroupId) || groupedTabs[0];
+
   const overviewStats = useMemo(() => {
     if (!workspace) return null;
     const directSales = workspace.invoices
@@ -671,8 +681,8 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
           : 'max-w-[1320px] mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5'
       }
     >
-      {/* Header Strip (full dark banner in standalone mode, compact toolbar when embedded inside MerchantPortalView) */}
-      {!embedded ? (
+      {/* Standalone Header (hidden in embedded Merchant Portal mode to avoid stacking banners) */}
+      {!embedded && (
         <header className="bg-[#1C1917] text-white rounded-2xl p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border border-[#342F2A]">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#D4AF5A] font-semibold">
@@ -758,36 +768,6 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
             </button>
           </div>
         </header>
-      ) : (
-        <div className="bg-[#FAF6EE] border border-[#E5DEC9] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 text-xs font-bold text-[#1C1917]">
-            <Briefcase className="w-4 h-4 text-[#0E7C5B]" />
-            <span>نظام كنز أعمال المحاسبي ونقاط البيع — {workspace?.store.name}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                isOnline
-                  ? 'bg-[#E6F4EF] text-[#065F46]'
-                  : 'bg-amber-100 text-amber-900'
-              }`}
-            >
-              {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-              <span>{isOnline ? 'مزامنة مباشرة' : 'عمل محلي'}</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => void refreshAll()}
-              disabled={loadingWorkspace}
-              className="min-h-[36px] px-3 bg-white hover:bg-[#F3ECE1] border border-[#D8CDB8] rounded-xl text-xs font-bold text-[#1C1917] inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${loadingWorkspace ? 'animate-spin' : ''}`}
-              />
-              <span>مزامنة الأرصدة</span>
-            </button>
-          </div>
-        </div>
       )}
 
       {/* Offline / Pending Sync Queue Banner */}
@@ -896,133 +876,121 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
         </div>
       )}
 
-      {/* Navigation Tabs */}
-      {workspace && visibleTabs.length > 0 && (
+      {/* Organized 2-Tier Business Navigation (Eliminating 11-item multi-line wrapping) */}
+      {workspace && groupedTabs.length > 0 && (
         <nav
           aria-label="أقسام كنز أعمال"
-          className="bg-white border border-[#E2DFD7] rounded-2xl p-1.5 flex items-center gap-1.5 overflow-x-auto lg:flex-wrap no-scrollbar"
+          data-testid="kanz-business-grouped-nav"
+          className="bg-white border border-[#E2DFD7] rounded-2xl p-2.5 sm:p-3 space-y-2.5"
         >
-          {visibleTabs.map((tab) => {
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  if (tab.id !== 'invoices') setInvoiceComposePreset(null);
-                  setActiveTab(tab.id);
-                }}
-                className={`min-h-[40px] px-2.5 xl:px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  isActive
-                    ? 'bg-[#0E7C5B] text-white'
-                    : 'text-[#4B5563] hover:bg-[#F7F6F2] hover:text-[#121619]'
-                }`}
-              >
-                {tab.icon}
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
+          {/* Tier 1: Domain Groups + Sync Status */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#EFE8D8]">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {groupedTabs.map((group) => {
+                const isActiveGroup = activeGroup?.id === group.id;
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    onClick={() => {
+                      if (!group.tabs.some((t) => t.id === activeTab)) {
+                        const firstTab = group.tabs[0];
+                        if (firstTab) {
+                          if (firstTab.id !== 'invoices') {
+                            setInvoiceComposePreset(null);
+                          }
+                          setActiveTab(firstTab.id);
+                        }
+                      }
+                    }}
+                    className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                      isActiveGroup
+                        ? 'bg-[#1C1917] text-[#F7F3EA]'
+                        : 'text-[#575046] hover:bg-[#FAF6EE]'
+                    }`}
+                  >
+                    {group.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {embedded && (
+              <div className="flex items-center gap-2 shrink-0">
+                {!isOnline && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 text-[11px] font-bold">
+                    <WifiOff className="w-3.5 h-3.5" />
+                    <span>عمل محلي</span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void refreshAll()}
+                  disabled={loadingWorkspace}
+                  className="min-h-[34px] px-3 bg-[#FAF8F4] hover:bg-[#EFE8D8] border border-[#E5DEC9] rounded-xl text-xs font-bold text-[#1C1917] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 text-[#0E7C5B] ${
+                      loadingWorkspace ? 'animate-spin' : ''
+                    }`}
+                  />
+                  <span>مزامنة</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Tier 2: Active Group Sub-Tabs (Single Crisp Row) */}
+          {activeGroup && (
+            <div className="flex items-center gap-1.5 overflow-x-auto sm:flex-wrap no-scrollbar">
+              {activeGroup.tabs.map((tab) => {
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    data-testid={`wb-tab-${tab.id}`}
+                    onClick={() => {
+                      if (tab.id !== 'invoices') setInvoiceComposePreset(null);
+                      setActiveTab(tab.id);
+                    }}
+                    className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#0E7C5B] text-white shadow-xs'
+                        : 'text-[#4B5563] bg-[#FAF9F6] border border-[#EAE7E0] hover:border-[#0E7C5B] hover:text-[#121619]'
+                    }`}
+                  >
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </nav>
       )}
 
       {/* Tab Content */}
       {workspace && activeTab === 'overview' && overviewStats && (
-        <div className="space-y-5">
-          {/* Unified Accounting Bridge connecting Storefront & Kanz Business Ledger */}
+        <div className="space-y-4">
+          {/* Unified Executive Accounting Overview & Quick Actions */}
           <UnifiedAccountingBridge
             storeName={workspace.store.name}
             summary={overviewStats.unifiedAccounting}
             formatPrice={formatYER}
+            activePlatformOrdersCount={overviewStats.activePlatformOrdersCount}
+            dueInvoicesCount={overviewStats.dueInvoices.length}
+            totalProductsCount={workspace.products.length}
+            activeOffersCount={overviewStats.activeOffersCount}
             onJumpToBusinessTab={(tab, preset) => {
               if (tab === 'invoices' && preset) {
                 setInvoiceComposePreset(preset);
               }
               setActiveTab(tab);
             }}
-          />
-
-          {/* 5 Mandatory Quick Actions + Manager Panel Shortcut */}
-          <section
-            aria-label="الإجراءات السريعة"
-            className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-3"
-          >
-            <h2 className="text-sm sm:text-base font-bold text-[#121619]">
-              إجراءات سريعة
-            </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-              {canPerm('pos_sale') && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('pos')}
-                  className="min-h-[54px] p-3 bg-[#0E7C5B] text-white rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#0B6449] cursor-pointer"
-                >
-                  <ScanBarcode className="w-4 h-4 shrink-0" />
-                  <span>بيع بالباركود</span>
-                </button>
-              )}
-              {canPerm('manage_sales_invoices') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInvoiceComposePreset('sale');
-                    setActiveTab('invoices');
-                  }}
-                  className="min-h-[54px] p-3 bg-[#121619] text-white rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#272D33] cursor-pointer"
-                >
-                  <FilePlus2 className="w-4 h-4 shrink-0" />
-                  <span>فاتورة بيع</span>
-                </button>
-              )}
-              {canPerm('manage_purchase_invoices') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInvoiceComposePreset('purchase');
-                    setActiveTab('invoices');
-                  }}
-                  className="min-h-[54px] p-3 bg-[#F7F6F2] text-[#121619] border border-[#D1CEC5] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 hover:border-[#0E7C5B] cursor-pointer"
-                >
-                  <ShoppingBag className="w-4 h-4 shrink-0 text-[#0E7C5B]" />
-                  <span>فاتورة شراء</span>
-                </button>
-              )}
-              {canPerm('manage_stocktake') && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('stocktake')}
-                  className="min-h-[54px] p-3 bg-[#F7F6F2] text-[#121619] border border-[#D1CEC5] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 hover:border-[#0E7C5B] cursor-pointer"
-                >
-                  <ClipboardCheck className="w-4 h-4 shrink-0 text-[#0E7C5B]" />
-                  <span>جرد المخزون</span>
-                </button>
-              )}
-              {canPerm('manage_offers') && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('offers')}
-                  className="min-h-[54px] p-3 bg-[#F7F6F2] text-[#121619] border border-[#D1CEC5] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 hover:border-[#0E7C5B] cursor-pointer"
-                >
-                  <Tag className="w-4 h-4 shrink-0 text-[#0E7C5B]" />
-                  <span>إضافة عرض</span>
-                </button>
-              )}
-              {(canPerm('manage_store_settings') ||
-                canPerm('manage_store_staff') ||
-                canPerm('manage_store_accounting')) && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('manager')}
-                  className="min-h-[54px] p-3 bg-[#FAF9F6] text-[#121619] border border-[#D4A459] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#FEF3C7]/40 cursor-pointer"
-                >
-                  <Settings className="w-4 h-4 shrink-0 text-[#B4741E]" />
-                  <span>لوحة مدير المتجر</span>
-                </button>
-              )}
-              {canPerm('view_financial_reports') && (
-                <button
-                  type="button"
-                  onClick={() => {
+            onExportFinancialPdf={
+              canPerm('view_financial_reports')
+                ? () => {
                     const summary = computeStoreFinancialSummary({
                       store: workspace.store,
                       invoices: workspace.invoices,
@@ -1041,74 +1009,10 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
                         workspace.products
                       )
                     );
-                  }}
-                  className="min-h-[54px] p-3 bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#D1FAE5] cursor-pointer col-span-2 sm:col-span-3 lg:col-span-6"
-                >
-                  <Printer className="w-4 h-4 shrink-0 text-[#0E7C5B]" />
-                  <span>طباعة أو تصدير التقرير المالي للمتجر PDF وإرساله للواتساب</span>
-                </button>
-              )}
-            </div>
-          </section>
-
-          {/* Summary KPI Strip */}
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-            <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4">
-              <div className="text-xs text-[#4B5563]">المبيعات المباشرة (POS/فواتير)</div>
-              <div className="text-lg sm:text-xl font-bold text-[#0E7C5B] font-mono-num mt-1">
-                {formatYER(overviewStats.directSales)}
-              </div>
-              <div className="text-[11px] text-[#6B7280] mt-0.5 font-mono-num">
-                + صافي المنصة: {formatYER(overviewStats.platformSalesNet)}
-              </div>
-            </div>
-
-            <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4">
-              <div className="text-xs text-[#4B5563]">طلبات المنصة الجارية</div>
-              <div className="text-lg sm:text-xl font-bold text-[#121619] font-mono-num mt-1">
-                {overviewStats.activePlatformOrdersCount}
-              </div>
-              <div className="text-[11px] text-[#6B7280] mt-0.5 font-mono-num">
-                إجمالي الطلبات: {overviewStats.totalPlatformOrdersCount}
-              </div>
-            </div>
-
-            <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4">
-              <div className="text-xs text-[#4B5563]">أصناف منخفضة المخزون</div>
-              <div
-                className={`text-lg sm:text-xl font-bold font-mono-num mt-1 ${
-                  overviewStats.lowStockProducts.length > 0
-                    ? 'text-[#B91C1C]'
-                    : 'text-[#0E7C5B]'
-                }`}
-              >
-                {overviewStats.lowStockProducts.length}
-              </div>
-              <div className="text-[11px] text-[#6B7280] mt-0.5">
-                من أصل {workspace.products.length} صنف
-              </div>
-            </div>
-
-            <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4">
-              <div className="text-xs text-[#4B5563]">فواتير مستحقة / آجلة</div>
-              <div className="text-lg sm:text-xl font-bold text-[#B4741E] font-mono-num mt-1">
-                {overviewStats.dueInvoices.length}
-              </div>
-              <div className="text-[11px] text-[#6B7280] mt-0.5 font-mono-num">
-                المتبقي: {formatYER(overviewStats.dueAmountTotal)}
-              </div>
-            </div>
-
-            <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 col-span-2 lg:col-span-1">
-              <div className="text-xs text-[#4B5563]">العروض النشطة حالياً</div>
-              <div className="text-lg sm:text-xl font-bold text-[#0E7C5B] font-mono-num mt-1">
-                {overviewStats.activeOffersCount}
-              </div>
-              <div className="text-[11px] text-[#6B7280] mt-0.5">
-                من أصل {workspace.offers.length} عرض مسجل
-              </div>
-            </div>
-          </div>
+                  }
+                : undefined
+            }
+          />
 
           {/* Actionable Alerts Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

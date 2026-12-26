@@ -85,6 +85,7 @@ export const WholesalePanel: React.FC<WholesalePanelProps> = ({
   const [listBasePrice, setListBasePrice] = useState('');
   const [listTiers, setListTiers] = useState<WholesalePriceTier[]>([]);
   const [savingListing, setSavingListing] = useState(false);
+  const [publishModalOpen, setPublishModalOpen] = useState(false);
 
   // Edit wholesale listing modal
   const [editingListing, setEditingListing] = useState<WholesaleListing | null>(null);
@@ -96,6 +97,19 @@ export const WholesalePanel: React.FC<WholesalePanelProps> = ({
 
   // Seller Custom Quote modal
   const [quotingOrder, setQuotingOrder] = useState<WholesaleOrder | null>(null);
+
+  useEffect(() => {
+    if (!publishModalOpen && !editingListing && !quotingOrder) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPublishModalOpen(false);
+        setEditingListing(null);
+        setQuotingOrder(null);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [publishModalOpen, editingListing, quotingOrder]);
   const [quotedPrices, setQuotedPrices] = useState<Record<string, string>>({});
   const [quoteNotes, setQuoteNotes] = useState('');
   const [submittingQuote, setSubmittingQuote] = useState(false);
@@ -188,6 +202,7 @@ export const WholesalePanel: React.FC<WholesalePanelProps> = ({
       onSuccessToast('تم نشر الصنف في سوق كنز جملة بنجاح.');
       setListBasePrice('');
       setListTiers([]);
+      setPublishModalOpen(false);
       await onRefresh();
     } catch (err) {
       onErrorToast(err instanceof Error ? err.message : 'تعذر نشر صنف الجملة.');
@@ -472,142 +487,187 @@ export const WholesalePanel: React.FC<WholesalePanelProps> = ({
         )}
 
         {subTab === 'my_listings' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <form
-              onSubmit={handlePublishListing}
-              className="lg:col-span-5 p-5 border border-[#E2DFD7] rounded-2xl bg-white space-y-4"
-            >
-              <h3 className="text-sm font-bold text-[#121619] border-b border-[#E2DFD7] pb-3">
-                نشر منتج للبيع بالجملة
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[#121619]">
+                عروض الجملة المنشورة من متجرك ({wholesaleListings.length})
               </h3>
-              <div>
-                <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                  اختر المنتج *
-                </label>
-                <select
-                  value={listProdId}
-                  onChange={(e) => setListProdId(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-[#D1CEC5] rounded-xl bg-white"
+              <button
+                type="button"
+                onClick={() => setPublishModalOpen(true)}
+                className="min-h-[40px] px-4 bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>نشر صنف جملة جديد</span>
+              </button>
+            </div>
+
+            {publishModalOpen && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="نشر منتج للبيع بالجملة"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) setPublishModalOpen(false);
+                }}
+                className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+              >
+                <form
+                  onSubmit={handlePublishListing}
+                  className="bg-white border border-[#E2DFD7] rounded-2xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-2xl"
                 >
-                  {physicalProducts.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.title} (التجزئة: {formatYER(p.price)})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                    وحدة الجملة
-                  </label>
-                  <input
-                    type="text"
-                    value={listUnitName}
-                    onChange={(e) => setListUnitName(e.target.value)}
-                    placeholder="كرتون"
-                    className="w-full min-h-[44px] px-3.5 text-sm border border-[#D1CEC5] rounded-xl bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                    أقل كمية للطلب *
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={listMinQty}
-                    onChange={(e) => setListMinQty(e.target.value)}
-                    placeholder="5"
-                    className="w-full min-h-[44px] px-3.5 text-sm font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                    سعر الجملة الأساسي (ر.ي) *
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={listBasePrice}
-                    onChange={(e) => setListBasePrice(e.target.value)}
-                    placeholder="سعر الجملة للوحدة"
-                    className="w-full min-h-[44px] px-3.5 text-sm font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
-                  />
-                </div>
-              </div>
-              <div className="space-y-2.5 pt-3 border-t border-[#E2DFD7]">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[#121619]">شرائح أسعار الكميات الكبيرة</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setListTiers((prev) => [
-                        ...prev,
-                        { minQty: 20, unitPrice: Number(listBasePrice) || 1000 },
-                      ])
-                    }
-                    className="min-h-[34px] px-2.5 text-[#0E7C5B] font-bold hover:bg-[#ECFDF5] rounded-lg cursor-pointer"
-                  >
-                    + شريحة
-                  </button>
-                </div>
-                {listTiers.map((t, i) => (
-                  <div key={i} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-3">
+                    <h3 className="text-sm font-bold text-[#121619]">
+                      نشر منتج للبيع بالجملة
+                    </h3>
+                    <button
+                      type="button"
+                      aria-label="إغلاق"
+                      onClick={() => setPublishModalOpen(false)}
+                      className="w-9 h-9 rounded-xl border border-[#E2DFD7] flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                      اختر المنتج *
+                    </label>
+                    <select
+                      value={listProdId}
+                      onChange={(e) => setListProdId(e.target.value)}
+                      className="w-full min-h-[42px] px-3.5 py-2 text-sm border border-[#D1CEC5] rounded-xl bg-white"
+                    >
+                      {physicalProducts.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.title} (التجزئة: {formatYER(p.price)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
-                      <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
-                        من كمية
+                      <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                        وحدة الجملة
                       </label>
                       <input
-                        type="number"
-                        min={2}
-                        value={t.minQty}
-                        onChange={(e) =>
-                          setListTiers((prev) =>
-                            prev.map((row, idx) =>
-                              idx === i ? { ...row, minQty: Number(e.target.value) || 1 } : row
-                            )
-                          )
-                        }
-                        placeholder="من كمية"
-                        className="w-full min-h-[42px] px-3 text-xs font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                        type="text"
+                        value={listUnitName}
+                        onChange={(e) => setListUnitName(e.target.value)}
+                        placeholder="كرتون"
+                        className="w-full min-h-[42px] px-3.5 text-sm border border-[#D1CEC5] rounded-xl bg-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
-                        سعر الوحدة (ر.ي)
+                      <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                        أقل كمية للطلب *
                       </label>
                       <input
                         type="number"
                         min={1}
-                        value={t.unitPrice}
-                        onChange={(e) =>
-                          setListTiers((prev) =>
-                            prev.map((row, idx) =>
-                              idx === i ? { ...row, unitPrice: Number(e.target.value) || 1 } : row
-                            )
-                          )
-                        }
-                        placeholder="سعر الوحدة"
-                        className="w-full min-h-[42px] px-3 text-xs font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                        required
+                        value={listMinQty}
+                        onChange={(e) => setListMinQty(e.target.value)}
+                        placeholder="5"
+                        className="w-full min-h-[42px] px-3.5 text-sm font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                        سعر الجملة الأساسي (ر.ي) *
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        value={listBasePrice}
+                        onChange={(e) => setListBasePrice(e.target.value)}
+                        placeholder="سعر الجملة للوحدة"
+                        className="w-full min-h-[42px] px-3.5 text-sm font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
                       />
                     </div>
                   </div>
-                ))}
+                  <div className="space-y-2.5 pt-3 border-t border-[#E2DFD7]">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[#121619]">شرائح أسعار الكميات الكبيرة</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setListTiers((prev) => [
+                            ...prev,
+                            { minQty: 20, unitPrice: Number(listBasePrice) || 1000 },
+                          ])
+                        }
+                        className="min-h-[34px] px-2.5 text-[#0E7C5B] font-bold hover:bg-[#ECFDF5] rounded-lg cursor-pointer"
+                      >
+                        + شريحة
+                      </button>
+                    </div>
+                    {listTiers.map((t, i) => (
+                      <div key={i} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
+                            من كمية
+                          </label>
+                          <input
+                            type="number"
+                            min={2}
+                            value={t.minQty}
+                            onChange={(e) =>
+                              setListTiers((prev) =>
+                                prev.map((row, idx) =>
+                                  idx === i ? { ...row, minQty: Number(e.target.value) || 1 } : row
+                                )
+                              )
+                            }
+                            placeholder="من كمية"
+                            className="w-full min-h-[42px] px-3 text-xs font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
+                            سعر الوحدة (ر.ي)
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={t.unitPrice}
+                            onChange={(e) =>
+                              setListTiers((prev) =>
+                                prev.map((row, idx) =>
+                                  idx === i ? { ...row, unitPrice: Number(e.target.value) || 1 } : row
+                                )
+                              )
+                            }
+                            placeholder="سعر الوحدة"
+                            className="w-full min-h-[42px] px-3 text-xs font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex justify-end gap-2 pt-2 border-t border-[#E2DFD7]">
+                    <button
+                      type="button"
+                      onClick={() => setPublishModalOpen(false)}
+                      className="min-h-[42px] px-4 rounded-xl border border-[#D1CEC5] text-xs font-semibold cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingListing}
+                      className="min-h-[42px] px-5 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>{savingListing ? 'جاري النشر...' : 'نشر في كنز جملة'}</span>
+                    </button>
+                  </div>
+                </form>
               </div>
-              <button
-                type="submit"
-                disabled={savingListing}
-                className="w-full min-h-[44px] bg-[#0E7C5B] text-white text-sm font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{savingListing ? 'جاري النشر...' : 'نشر في كنز جملة'}</span>
-              </button>
-            </form>
+            )}
 
-            <div className="lg:col-span-7 space-y-2.5">
+            <div className="space-y-2.5">
               {wholesaleListings.length === 0 ? (
                 <div className="py-8 text-center text-xs text-[#6B7280] border border-dashed border-[#D1CEC5] rounded-xl">
                   لم تنشر أصناف جملة من متجرك بعد.

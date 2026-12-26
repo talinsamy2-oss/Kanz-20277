@@ -639,7 +639,7 @@ export const RestaurantOrderStationModal: React.FC<
                       <span
                         className={`font-mono-num text-[11px] font-extrabold ${
                           st === 'pending_approval'
-                            ? 'text-amber-700 animate-pulse'
+                            ? 'text-amber-700'
                             : 'opacity-80'
                         }`}
                       >
@@ -702,7 +702,7 @@ export const RestaurantOrderStationModal: React.FC<
                             {order.trackingCode}
                           </span>
                           {ageInfo.urgent && stage === 'pending_approval' && (
-                            <span className="inline-flex items-center gap-0.5 text-red-700 text-[11px] font-extrabold animate-pulse">
+                            <span className="inline-flex items-center gap-0.5 text-red-700 text-[11px] font-extrabold">
                               <Flame className="w-3.5 h-3.5" />
                               عاجل
                             </span>

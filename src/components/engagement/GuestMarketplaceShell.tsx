@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  BusinessOffer,
   CommissionConfig,
   HarajListing,
   PlatformCategory,
@@ -37,7 +38,8 @@ import type {
   YemenGovernorate,
 } from '../../types/platform';
 import type { PendingGuestAction, ProtectedActionKind } from '../../utils/engagementEngine';
-import { trackEngagementEvent } from '../../utils/engagementClient';
+import { trackEngagementEvent, type FlashDealItem } from '../../utils/engagementClient';
+import { mergeMarketFlashDeals } from '../../utils/offersShowcaseEngine';
 import {
   DEFAULT_CATEGORY_FALLBACK_IMAGE,
   getMainCategories,
@@ -71,6 +73,7 @@ import { AppManualUpdateControl, AppUpdateButton } from '../PWAInstallButton';
 import { getCartDraftItemCount } from '../../utils/kanzLiveProactiveEngine';
 import type { NearbyPlaceItem } from '../maps/NearbyDiscoveryMapModal';
 import { ProductDetailModal } from '../storefront/ProductDetailModal';
+import { ExclusiveOffersModal } from '../storefront/ExclusiveOffersModal';
 import {
   KanzGoldEmblem,
   LUXURY_HERO_BANNER_IMG,
@@ -135,6 +138,7 @@ interface PublicCatalogPayload {
   categories?: PlatformCategory[];
   stores?: StoreVendor[];
   products?: ProductItem[];
+  publishedOffers?: BusinessOffer[];
   harajListings?: HarajListing[];
   realEstateAds?: RealEstateAd[];
   governorates?: YemenGovernorate[];
@@ -198,6 +202,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
   const [roleGuideOpen, setRoleGuideOpen] = useState(false);
   const [roleGuideTab, setRoleGuideTab] = useState<GuideTabId>('current');
   const [showAllProducts, setShowAllProducts] = useState(false);
+  const [flashDeals, setFlashDeals] = useState<FlashDealItem[]>([]);
+  const [offersModalOpen, setOffersModalOpen] = useState(false);
   const [hubTabRequest, setHubTabRequest] = useState<
     { tab: 'recommended' | 'following' | 'deals' | 'recent'; seq: number } | undefined
   >(undefined);
@@ -334,6 +340,14 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
       }
     })();
     trackEngagementEvent('guest_visit', { categoryId: 'entry' });
+    fetch('/api/engagement/flash-deals')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { ok?: boolean; flashDeals?: FlashDealItem[] } | null) => {
+        if (active && data?.ok && Array.isArray(data.flashDeals)) {
+          setFlashDeals(data.flashDeals);
+        }
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -404,6 +418,16 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
   const realEstateAds = catalog.realEstateAds || [];
   const resolvedGovernorates = catalog.governorates?.length ? catalog.governorates : governorates;
   const resolvedConfig = catalog.config || config;
+  const marketOffers = useMemo(
+    () =>
+      mergeMarketFlashDeals({
+        flashDeals,
+        publishedOffers: catalog.publishedOffers || [],
+        products,
+        stores,
+      }),
+    [flashDeals, catalog.publishedOffers, products, stores]
+  );
   const resolvedSiteContent = useMemo(
     () => mergeSiteContent(resolvedConfig.siteContent),
     [resolvedConfig.siteContent]
@@ -643,7 +667,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
     };
     const scrollToOffers = () => {
       setHubTabRequest({ tab: 'deals', seq: Date.now() });
-      document.getElementById('guest-engagement-hub')?.scrollIntoView({ behavior: 'smooth' });
+      setOffersModalOpen(true);
     };
     const configured = getActiveHeroSlides(resolvedSiteContent);
     if (configured.length === 0) return [];
@@ -1184,21 +1208,26 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
               dir="rtl"
               className="overflow-x-auto overscroll-x-contain scroll-px-1 snap-x snap-mandatory py-1 px-0.5 no-scrollbar"
             >
-              <div className="flex items-start justify-center gap-3 sm:gap-5 w-max min-w-full">
+              <div className="flex items-start justify-start sm:justify-center gap-3 sm:gap-5 w-max min-w-full">
               {/* Exclusive Offers Circle */}
               <button
                 type="button"
                 data-testid="guest-exclusive-offers-btn"
                 onClick={() => {
                   setHubTabRequest({ tab: 'deals', seq: Date.now() });
-                  document.getElementById('guest-engagement-hub')?.scrollIntoView({ behavior: 'smooth' });
+                  setOffersModalOpen(true);
                 }}
                 className="group w-[72px] sm:w-[86px] shrink-0 snap-start flex flex-col items-center gap-1.5 text-center cursor-pointer"
               >
-                <span className="w-[62px] h-[62px] sm:w-[74px] sm:h-[74px] rounded-full p-[3px] border border-[#E6DCCA] bg-white dark:bg-stone-900 group-hover:border-[#C8A24D] transition-colors flex items-center justify-center">
+                <span className="relative w-[62px] h-[62px] sm:w-[74px] sm:h-[74px] rounded-full p-[3px] border border-[#E6DCCA] bg-white dark:bg-stone-900 group-hover:border-[#C8A24D] transition-colors flex items-center justify-center">
                   <span className="w-full h-full rounded-full bg-gradient-to-br from-[#DFBE6A] to-[#C19A41] flex items-center justify-center text-[#FAF6EE] shadow-xs group-hover:scale-[1.04] transition-transform">
                     <Percent className="w-6 h-6 sm:w-7 sm:h-7 stroke-[2.4]" />
                   </span>
+                  {marketOffers.length > 0 && (
+                    <span className="absolute -top-1 -left-1 min-w-[20px] h-5 px-1 rounded-full bg-[#B91C1C] text-white text-[10px] font-black font-mono-num flex items-center justify-center border-2 border-white dark:border-stone-900 shadow-xs">
+                      {marketOffers.length}
+                    </span>
+                  )}
                 </span>
                 <span className="text-[11px] sm:text-xs font-bold text-[#1C1917] dark:text-stone-100 leading-tight line-clamp-2">
                   عروض حصرية
@@ -1376,7 +1405,20 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                     </button>
                   )}
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
+                <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="guest-toolbar-offers-btn"
+                    onClick={() => {
+                      setHubTabRequest({ tab: 'deals', seq: Date.now() });
+                      setOffersModalOpen(true);
+                    }}
+                    className="min-h-[34px] px-2.5 sm:px-3 rounded-lg bg-[#FFF8E8] hover:bg-[#F5E6C4] border border-[#D4AF5A]/70 text-[#7A5B14] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+                  >
+                    <Percent className="w-3.5 h-3.5 text-[#9A782B]" />
+                    <span>العروض</span>
+                    <span className="font-mono-num tabular-nums">({marketOffers.length})</span>
+                  </button>
                   <span className="hidden sm:inline text-xs text-[#78716C] tabular-nums">
                     {filteredProducts.length} منتج
                   </span>
@@ -1543,6 +1585,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                       isGuest
                       gridColumns={gridColumns === 2 ? 3 : gridColumns}
                       todayPick={resolvedSiteContent.todayPick}
+                      publishedOffers={catalog.publishedOffers || []}
                       requestedTab={hubTabRequest}
                       products={products}
                       stores={stores}
@@ -2061,6 +2104,28 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
           />
         </Suspense>
       )}
+
+      <ExclusiveOffersModal
+        open={offersModalOpen}
+        onClose={() => setOffersModalOpen(false)}
+        offers={marketOffers}
+        formatPrice={formatYer}
+        flashOfferBanner={resolvedSiteContent.flashOfferBanner}
+        onSelectOfferProduct={(offer) => {
+          const found = products.find((p) => p.id === offer.productId);
+          if (found) {
+            setSelectedProduct(found);
+          } else if (offer.storeId) {
+            setSelectedStoreId(offer.storeId);
+            document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
+          }
+        }}
+        onSelectOfferStore={(sid) => {
+          setSelectedStoreId(sid);
+          document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
+        }}
+        onCopyCouponNotice={(code) => notifySystem(`تم نسخ كود الخصم: ${code}`, 'success')}
+      />
 
       {/* Floating Cart Button */}
       <div className="kanz-floating-cart-anchor fixed bottom-[72px] md:bottom-5 right-3 sm:right-5 z-[45] flex items-center">

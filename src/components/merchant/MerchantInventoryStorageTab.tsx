@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Boxes,
@@ -6,8 +6,10 @@ import {
   ClipboardList,
   Plus,
   RefreshCw,
+  Search,
   UserCheck,
   Warehouse,
+  X,
 } from 'lucide-react';
 import type {
   PlatformUser,
@@ -131,6 +133,10 @@ export const MerchantInventoryStorageTab: React.FC<
     [users]
   );
 
+  const [searchQuery, setSearchQuery] = useState('');
+  const [onlyLowStock, setOnlyLowStock] = useState(false);
+  const [activeModal, setActiveModal] = useState<'adjust_stock' | 'create_request' | null>(null);
+
   const [adjustProdId, setAdjustProdId] = useState<string>(
     physicalProducts[0]?.id || ''
   );
@@ -155,6 +161,15 @@ export const MerchantInventoryStorageTab: React.FC<
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
+  useEffect(() => {
+    if (!activeModal) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveModal(null);
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [activeModal]);
+
   const effectiveAdjustProdId = physicalProducts.some(
     (p) => p.id === adjustProdId
   )
@@ -164,6 +179,21 @@ export const MerchantInventoryStorageTab: React.FC<
   const effectiveReqProdId = physicalProducts.some((p) => p.id === reqProdId)
     ? reqProdId
     : physicalProducts[0]?.id || '';
+
+  const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return physicalProducts.filter((p) => {
+      const qty = Math.max(0, Math.round(p.stockQty ?? 0));
+      const min = Math.max(0, Math.round(p.minStock ?? 5));
+      if (onlyLowStock && qty > min && p.inStock) return false;
+      if (!q) return true;
+      return (
+        p.title.toLowerCase().includes(q) ||
+        (p.barcode || '').toLowerCase().includes(q) ||
+        (p.sku || '').toLowerCase().includes(q)
+      );
+    });
+  }, [physicalProducts, searchQuery, onlyLowStock]);
 
   const stats = useMemo(() => {
     let totalUnits = 0;
@@ -215,6 +245,7 @@ export const MerchantInventoryStorageTab: React.FC<
       );
       setAdjustReason('');
       setAdjustMinStock('');
+      setActiveModal(null);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'تعذر تعديل المخزون.'
@@ -284,6 +315,7 @@ export const MerchantInventoryStorageTab: React.FC<
       });
       setStatusMsg('تم إنشاء وتعيين طلب التخزين بنجاح.');
       setReqNotes('');
+      setActiveModal(null);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'تعذر إنشاء طلب التخزين.'
@@ -296,7 +328,7 @@ export const MerchantInventoryStorageTab: React.FC<
   return (
     <div
       data-testid="merchant-inventory-storage-tab"
-      className="space-y-6"
+      className="space-y-5"
       dir="rtl"
     >
       {/* Summary KPIs */}
@@ -335,6 +367,57 @@ export const MerchantInventoryStorageTab: React.FC<
         </div>
       </div>
 
+      {/* Action & Filter Toolbar (Progressive Disclosure for Forms) */}
+      <div className="bg-white border border-[#E2DFD7] rounded-2xl p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-1 flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-4 h-4 text-[#6B7280] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ابحث باسم الصنف أو الباركود..."
+              aria-label="بحث في أرصدة المخزون"
+              className="w-full min-h-[42px] pr-9 pl-3 text-xs border border-[#D1CEC5] rounded-xl bg-[#FAF9F6]"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setOnlyLowStock((prev) => !prev)}
+            className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
+              onlyLowStock
+                ? 'bg-amber-50 border-amber-400 text-amber-900'
+                : 'bg-white border-[#D1CEC5] text-[#4B5563] hover:bg-[#FAF9F6]'
+            }`}
+          >
+            منخفض المخزون فقط
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            data-testid="merchant-open-stock-adjust-btn"
+            disabled={physicalProducts.length === 0}
+            onClick={() => setActiveModal('adjust_stock')}
+            className="min-h-[42px] px-4 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-bold disabled:opacity-50 cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Boxes className="w-4 h-4" />
+            <span>تعديل مخزون</span>
+          </button>
+          <button
+            type="button"
+            data-testid="merchant-open-storage-req-btn"
+            disabled={physicalProducts.length === 0}
+            onClick={() => setActiveModal('create_request')}
+            className="min-h-[42px] px-4 rounded-xl bg-[#121619] hover:bg-[#272D33] text-white text-xs font-bold disabled:opacity-50 cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Warehouse className="w-4 h-4" />
+            <span>طلب تخزين جديد</span>
+          </button>
+        </div>
+      </div>
+
       {errorMsg && (
         <div
           role="alert"
@@ -352,279 +435,20 @@ export const MerchantInventoryStorageTab: React.FC<
         </div>
       )}
 
-      {/* Forms Row: Real Stock Adjustment + Create Storage Request */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <form
-          onSubmit={handleStockSubmit}
-          className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4"
-        >
-          <div className="flex items-center gap-2 border-b border-[#E2DFD7] pb-3">
-            <Boxes className="w-4 h-4 text-[#0E7C5B]" />
-            <h2 className="text-sm font-extrabold text-[#121619]">
-              تعديل الأسهم والمخزون الفعلي
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <div className="sm:col-span-2">
-              <label className="block font-semibold text-[#121619] mb-1">
-                الصنف
-              </label>
-              <select
-                aria-label="الصنف المطلوب تعديل مخزونه"
-                value={effectiveAdjustProdId}
-                onChange={(e) => setAdjustProdId(e.target.value)}
-                className="w-full min-h-[40px] px-3 py-2 bg-[#F7F6F2] border border-[#D1CEC5] rounded-xl"
-              >
-                {physicalProducts.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title} (المتوفر: {p.stockQty ?? 0})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block font-semibold text-[#121619] mb-1">
-                نوع الحركة
-              </label>
-              <select
-                aria-label="نوع حركة المخزون"
-                value={adjustMode}
-                onChange={(e) =>
-                  setAdjustMode(e.target.value as 'add' | 'deduct' | 'set')
-                }
-                className="w-full min-h-[40px] px-3 py-2 bg-[#F7F6F2] border border-[#D1CEC5] rounded-xl"
-              >
-                <option value="add">توريد / إضافة للمخزون (+)</option>
-                <option value="deduct">صرف / خصم تالف (-)</option>
-                <option value="set">جرد وتعيين الرصيد الدقيق (=)</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block font-semibold text-[#121619] mb-1">
-                الكمية
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={adjustQty}
-                onChange={(e) => setAdjustQty(e.target.value)}
-                className="w-full min-h-[40px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-[#121619] mb-1">
-                حد التنبيه الأدنى (اختياري)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={adjustMinStock}
-                onChange={(e) => setAdjustMinStock(e.target.value)}
-                placeholder="مثال: 5"
-                className="w-full min-h-[40px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-[#121619] mb-1">
-                السبب / المرجع
-              </label>
-              <input
-                type="text"
-                value={adjustReason}
-                onChange={(e) => setAdjustReason(e.target.value)}
-                placeholder="جرد دوري / توريد جديد"
-                className="w-full min-h-[40px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={busyId === 'stock-form' || physicalProducts.length === 0}
-            className="w-full min-h-[42px] px-4 py-2 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>
-              {busyId === 'stock-form'
-                ? 'جاري تحديث المخزون...'
-                : 'اعتماد تحديث المخزون'}
-            </span>
-          </button>
-        </form>
-
-        {/* Create & Assign Storage Request */}
-        <form
-          onSubmit={handleCreateRequest}
-          className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4"
-        >
-          <div className="flex items-center gap-2 border-b border-[#E2DFD7] pb-3">
-            <Warehouse className="w-4 h-4 text-[#0E7C5B]" />
-            <h2 className="text-sm font-extrabold text-[#121619]">
-              إنشاء وتعيين طلب تخزين
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <div className="sm:col-span-2">
-              <label className="block font-semibold text-[#121619] mb-1">
-                الصنف
-              </label>
-              <select
-                aria-label="صنف طلب التخزين"
-                value={effectiveReqProdId}
-                onChange={(e) => setReqProdId(e.target.value)}
-                className="w-full min-h-[40px] px-3 py-2 bg-[#F7F6F2] border border-[#D1CEC5] rounded-xl"
-              >
-                {physicalProducts.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title} (المتوفر: {p.stockQty ?? 0})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block font-semibold text-[#121619] mb-1">
-                نوع الطلب
-              </label>
-              <select
-                aria-label="نوع طلب التخزين"
-                value={reqType}
-                onChange={(e) =>
-                  setReqType(e.target.value as StorageRequestType)
-                }
-                className="w-full min-h-[40px] px-3 py-2 bg-[#F7F6F2] border border-[#D1CEC5] rounded-xl"
-              >
-                <option value="restock">إعادة تزويد المخزون</option>
-                <option value="warehouse_transfer">تحويل بين المستودعات</option>
-                <option value="shelf_allocation">توزيع وتسكين أرفف</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block font-semibold text-[#121619] mb-1">
-                الكمية المطلوبة
-              </label>
-              <input
-                type="number"
-                min={1}
-                value={reqQty}
-                onChange={(e) => setReqQty(e.target.value)}
-                className="w-full min-h-[40px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-[#121619] mb-1">
-                منطقة المستودع / الرف
-              </label>
-              <input
-                type="text"
-                value={reqZone}
-                onChange={(e) => setReqZone(e.target.value)}
-                placeholder="المستودع الرئيسي - رف A"
-                className="w-full min-h-[40px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl"
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-[#121619] mb-1">
-                الأولوية
-              </label>
-              <select
-                aria-label="أولوية طلب التخزين"
-                value={reqPriority}
-                onChange={(e) =>
-                  setReqPriority(e.target.value as StorageRequestPriority)
-                }
-                className="w-full min-h-[40px] px-3 py-2 bg-[#F7F6F2] border border-[#D1CEC5] rounded-xl"
-              >
-                <option value="normal">عادية</option>
-                <option value="urgent">عاجلة</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block font-semibold text-[#121619] mb-1">
-                تعيين لمسؤول من المنصة
-              </label>
-              <select
-                aria-label="تعيين طلب التخزين لمسؤول"
-                value={reqAssigneeId}
-                onChange={(e) => setReqAssigneeId(e.target.value)}
-                className="w-full min-h-[40px] px-3 py-2 bg-[#F7F6F2] border border-[#D1CEC5] rounded-xl"
-              >
-                <option value="">اختياري — تحديد لاحقاً</option>
-                {assignableUsers.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name} ({u.role})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block font-semibold text-[#121619] mb-1">
-                أو اسم مسؤول المستودع
-              </label>
-              <input
-                type="text"
-                value={reqAssigneeCustom}
-                onChange={(e) => setReqAssigneeCustom(e.target.value)}
-                placeholder="مثال: أمين المستودع"
-                disabled={Boolean(reqAssigneeId)}
-                className="w-full min-h-[40px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl disabled:bg-[#F7F6F2]"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block font-semibold text-[#121619] mb-1">
-                ملاحظات التشغيل
-              </label>
-              <input
-                type="text"
-                value={reqNotes}
-                onChange={(e) => setReqNotes(e.target.value)}
-                placeholder="تفاصيل الاستلام أو التخزين..."
-                className="w-full min-h-[40px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={busyId === 'req-create' || physicalProducts.length === 0}
-            className="w-full min-h-[42px] px-4 py-2 bg-[#121619] text-white text-xs font-bold rounded-xl hover:bg-[#272D33] disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>
-              {busyId === 'req-create'
-                ? 'جاري إرسال طلب التخزين...'
-                : 'إرسال وتعيين طلب التخزين'}
-            </span>
-          </button>
-        </form>
-      </div>
-
       {/* Live Inventory Table with Quick +/- Controls */}
       <div className="bg-white border border-[#E2DFD7] rounded-2xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-[#E2DFD7] bg-[#FAF9F6] flex items-center justify-between">
           <h3 className="text-sm font-extrabold text-[#121619]">
-            أرصدة المخزون الحية ({physicalProducts.length})
+            أرصدة المخزون الحية ({filteredProducts.length})
           </h3>
         </div>
-        {physicalProducts.length === 0 ? (
-          <p className="text-xs text-[#4B5563] py-6 text-center">
-            لا توجد أصناف مخزنية مسجلة في هذا المتجر.
+        {filteredProducts.length === 0 ? (
+          <p className="text-xs text-[#4B5563] py-8 text-center">
+            لا توجد أصناف مخزنية مطابقة لعوامل التصفية الحالية.
           </p>
         ) : (
           <div className="divide-y divide-[#E2DFD7]">
-            {physicalProducts.map((p) => {
+            {filteredProducts.map((p) => {
               const qty = Math.max(0, Math.round(p.stockQty ?? 0));
               const min = Math.max(0, Math.round(p.minStock ?? 5));
               const isOut = !p.inStock || qty <= 0;
@@ -679,6 +503,16 @@ export const MerchantInventoryStorageTab: React.FC<
                       className="px-2.5 py-1.5 font-mono-num font-bold bg-white border border-[#D1CEC5] text-red-700 rounded-lg hover:bg-red-50 disabled:opacity-40 cursor-pointer"
                     >
                       -1
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdjustProdId(p.id);
+                        setActiveModal('adjust_stock');
+                      }}
+                      className="px-2.5 py-1.5 font-semibold bg-[#FAF9F6] border border-[#D1CEC5] text-[#121619] rounded-lg hover:bg-[#F2EFE9] cursor-pointer"
+                    >
+                      جرد
                     </button>
                   </div>
                 </div>
@@ -805,6 +639,327 @@ export const MerchantInventoryStorageTab: React.FC<
           </div>
         )}
       </div>
+
+      {/* Modal 1: Stock Adjustment */}
+      {activeModal === 'adjust_stock' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="تعديل الأسهم والمخزون الفعلي"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setActiveModal(null);
+          }}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          dir="rtl"
+        >
+          <form
+            onSubmit={handleStockSubmit}
+            className="bg-white border border-[#E2DFD7] rounded-2xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-3">
+              <div className="flex items-center gap-2">
+                <Boxes className="w-4 h-4 text-[#0E7C5B]" />
+                <h2 className="text-sm font-extrabold text-[#121619]">
+                  تعديل الأسهم والمخزون الفعلي
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="إغلاق"
+                onClick={() => setActiveModal(null)}
+                className="w-9 h-9 rounded-xl border border-[#E2DFD7] flex items-center justify-center hover:bg-[#FAF9F6] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-[#121619] mb-1">
+                  الصنف
+                </label>
+                <select
+                  aria-label="الصنف المطلوب تعديل مخزونه"
+                  value={effectiveAdjustProdId}
+                  onChange={(e) => setAdjustProdId(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 bg-[#F7F6F2] border border-[#D1CEC5] rounded-xl"
+                >
+                  {physicalProducts.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title} (المتوفر: {p.stockQty ?? 0})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#121619] mb-1">
+                  نوع الحركة
+                </label>
+                <select
+                  aria-label="نوع حركة المخزون"
+                  value={adjustMode}
+                  onChange={(e) =>
+                    setAdjustMode(e.target.value as 'add' | 'deduct' | 'set')
+                  }
+                  className="w-full min-h-[42px] px-3 py-2 bg-[#F7F6F2] border border-[#D1CEC5] rounded-xl"
+                >
+                  <option value="add">توريد / إضافة للمخزون (+)</option>
+                  <option value="deduct">صرف / خصم تالف (-)</option>
+                  <option value="set">جرد وتعيين الرصيد الدقيق (=)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#121619] mb-1">
+                  الكمية
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={adjustQty}
+                  onChange={(e) => setAdjustQty(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#121619] mb-1">
+                  حد التنبيه الأدنى (اختياري)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={adjustMinStock}
+                  onChange={(e) => setAdjustMinStock(e.target.value)}
+                  placeholder="مثال: 5"
+                  className="w-full min-h-[42px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#121619] mb-1">
+                  السبب / المرجع
+                </label>
+                <input
+                  type="text"
+                  value={adjustReason}
+                  onChange={(e) => setAdjustReason(e.target.value)}
+                  placeholder="جرد دوري / توريد جديد"
+                  className="w-full min-h-[42px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#E2DFD7]">
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="min-h-[42px] px-4 rounded-xl border border-[#D1CEC5] text-xs font-semibold cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={busyId === 'stock-form' || physicalProducts.length === 0}
+                className="min-h-[42px] px-5 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>
+                  {busyId === 'stock-form'
+                    ? 'جاري تحديث المخزون...'
+                    : 'اعتماد تحديث المخزون'}
+                </span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal 2: Create Storage Request */}
+      {activeModal === 'create_request' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="إنشاء وتعيين طلب تخزين"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setActiveModal(null);
+          }}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          dir="rtl"
+        >
+          <form
+            onSubmit={handleCreateRequest}
+            className="bg-white border border-[#E2DFD7] rounded-2xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-3">
+              <div className="flex items-center gap-2">
+                <Warehouse className="w-4 h-4 text-[#0E7C5B]" />
+                <h2 className="text-sm font-extrabold text-[#121619]">
+                  إنشاء وتعيين طلب تخزين
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="إغلاق"
+                onClick={() => setActiveModal(null)}
+                className="w-9 h-9 rounded-xl border border-[#E2DFD7] flex items-center justify-center hover:bg-[#FAF9F6] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-[#121619] mb-1">
+                  الصنف
+                </label>
+                <select
+                  aria-label="صنف طلب التخزين"
+                  value={effectiveReqProdId}
+                  onChange={(e) => setReqProdId(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 bg-[#F7F6F2] border border-[#D1CEC5] rounded-xl"
+                >
+                  {physicalProducts.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title} (المتوفر: {p.stockQty ?? 0})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#121619] mb-1">
+                  نوع الطلب
+                </label>
+                <select
+                  aria-label="نوع طلب التخزين"
+                  value={reqType}
+                  onChange={(e) =>
+                    setReqType(e.target.value as StorageRequestType)
+                  }
+                  className="w-full min-h-[42px] px-3 py-2 bg-[#F7F6F2] border border-[#D1CEC5] rounded-xl"
+                >
+                  <option value="restock">إعادة تزويد المخزون</option>
+                  <option value="warehouse_transfer">تحويل بين المستودعات</option>
+                  <option value="shelf_allocation">توزيع وتسكين أرفف</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#121619] mb-1">
+                  الكمية المطلوبة
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={reqQty}
+                  onChange={(e) => setReqQty(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl font-mono-num"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#121619] mb-1">
+                  منطقة المستودع / الرف
+                </label>
+                <input
+                  type="text"
+                  value={reqZone}
+                  onChange={(e) => setReqZone(e.target.value)}
+                  placeholder="المستودع الرئيسي - رف A"
+                  className="w-full min-h-[42px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#121619] mb-1">
+                  الأولوية
+                </label>
+                <select
+                  aria-label="أولوية طلب التخزين"
+                  value={reqPriority}
+                  onChange={(e) =>
+                    setReqPriority(e.target.value as StorageRequestPriority)
+                  }
+                  className="w-full min-h-[42px] px-3 py-2 bg-[#F7F6F2] border border-[#D1CEC5] rounded-xl"
+                >
+                  <option value="normal">عادية</option>
+                  <option value="urgent">عاجلة</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#121619] mb-1">
+                  تعيين لمسؤول من المنصة
+                </label>
+                <select
+                  aria-label="تعيين طلب التخزين لمسؤول"
+                  value={reqAssigneeId}
+                  onChange={(e) => setReqAssigneeId(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 bg-[#F7F6F2] border border-[#D1CEC5] rounded-xl"
+                >
+                  <option value="">اختياري — تحديد لاحقاً</option>
+                  {assignableUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} ({u.role})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#121619] mb-1">
+                  أو اسم مسؤول المستودع
+                </label>
+                <input
+                  type="text"
+                  value={reqAssigneeCustom}
+                  onChange={(e) => setReqAssigneeCustom(e.target.value)}
+                  placeholder="مثال: أمين المستودع"
+                  disabled={Boolean(reqAssigneeId)}
+                  className="w-full min-h-[42px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl disabled:bg-[#F7F6F2]"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-[#121619] mb-1">
+                  ملاحظات التشغيل
+                </label>
+                <input
+                  type="text"
+                  value={reqNotes}
+                  onChange={(e) => setReqNotes(e.target.value)}
+                  placeholder="تفاصيل الاستلام أو التخزين..."
+                  className="w-full min-h-[42px] px-3 py-2 bg-white border border-[#D1CEC5] rounded-xl"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#E2DFD7]">
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="min-h-[42px] px-4 rounded-xl border border-[#D1CEC5] text-xs font-semibold cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={busyId === 'req-create' || physicalProducts.length === 0}
+                className="min-h-[42px] px-5 bg-[#121619] text-white text-xs font-bold rounded-xl hover:bg-[#272D33] disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>
+                  {busyId === 'req-create'
+                    ? 'جاري إرسال طلب التخزين...'
+                    : 'إرسال وتعيين طلب التخزين'}
+                </span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

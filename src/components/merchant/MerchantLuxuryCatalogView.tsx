@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -6,12 +6,12 @@ import {
   Copy,
   Eye,
   Minus,
+  MoreVertical,
   Package,
   Pencil,
   Plus,
   Search,
   Star,
-  Store as StoreIcon,
   Trash2,
   Video,
   X,
@@ -30,10 +30,6 @@ import {
   deriveStoreCategoryFilters,
   sortStorefrontProducts,
 } from '../../utils/merchantStorefrontHelpers';
-import {
-  LUXURY_HERO_BANNER_IMG,
-  StorefrontTrustStrip,
-} from '../storefront/KanzLuxuryChrome';
 import { SocialVideoPlayer } from '../media/SocialVideoPlayer';
 
 interface MerchantLuxuryCatalogViewProps {
@@ -49,7 +45,7 @@ interface MerchantLuxuryCatalogViewProps {
   onToggleFeatured: (product: ProductItem) => Promise<void>;
   onMoveProduct: (productId: string, direction: 'up' | 'down' | 'top') => Promise<void>;
   onQuickStockDelta?: (product: ProductItem, delta: 1 | -1) => Promise<void>;
-  onOpenStoreSettings: () => void;
+  onOpenStoreSettings?: () => void;
   onOpenBarcodeScannerForSearch?: () => void;
   searchQuery: string;
   onSearchQueryChange: (q: string) => void;
@@ -68,7 +64,6 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
   onToggleFeatured,
   onMoveProduct,
   onQuickStockDelta,
-  onOpenStoreSettings,
   searchQuery,
   onSearchQueryChange,
 }) => {
@@ -80,6 +75,38 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
   const [previewProduct, setPreviewProduct] = useState<ProductItem | null>(null);
   const [busyProductId, setBusyProductId] = useState<string | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+  const [openMenuProductId, setOpenMenuProductId] = useState<string | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!openMenuProductId) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        menuContainerRef.current &&
+        !menuContainerRef.current.contains(e.target as Node)
+      ) {
+        setOpenMenuProductId(null);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuProductId(null);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [openMenuProductId]);
+
+  useEffect(() => {
+    if (!previewProduct) return;
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewProduct(null);
+    };
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [previewProduct]);
 
   const orderedBaseProducts = useMemo(
     () => sortStorefrontProducts(products),
@@ -125,13 +152,6 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
   const canReorderNow =
     sortView === 'custom' && selectedCircleCat === 'all' && !searchQuery.trim();
 
-  const heroImg =
-    (store.coverImage && !brokenImages[`store-cover-${store.id}`]
-      ? store.coverImage
-      : '') ||
-    (store.image && !brokenImages[`store-img-${store.id}`] ? store.image : '') ||
-    LUXURY_HERO_BANNER_IMG;
-
   const runBusyAction = async (productId: string, fn: () => Promise<void>) => {
     setBusyProductId(productId);
     try {
@@ -142,84 +162,85 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
   };
 
   return (
-    <div className="space-y-5" dir="rtl" data-testid="merchant-luxury-catalog">
-      {/* Luxury Ivory Storefront Hero Showcase (matching customer storefront design) */}
+    <div className="space-y-4" dir="rtl" data-testid="merchant-luxury-catalog">
+      {/* Compact Catalog Action Header */}
       <section
-        aria-label="واجهة عرض المتجر"
-        className="relative overflow-hidden rounded-2xl border border-[#E6DCCA] bg-[#F3ECE1] min-h-[172px] sm:min-h-[205px] flex items-center"
+        aria-label="إدارة أصناف المتجر"
+        className="bg-white border border-[#EAE2D3] rounded-2xl p-4 sm:p-5 space-y-3.5"
       >
-        <img
-          src={heroImg}
-          alt={store.name}
-          referrerPolicy="no-referrer"
-          onError={() =>
-            setBrokenImages((prev) => ({
-              ...prev,
-              [`store-cover-${store.id}`]: true,
-              [`store-img-${store.id}`]: true,
-            }))
-          }
-          className="absolute inset-y-0 left-0 h-full w-[62%] sm:w-[54%] object-cover"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 pointer-events-none"
-          style={{
-            backgroundImage:
-              'linear-gradient(to left, #F3ECE1 0%, #F3ECE1 40%, rgba(243,236,225,0.92) 55%, rgba(243,236,225,0.34) 74%, rgba(243,236,225,0) 90%)',
-          }}
-        />
-        <div className="relative z-10 w-full max-w-[74%] sm:max-w-[58%] px-5 sm:px-8 py-5 sm:py-6 space-y-2.5 text-right">
-          <div className="flex flex-wrap items-center gap-2.5 text-xs font-bold text-[#7A6438]">
-            <span>{store.isOpen ? 'مفتوح ويستقبل الطلبات' : 'مغلق مؤقتاً'}</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono-num">{products.length} صنف منشور</span>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#7A6438]">
+              <span>{store.isOpen ? 'مفتوح ويستقبل الطلبات' : 'مغلق مؤقتاً'}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-num">{products.length} صنف</span>
+            </div>
+            <h2 className="text-lg sm:text-xl font-extrabold text-[#1C1917] truncate">
+              كتالوج {store.name}
+            </h2>
           </div>
-          <h2 className="text-xl sm:text-2xl lg:text-[28px] font-extrabold text-[#1C1917] leading-snug text-balance">
-            {store.name}
-          </h2>
-          <p className="text-xs sm:text-sm font-medium text-[#575046] leading-relaxed line-clamp-2">
-            {store.tagline ||
-              store.description ||
-              'استعرض أصنافك تماماً كما يراها العميل، ورتّب واجهة متجرك وحدّث المخزون بلمسة واحدة.'}
-          </p>
-          <div className="flex flex-wrap items-center gap-2.5 pt-1">
-            <button
-              type="button"
-              data-testid="merchant-add-product-hero-btn"
-              onClick={onOpenCreateProduct}
-              className="inline-flex items-center gap-1.5 min-h-[42px] px-5 rounded-xl bg-[#C8A24D] hover:bg-[#B89038] text-[#171614] text-xs sm:text-sm font-extrabold shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span>إضافة صنف جديد</span>
-            </button>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               data-testid="merchant-toggle-customer-preview"
               onClick={() => setCustomerModePreview((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-xl border text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                 customerModePreview
                   ? 'bg-[#1C1917] text-[#F7F3EA] border-[#1C1917]'
-                  : 'bg-white/90 text-[#1C1917] border-[#D8CDB8] hover:bg-white'
+                  : 'bg-[#FAF8F4] text-[#1C1917] border-[#E5DEC9] hover:bg-[#F3ECE1]'
               }`}
             >
               <Eye className="w-4 h-4 text-[#C8A24D]" />
-              <span>{customerModePreview ? 'إظهار أدوات التاجر' : 'معاينة كما يراها العميل'}</span>
+              <span>{customerModePreview ? 'وضع إدارة التاجر' : 'معاينة كعميل'}</span>
             </button>
+
             <button
               type="button"
-              onClick={onOpenStoreSettings}
-              className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-xl border border-[#D8CDB8] bg-white/80 hover:bg-white text-[#4A4236] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              data-testid="merchant-add-product-hero-btn"
+              onClick={onOpenCreateProduct}
+              className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-xl bg-[#C8A24D] hover:bg-[#B89038] text-[#171614] text-xs sm:text-sm font-extrabold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
             >
-              <StoreIcon className="w-4 h-4 text-[#8C703B]" />
-              <span>غلاف المتجر</span>
+              <Plus className="w-4 h-4" />
+              <span>إضافة صنف جديد</span>
             </button>
           </div>
         </div>
+
+        {/* Search & Display Sort Row */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-[#F1ECE0]">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[#8B8171] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => onSearchQueryChange(e.target.value)}
+              placeholder="ابحث بالاسم أو الباركود أو الرمز..."
+              aria-label="بحث في أصناف المتجر"
+              className="w-full min-h-[42px] pr-10 pl-3.5 text-sm bg-[#FAF8F4] border border-[#E5DEC9] rounded-xl text-[#1C1917] placeholder:text-[#8B8171] focus:outline-none focus:border-[#C8A24D]"
+            />
+          </div>
+
+          <select
+            aria-label="ترتيب عرض المنتجات"
+            value={sortView}
+            onChange={(e) =>
+              setSortView(
+                e.target.value as 'custom' | 'lowStock' | 'priceAsc' | 'priceDesc'
+              )
+            }
+            className="min-h-[42px] px-3.5 text-xs font-bold bg-[#FAF8F4] border border-[#E5DEC9] rounded-xl text-[#1C1917] cursor-pointer shrink-0"
+          >
+            <option value="custom">ترتيب واجهة العميل (المخصص)</option>
+            <option value="lowStock">الأقل مخزوناً أولاً</option>
+            <option value="priceAsc">السعر: الأقل أولاً</option>
+            <option value="priceDesc">السعر: الأعلى أولاً</option>
+          </select>
+        </div>
       </section>
 
-      {/* Circular Category Filter Strip (matching Luxury Storefront Reference) */}
-      {circleCategories.length > 0 && (
+      {/* Circular Category Filter Strip — shown only when store has multiple categories */}
+      {circleCategories.length > 1 && (
         <section aria-label="أقسام أصناف المتجر" className="space-y-2">
           <div className="flex items-center gap-3 overflow-x-auto pb-1.5 no-scrollbar">
             <button
@@ -228,20 +249,20 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
               className="group flex flex-col items-center gap-1.5 shrink-0 cursor-pointer"
             >
               <span
-                className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 flex items-center justify-center transition-all ${
+                className={`w-13 h-13 sm:w-14 sm:h-14 rounded-full border-2 flex items-center justify-center transition-all ${
                   selectedCircleCat === 'all'
                     ? 'border-[#1C1917] bg-[#1C1917] text-[#D4AF5A] shadow-xs'
                     : 'border-[#E5DEC9] bg-[#FAF6EE] text-[#575046] group-hover:border-[#C8A24D]'
                 }`}
               >
-                <Package className="w-5 h-5" />
+                <Package className="w-4 h-4" />
               </span>
               <span
                 className={`text-xs font-bold whitespace-nowrap ${
                   selectedCircleCat === 'all' ? 'text-[#1C1917]' : 'text-[#6B6255]'
                 }`}
               >
-                كل الأصناف
+                الكل
               </span>
             </button>
 
@@ -251,20 +272,20 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
               className="group flex flex-col items-center gap-1.5 shrink-0 cursor-pointer"
             >
               <span
-                className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 flex items-center justify-center transition-all ${
+                className={`w-13 h-13 sm:w-14 sm:h-14 rounded-full border-2 flex items-center justify-center transition-all ${
                   selectedCircleCat === '__featured__'
                     ? 'border-[#C8A24D] bg-[#C8A24D] text-[#171614] shadow-xs'
                     : 'border-[#E5DEC9] bg-[#FAF6EE] text-[#B48A30] group-hover:border-[#C8A24D]'
                 }`}
               >
-                <Star className="w-5 h-5" />
+                <Star className="w-4 h-4" />
               </span>
               <span
                 className={`text-xs font-bold whitespace-nowrap ${
                   selectedCircleCat === '__featured__' ? 'text-[#1C1917]' : 'text-[#6B6255]'
                 }`}
               >
-                المميزة بالأعلى
+                المميزة
               </span>
             </button>
 
@@ -278,7 +299,7 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
                   className="group flex flex-col items-center gap-1.5 shrink-0 cursor-pointer"
                 >
                   <span
-                    className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 overflow-hidden flex items-center justify-center transition-all bg-[#FAF6EE] ${
+                    className={`w-13 h-13 sm:w-14 sm:h-14 rounded-full border-2 overflow-hidden flex items-center justify-center transition-all bg-[#FAF6EE] ${
                       active
                         ? 'border-[#1C1917] ring-2 ring-[#C8A24D]/40'
                         : 'border-[#E5DEC9] group-hover:border-[#C8A24D]'
@@ -295,7 +316,7 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <Package className="w-5 h-5 text-[#9A8C72]" />
+                      <Package className="w-4 h-4 text-[#9A8C72]" />
                     )}
                   </span>
                   <span
@@ -312,49 +333,7 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
         </section>
       )}
 
-      {/* Search & Display Sort Bar */}
-      <div className="bg-white border border-[#EAE2D3] rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[#8B8171] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => onSearchQueryChange(e.target.value)}
-            placeholder="ابحث بالاسم أو الباركود أو الرمز..."
-            aria-label="بحث في أصناف المتجر"
-            className="w-full min-h-[44px] pr-10 pl-3.5 text-sm bg-[#FAF8F4] border border-[#E5DEC9] rounded-xl text-[#1C1917] placeholder:text-[#8B8171] focus:outline-none focus:border-[#C8A24D]"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <select
-            aria-label="ترتيب عرض المنتجات"
-            value={sortView}
-            onChange={(e) =>
-              setSortView(
-                e.target.value as 'custom' | 'lowStock' | 'priceAsc' | 'priceDesc'
-              )
-            }
-            className="min-h-[44px] px-3.5 text-xs font-bold bg-[#FAF8F4] border border-[#E5DEC9] rounded-xl text-[#1C1917] cursor-pointer"
-          >
-            <option value="custom">ترتيب واجهة العميل (المخصص)</option>
-            <option value="lowStock">الأقل مخزوناً أولاً</option>
-            <option value="priceAsc">السعر: الأقل أولاً</option>
-            <option value="priceDesc">السعر: الأعلى أولاً</option>
-          </select>
-
-          <button
-            type="button"
-            onClick={onOpenCreateProduct}
-            className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-[#1C1917] hover:bg-[#312C28] text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4 text-[#D4AF5A]" />
-            <span>صنف جديد</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Product Grid — Customer-Replica Luxury Cards */}
+      {/* Product Grid */}
       {filteredProducts.length === 0 ? (
         <div className="bg-white border border-[#EAE2D3] rounded-2xl p-10 text-center space-y-3">
           <div className="w-12 h-12 rounded-2xl bg-[#FAF6EE] border border-[#E5DEC9] text-[#8C703B] flex items-center justify-center mx-auto">
@@ -395,8 +374,8 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
               (!p.isService && p.trackInventory !== false && (p.stockQty ?? 0) <= 0);
             const isBusy = busyProductId === p.id;
             const imgBroken = Boolean(brokenImages[p.id]);
+            const menuOpen = openMenuProductId === p.id;
 
-            // At most ONE clean corner tag per card matching luxury discipline
             const cornerTag = !p.inStock
               ? { label: 'متوقف مؤقتاً', cls: 'bg-[#1C1917]/85 text-white' }
               : isOutOfStock
@@ -413,10 +392,10 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
               <article
                 key={p.id}
                 data-testid={`merchant-product-card-${p.id}`}
-                className="group bg-white border border-[#EAE2D3] hover:border-[#C8A24D] rounded-2xl overflow-hidden flex flex-col transition-all"
+                className="group relative bg-white border border-[#EAE2D3] hover:border-[#C8A24D] rounded-2xl flex flex-col transition-all"
               >
-                {/* Product Image Stage (#F8F4ED matching reference card frame) */}
-                <div className="relative aspect-[4/3] bg-[#F8F4ED] overflow-hidden">
+                {/* Product Image Stage */}
+                <div className="relative aspect-[4/3] bg-[#F8F4ED] overflow-hidden rounded-t-2xl">
                   {p.image && !imgBroken ? (
                     <img
                       src={p.image}
@@ -447,7 +426,6 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
                     </span>
                   )}
 
-                  {/* Quick preview button */}
                   <button
                     type="button"
                     aria-label={`معاينة ${p.title} كعميل`}
@@ -458,7 +436,7 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
                   </button>
                 </div>
 
-                {/* Clean Card Body */}
+                {/* Card Body */}
                 <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-3">
                   <div className="space-y-1">
                     <div className="text-[11px] text-[#7A7062] flex items-center gap-1.5 truncate">
@@ -502,7 +480,7 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
                     )}
                   </div>
 
-                  {/* Merchant Controls (Hidden when Customer Mode Preview is active) */}
+                  {/* Merchant Controls — Streamlined 2 rows */}
                   {customerModePreview ? (
                     <div className="pt-2 border-t border-[#F1ECE0] flex items-center justify-between gap-2">
                       <span
@@ -523,7 +501,7 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
                     </div>
                   ) : (
                     <div className="pt-2.5 border-t border-[#F1ECE0] space-y-2">
-                      {/* Stock Stepper + Availability Toggle */}
+                      {/* Row 1: Stock Stepper + Availability */}
                       <div className="flex items-center justify-between gap-1.5">
                         {!p.isService && onQuickStockDelta ? (
                           <div className="inline-flex items-center rounded-xl border border-[#E5DEC9] bg-[#FAF8F4] overflow-hidden">
@@ -572,7 +550,7 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
                           onClick={() =>
                             void runBusyAction(p.id, () => onToggleInStock(p))
                           }
-                          className={`min-h-[32px] px-2.5 rounded-xl border text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                          className={`min-h-[34px] px-2.5 rounded-xl border text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
                             p.inStock
                               ? 'border-[#D5E7DD] bg-[#F2FBF8] text-[#0E7C5B] hover:bg-[#E1F6EE]'
                               : 'border-[#E5DEC9] bg-[#FAF8F4] text-[#575046] hover:bg-[#EFE8D8]'
@@ -582,111 +560,122 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
                         </button>
                       </div>
 
-                      {/* Order Arrows + Feature + Edit + Duplicate + Delete */}
-                      <div className="flex items-center justify-between gap-1">
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={isBusy || !canReorderNow || idx === 0}
-                            title={
-                              canReorderNow
-                                ? 'تقديم للأمام في واجهة العميل'
-                                : 'اختر الترتيب المخصص وألغ البحث لإعادة الترتيب'
-                            }
-                            aria-label={`تقديم ${p.title} للأعلى`}
-                            onClick={() =>
-                              void runBusyAction(p.id, () =>
-                                onMoveProduct(p.id, 'up')
-                              )
-                            }
-                            className="w-8 h-8 rounded-lg border border-[#EAE2D3] bg-white hover:bg-[#FAF6EE] text-[#1C1917] flex items-center justify-center disabled:opacity-35 cursor-pointer"
-                          >
-                            <ArrowUp className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={
-                              isBusy ||
-                              !canReorderNow ||
-                              idx === filteredProducts.length - 1
-                            }
-                            title={
-                              canReorderNow
-                                ? 'تأخير للخلف في واجهة العميل'
-                                : 'اختر الترتيب المخصص وألغ البحث لإعادة الترتيب'
-                            }
-                            aria-label={`تأخير ${p.title} للأسفل`}
-                            onClick={() =>
-                              void runBusyAction(p.id, () =>
-                                onMoveProduct(p.id, 'down')
-                              )
-                            }
-                            className="w-8 h-8 rounded-lg border border-[#EAE2D3] bg-white hover:bg-[#FAF6EE] text-[#1C1917] flex items-center justify-center disabled:opacity-35 cursor-pointer"
-                          >
-                            <ArrowDown className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            title={
-                              p.isFeatured
-                                ? 'إزالة التثبيت بالأعلى'
-                                : 'تثبيت الصنف كأبرز منتج بالأعلى'
-                            }
-                            aria-label={
-                              p.isFeatured
-                                ? `إزالة تمييز ${p.title}`
-                                : `تثبيت ${p.title} بالأعلى`
-                            }
-                            onClick={() =>
-                              void runBusyAction(p.id, () => onToggleFeatured(p))
-                            }
-                            className={`w-8 h-8 rounded-lg border flex items-center justify-center cursor-pointer ${
-                              p.isFeatured
-                                ? 'border-[#C8A24D] bg-[#FBF4E3] text-[#B48A30]'
-                                : 'border-[#EAE2D3] bg-white hover:bg-[#FAF6EE] text-[#7A7062]'
-                            }`}
-                          >
-                            <Star
-                              className={`w-3.5 h-3.5 ${
-                                p.isFeatured ? 'fill-[#C8A24D]' : ''
-                              }`}
-                            />
-                          </button>
-                        </div>
+                      {/* Row 2: Primary Edit + Clean Overflow Menu */}
+                      <div
+                        className="relative flex items-center gap-1.5"
+                        ref={menuOpen ? menuContainerRef : undefined}
+                      >
+                        <button
+                          type="button"
+                          aria-label={`تعديل ${p.title}`}
+                          onClick={() => onEditProduct(p)}
+                          className="flex-1 min-h-[36px] px-3 rounded-xl border border-[#EAE2D3] bg-[#FAF8F4] hover:bg-[#F3ECE1] text-[#1C1917] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-[#8C703B]" />
+                          <span>تعديل</span>
+                        </button>
 
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            title="تعديل الصنف"
-                            aria-label={`تعديل ${p.title}`}
-                            onClick={() => onEditProduct(p)}
-                            className="w-8 h-8 rounded-lg border border-[#EAE2D3] bg-white hover:bg-[#FAF6EE] text-[#1C1917] flex items-center justify-center cursor-pointer"
+                        <button
+                          type="button"
+                          aria-haspopup="menu"
+                          aria-expanded={menuOpen}
+                          aria-label={`المزيد من خيارات ${p.title}`}
+                          onClick={() =>
+                            setOpenMenuProductId((prev) => (prev === p.id ? null : p.id))
+                          }
+                          className={`w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer transition-colors ${
+                            menuOpen
+                              ? 'border-[#1C1917] bg-[#1C1917] text-white'
+                              : 'border-[#EAE2D3] bg-white hover:bg-[#FAF6EE] text-[#1C1917]'
+                          }`}
+                        >
+                          <MoreVertical className="w-4 h-4" />
+                        </button>
+
+                        {menuOpen && (
+                          <div
+                            role="menu"
+                            aria-label={`خيارات ${p.title}`}
+                            className="absolute bottom-full left-0 mb-1.5 w-48 bg-white border border-[#E2DFD7] rounded-xl shadow-xl py-1 z-30 text-right"
                           >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            title="نسخ كحجم أو مقاس آخر"
-                            aria-label={`نسخ ${p.title} كحجم أو مقاس آخر`}
-                            onClick={() => onDuplicateProduct(p)}
-                            className="w-8 h-8 rounded-lg border border-[#EAE2D3] bg-white hover:bg-[#E6F4EF] text-[#0E7C5B] flex items-center justify-center cursor-pointer"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            title="حذف الصنف"
-                            aria-label={`حذف ${p.title}`}
-                            disabled={isBusy}
-                            onClick={() =>
-                              void runBusyAction(p.id, () => onDeleteProduct(p.id))
-                            }
-                            className="w-8 h-8 rounded-lg border border-[#EAE2D3] bg-white hover:bg-red-50 text-red-600 flex items-center justify-center disabled:opacity-35 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setOpenMenuProductId(null);
+                                void runBusyAction(p.id, () => onToggleFeatured(p));
+                              }}
+                              className="w-full px-3.5 py-2.5 text-xs font-bold text-[#1C1917] hover:bg-[#FAF6EE] flex items-center gap-2 cursor-pointer"
+                            >
+                              <Star
+                                className={`w-3.5 h-3.5 ${
+                                  p.isFeatured ? 'fill-[#C8A24D] text-[#C8A24D]' : 'text-[#8C703B]'
+                                }`}
+                              />
+                              <span>{p.isFeatured ? 'إزالة التثبيت بالأعلى' : 'تثبيت بالأعلى'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={isBusy || !canReorderNow || idx === 0}
+                              onClick={() => {
+                                setOpenMenuProductId(null);
+                                void runBusyAction(p.id, () => onMoveProduct(p.id, 'up'));
+                              }}
+                              className="w-full px-3.5 py-2 text-xs font-semibold text-[#1C1917] hover:bg-[#FAF6EE] disabled:opacity-40 flex items-center gap-2 cursor-pointer"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5 text-[#575046]" />
+                              <span>تقديم للأعلى</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={
+                                isBusy || !canReorderNow || idx === filteredProducts.length - 1
+                              }
+                              onClick={() => {
+                                setOpenMenuProductId(null);
+                                void runBusyAction(p.id, () => onMoveProduct(p.id, 'down'));
+                              }}
+                              className="w-full px-3.5 py-2 text-xs font-semibold text-[#1C1917] hover:bg-[#FAF6EE] disabled:opacity-40 flex items-center gap-2 cursor-pointer"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5 text-[#575046]" />
+                              <span>تأخير للأسفل</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenMenuProductId(null);
+                                onDuplicateProduct(p);
+                              }}
+                              className="w-full px-3.5 py-2 text-xs font-semibold text-[#0E7C5B] hover:bg-[#ECFDF5] flex items-center gap-2 cursor-pointer"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>نسخ كحجم آخر</span>
+                            </button>
+
+                            <div className="my-1 border-t border-[#F1ECE0]" />
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setOpenMenuProductId(null);
+                                void runBusyAction(p.id, () => onDeleteProduct(p.id));
+                              }}
+                              className="w-full px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-50 flex items-center gap-2 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>حذف الصنف</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -696,9 +685,6 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
           })}
         </div>
       )}
-
-      {/* Trust Footer matching Customer Luxury Storefront */}
-      <StorefrontTrustStrip />
 
       {/* Customer PDP Quick Preview Modal */}
       {previewProduct && (
@@ -734,13 +720,27 @@ export const MerchantLuxuryCatalogView: React.FC<MerchantLuxuryCatalogViewProps>
 
             <div className="p-5 sm:p-6 space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 items-start">
-                <div className="aspect-[4/3] rounded-2xl overflow-hidden bg-[#F8F4ED] border border-[#EAE2D3]">
-                  <img
-                    src={previewProduct.image || store.image}
-                    alt={previewProduct.title}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
+                <div className="aspect-[4/3] rounded-2xl overflow-hidden bg-[#F8F4ED] border border-[#EAE2D3] flex items-center justify-center">
+                  {(previewProduct.image || store.image) &&
+                  !brokenImages[`preview-${previewProduct.id}`] ? (
+                    <img
+                      src={previewProduct.image || store.image}
+                      alt={previewProduct.title}
+                      referrerPolicy="no-referrer"
+                      onError={() =>
+                        setBrokenImages((prev) => ({
+                          ...prev,
+                          [`preview-${previewProduct.id}`]: true,
+                        }))
+                      }
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center gap-1.5 text-[#9A8C72]">
+                      <Package className="w-8 h-8 opacity-75" />
+                      <span className="text-xs font-semibold">{previewProduct.title}</span>
+                    </div>
+                  )}
                 </div>
                 <div className="space-y-3">
                   <div className="text-xs font-semibold text-[#7A7062]">

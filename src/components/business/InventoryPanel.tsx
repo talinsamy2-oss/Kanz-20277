@@ -102,6 +102,7 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
   const [exportSpec, setExportSpec] = useState<PdfDocumentSpec | null>(null);
   const [whatsappSyncOpen, setWhatsappSyncOpen] = useState(false);
   const [whatsappSyncTab, setWhatsappSyncTab] = useState<'import' | 'export'>('import');
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   // Product Form State
   const [formOpen, setFormOpen] = useState(false);
@@ -552,10 +553,10 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
                   setWhatsappSyncTab('import');
                   setWhatsappSyncOpen(true);
                 }}
-                className="min-h-[44px] px-3.5 py-2 border border-[#0E7C5B] bg-[#ECFDF5] text-[#065F46] text-xs sm:text-sm font-bold rounded-xl hover:bg-[#D1FAE5] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="min-h-[42px] px-3 py-2 border border-[#0E7C5B]/40 bg-[#ECFDF5] text-[#065F46] text-xs font-bold rounded-xl hover:bg-[#D1FAE5] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <MessageCircle className="w-4 h-4 text-[#0E7C5B]" />
-                <span>استيراد / تصدير واتساب</span>
+                <span>استيراد واتساب</span>
               </button>
             )}
             <button
@@ -565,10 +566,10 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
                   buildInventoryReportPdfSpec(store, physicalProducts, stockMovements)
                 )
               }
-              className="min-h-[44px] px-3.5 py-2 border border-[#D1CEC5] bg-white text-[#121619] text-xs sm:text-sm font-semibold rounded-xl hover:bg-[#FAF9F6] flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[42px] px-3 py-2 border border-[#D1CEC5] bg-white text-[#121619] text-xs font-semibold rounded-xl hover:bg-[#FAF9F6] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <FileDown className="w-4 h-4 text-[#0E7C5B]" />
-              <span>تقرير المخزون PDF / واتساب</span>
+              <span>تقرير PDF</span>
             </button>
             {canAdjustStock && (
               <button
@@ -580,20 +581,20 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
                   setMovReason('');
                   setMovOpen(true);
                 }}
-                className="min-h-[44px] px-4 py-2 border border-[#D1CEC5] bg-white text-[#121619] text-xs sm:text-sm font-semibold rounded-xl hover:bg-[#FAF9F6] flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[42px] px-3.5 py-2 border border-[#D1CEC5] bg-white text-[#121619] text-xs font-semibold rounded-xl hover:bg-[#FAF9F6] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <ArrowDownUp className="w-4 h-4 text-[#0E7C5B]" />
-                <span>تسجيل حركة مخزون</span>
+                <span>حركة مخزون</span>
               </button>
             )}
             {canManageInventory && (
               <button
                 type="button"
                 onClick={openCreateForm}
-                className="min-h-[44px] px-4 py-2 bg-[#0E7C5B] text-white text-xs sm:text-sm font-semibold rounded-xl hover:bg-[#0B6449] flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[42px] px-4 py-2 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl hover:bg-[#0B6449] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
-                <span>إضافة صنف جديد</span>
+                <span>إضافة صنف</span>
               </button>
             )}
           </div>
@@ -655,11 +656,21 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
                     >
                       <div className="flex items-start justify-between gap-2.5">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <img
-                            src={p.image}
-                            alt={p.title}
-                            className="w-11 h-11 rounded-lg object-cover border border-[#E2DFD7] shrink-0 bg-white"
-                          />
+                          {p.image && !brokenImages[p.id] ? (
+                            <img
+                              src={p.image}
+                              alt={p.title}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setBrokenImages((prev) => ({ ...prev, [p.id]: true }))
+                              }
+                              className="w-11 h-11 rounded-lg object-cover border border-[#E2DFD7] shrink-0 bg-white"
+                            />
+                          ) : (
+                            <div className="w-11 h-11 rounded-lg border border-[#E2DFD7] bg-white flex items-center justify-center text-[#8B8171] shrink-0">
+                              <Package className="w-5 h-5" />
+                            </div>
+                          )}
                           <div className="min-w-0">
                             <div className="font-bold text-sm text-[#121619] truncate">
                               {p.title}
@@ -752,11 +763,21 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
                         <tr key={p.id} className="hover:bg-[#FAF9F6]">
                           <td className="py-3 px-3">
                             <div className="flex items-center gap-2.5">
-                              <img
-                                src={p.image}
-                                alt={p.title}
-                                className="w-10 h-10 rounded-lg object-cover border border-[#E2DFD7] shrink-0"
-                              />
+                              {p.image && !brokenImages[p.id] ? (
+                                <img
+                                  src={p.image}
+                                  alt={p.title}
+                                  referrerPolicy="no-referrer"
+                                  onError={() =>
+                                    setBrokenImages((prev) => ({ ...prev, [p.id]: true }))
+                                  }
+                                  className="w-10 h-10 rounded-lg object-cover border border-[#E2DFD7] shrink-0 bg-white"
+                                />
+                              ) : (
+                                <div className="w-10 h-10 rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] flex items-center justify-center text-[#8B8171] shrink-0">
+                                  <Package className="w-4 h-4" />
+                                </div>
+                              )}
                               <div className="min-w-0">
                                 <div className="font-bold text-[#121619] flex items-center gap-1.5">
                                   <span className="truncate">{p.title}</span>

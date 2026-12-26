@@ -142,6 +142,21 @@ export const StoreManagerControlPanel: React.FC<StoreManagerControlPanelProps> =
   const [editMemberPerms, setEditMemberPerms] = useState<StorePermissionKey[]>([]);
   const [editMemberActive, setEditMemberActive] = useState(true);
   const [exportSpec, setExportSpec] = useState<PdfDocumentSpec | null>(null);
+  const [accountingModal, setAccountingModal] = useState<'journal' | 'account' | null>(null);
+  const [addStaffModalOpen, setAddStaffModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!accountingModal && !addStaffModalOpen && !editingMember) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setAccountingModal(null);
+        setAddStaffModalOpen(false);
+        setEditingMember(null);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [accountingModal, addStaffModalOpen, editingMember]);
 
   useEffect(() => {
     const biz = store.businessSettings || DEFAULT_STORE_BUSINESS_SETTINGS;
@@ -284,6 +299,7 @@ export const StoreManagerControlPanel: React.FC<StoreManagerControlPanelProps> =
       onSuccessToast('تمت إضافة الحساب إلى دليل حسابات المتجر.');
       setAccCode('');
       setAccName('');
+      setAccountingModal(null);
       await onRefresh();
     } catch (err) {
       onErrorToast(err instanceof Error ? err.message : 'تعذر إنشاء الحساب.');
@@ -308,6 +324,7 @@ export const StoreManagerControlPanel: React.FC<StoreManagerControlPanelProps> =
       onSuccessToast('تم ترحيل القيد المحاسبي المزدوج بنجاح.');
       setJrnAmount('');
       setJrnDesc('');
+      setAccountingModal(null);
       await onRefresh();
     } catch (err) {
       onErrorToast(err instanceof Error ? err.message : 'تعذر ترحيل القيد.');
@@ -334,6 +351,7 @@ export const StoreManagerControlPanel: React.FC<StoreManagerControlPanelProps> =
       setStaffName('');
       setStaffPhone('');
       setStaffPassword('');
+      setAddStaffModalOpen(false);
       await onRefresh();
     } catch (err) {
       onErrorToast(err instanceof Error ? err.message : 'تعذر إضافة الموظف.');
@@ -745,13 +763,29 @@ export const StoreManagerControlPanel: React.FC<StoreManagerControlPanelProps> =
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => setAccountingModal('journal')}
+                  className="min-h-[38px] px-3.5 py-2 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>ترحيل قيد</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAccountingModal('account')}
+                  className="min-h-[38px] px-3.5 py-2 bg-[#121619] text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>إضافة حساب</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() =>
                     setExportSpec(buildStoreTrialBalancePdfSpec(store, trialBalance))
                   }
-                  className="min-h-[40px] px-3.5 py-2 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="min-h-[38px] px-3.5 py-2 border border-[#0E7C5B]/40 bg-emerald-50 text-[#065F46] text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
-                  <FileText className="w-4 h-4" />
-                  <span>ميزان المراجعة PDF / إرسال</span>
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>ميزان المراجعة PDF</span>
                 </button>
                 <button
                   type="button"
@@ -760,10 +794,10 @@ export const StoreManagerControlPanel: React.FC<StoreManagerControlPanelProps> =
                       buildStoreJournalPdfSpec(store, accounts, accountEntries)
                     )
                   }
-                  className="min-h-[40px] px-3.5 py-2 bg-[#121619] text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="min-h-[38px] px-3.5 py-2 border border-[#D1CEC5] bg-white text-[#121619] text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
-                  <FileText className="w-4 h-4" />
-                  <span>تصدير دفتر القيود PDF / واتساب</span>
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>دفتر القيود PDF</span>
                 </button>
               </div>
             </div>
@@ -801,144 +835,204 @@ export const StoreManagerControlPanel: React.FC<StoreManagerControlPanelProps> =
               ))}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <form
-                onSubmit={handlePostJournal}
-                className="p-5 border border-[#E2DFD7] rounded-2xl bg-white space-y-3.5"
+            {accountingModal === 'journal' && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="ترحيل قيد محاسبي مزدوج"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) setAccountingModal(null);
+                }}
+                className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
               >
-                <h3 className="text-sm font-bold text-[#121619] border-b border-[#E2DFD7] pb-2.5">
-                  ترحيل قيد محاسبي مزدوج (مدين / دائن)
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                      الحساب المدين (+)
-                    </label>
-                    <select
-                      value={jrnDebit}
-                      onChange={(e) => setJrnDebit(e.target.value)}
-                      className="w-full min-h-[44px] px-3 text-sm border border-[#D1CEC5] rounded-xl bg-white"
-                    >
-                      {accounts.map((a) => (
-                        <option key={a.id} value={a.code}>
-                          {a.code} - {a.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                      الحساب الدائن (-)
-                    </label>
-                    <select
-                      value={jrnCredit}
-                      onChange={(e) => setJrnCredit(e.target.value)}
-                      className="w-full min-h-[44px] px-3 text-sm border border-[#D1CEC5] rounded-xl bg-white"
-                    >
-                      {accounts.map((a) => (
-                        <option key={a.id} value={a.code}>
-                          {a.code} - {a.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                    المبلغ (ر.ي) *
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={jrnAmount}
-                    onChange={(e) => setJrnAmount(e.target.value)}
-                    placeholder="0"
-                    className="w-full min-h-[44px] px-3.5 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                    بيان القيد المحاسبي *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={jrnDesc}
-                    onChange={(e) => setJrnDesc(e.target.value)}
-                    placeholder="وصف العملية المحاسبية"
-                    className="w-full min-h-[44px] px-3.5 text-sm border border-[#D1CEC5] rounded-xl"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={savingAcc}
-                  className="min-h-[44px] px-5 py-2 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl cursor-pointer"
+                <form
+                  onSubmit={handlePostJournal}
+                  className="bg-white border border-[#E2DFD7] rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 space-y-3.5 shadow-2xl"
                 >
-                  ترحيل القيد
-                </button>
-              </form>
-
-              <form
-                onSubmit={handleAddAccount}
-                className="p-5 border border-[#E2DFD7] rounded-2xl bg-white space-y-3.5"
-              >
-                <h3 className="text-sm font-bold text-[#121619] border-b border-[#E2DFD7] pb-2.5">
-                  إضافة حساب فرعي لدليل الحسابات
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-2.5">
+                    <h3 className="text-sm font-bold text-[#121619]">
+                      ترحيل قيد محاسبي مزدوج (مدين / دائن)
+                    </h3>
+                    <button
+                      type="button"
+                      aria-label="إغلاق"
+                      onClick={() => setAccountingModal(null)}
+                      className="w-9 h-9 rounded-xl border border-[#E2DFD7] flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                        الحساب المدين (+)
+                      </label>
+                      <select
+                        value={jrnDebit}
+                        onChange={(e) => setJrnDebit(e.target.value)}
+                        className="w-full min-h-[42px] px-3 text-sm border border-[#D1CEC5] rounded-xl bg-white"
+                      >
+                        {accounts.map((a) => (
+                          <option key={a.id} value={a.code}>
+                            {a.code} - {a.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                        الحساب الدائن (-)
+                      </label>
+                      <select
+                        value={jrnCredit}
+                        onChange={(e) => setJrnCredit(e.target.value)}
+                        className="w-full min-h-[42px] px-3 text-sm border border-[#D1CEC5] rounded-xl bg-white"
+                      >
+                        {accounts.map((a) => (
+                          <option key={a.id} value={a.code}>
+                            {a.code} - {a.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
                   <div>
                     <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                      رقم الحساب *
+                      المبلغ (ر.ي) *
                     </label>
                     <input
-                      type="text"
+                      type="number"
+                      min={1}
                       required
-                      value={accCode}
-                      onChange={(e) => setAccCode(e.target.value)}
-                      placeholder="مثال: 1030"
-                      className="w-full min-h-[44px] px-3.5 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
+                      value={jrnAmount}
+                      onChange={(e) => setJrnAmount(e.target.value)}
+                      placeholder="0"
+                      className="w-full min-h-[42px] px-3.5 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                      نوع الحساب
+                      بيان القيد المحاسبي *
                     </label>
-                    <select
-                      value={accType}
-                      onChange={(e) => setAccType(e.target.value as StoreAccountType)}
-                      className="w-full min-h-[44px] px-3 text-sm border border-[#D1CEC5] rounded-xl bg-white"
-                    >
-                      {Object.entries(ACCOUNT_TYPE_LABELS).map(([k, v]) => (
-                        <option key={k} value={k}>
-                          {v}
-                        </option>
-                      ))}
-                    </select>
+                    <input
+                      type="text"
+                      required
+                      value={jrnDesc}
+                      onChange={(e) => setJrnDesc(e.target.value)}
+                      placeholder="وصف العملية المحاسبية"
+                      className="w-full min-h-[42px] px-3.5 text-sm border border-[#D1CEC5] rounded-xl"
+                    />
                   </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                    اسم الحساب *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={accName}
-                    onChange={(e) => setAccName(e.target.value)}
-                    placeholder="اسم الحساب..."
-                    className="w-full min-h-[44px] px-3.5 text-sm border border-[#D1CEC5] rounded-xl"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={savingAcc}
-                  className="min-h-[44px] px-5 py-2 bg-[#121619] text-white text-xs font-bold rounded-xl cursor-pointer"
+                  <div className="flex justify-end gap-2 pt-2 border-t border-[#E2DFD7]">
+                    <button
+                      type="button"
+                      onClick={() => setAccountingModal(null)}
+                      className="min-h-[42px] px-4 rounded-xl border border-[#D1CEC5] text-xs font-semibold cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingAcc}
+                      className="min-h-[42px] px-5 py-2 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl cursor-pointer"
+                    >
+                      ترحيل القيد
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {accountingModal === 'account' && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="إضافة حساب فرعي لدليل الحسابات"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) setAccountingModal(null);
+                }}
+                className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+              >
+                <form
+                  onSubmit={handleAddAccount}
+                  className="bg-white border border-[#E2DFD7] rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 space-y-3.5 shadow-2xl"
                 >
-                  إضافة الحساب
-                </button>
-              </form>
-            </div>
+                  <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-2.5">
+                    <h3 className="text-sm font-bold text-[#121619]">
+                      إضافة حساب فرعي لدليل الحسابات
+                    </h3>
+                    <button
+                      type="button"
+                      aria-label="إغلاق"
+                      onClick={() => setAccountingModal(null)}
+                      className="w-9 h-9 rounded-xl border border-[#E2DFD7] flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                        رقم الحساب *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={accCode}
+                        onChange={(e) => setAccCode(e.target.value)}
+                        placeholder="مثال: 1030"
+                        className="w-full min-h-[42px] px-3.5 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                        نوع الحساب
+                      </label>
+                      <select
+                        value={accType}
+                        onChange={(e) => setAccType(e.target.value as StoreAccountType)}
+                        className="w-full min-h-[42px] px-3 text-sm border border-[#D1CEC5] rounded-xl bg-white"
+                      >
+                        {Object.entries(ACCOUNT_TYPE_LABELS).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                      اسم الحساب *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={accName}
+                      onChange={(e) => setAccName(e.target.value)}
+                      placeholder="اسم الحساب..."
+                      className="w-full min-h-[42px] px-3.5 text-sm border border-[#D1CEC5] rounded-xl"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2 pt-2 border-t border-[#E2DFD7]">
+                    <button
+                      type="button"
+                      onClick={() => setAccountingModal(null)}
+                      className="min-h-[42px] px-4 rounded-xl border border-[#D1CEC5] text-xs font-semibold cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingAcc}
+                      className="min-h-[42px] px-5 py-2 bg-[#121619] text-white text-xs font-bold rounded-xl cursor-pointer"
+                    >
+                      إضافة الحساب
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
 
             <div className="border border-[#E2DFD7] rounded-xl overflow-x-auto">
               <table className="w-full text-right text-xs">
@@ -975,105 +1069,150 @@ export const StoreManagerControlPanel: React.FC<StoreManagerControlPanelProps> =
 
         {/* 4. Store Staff & Least-Privilege RBAC */}
         {section === 'staff' && canManageStaff && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <form
-              onSubmit={handleAddStaff}
-              className="lg:col-span-5 p-5 border border-[#E2DFD7] rounded-2xl bg-white space-y-4"
-            >
-              <h3 className="text-sm font-bold text-[#121619] flex items-center gap-1.5 border-b border-[#E2DFD7] pb-3">
-                <ShieldCheck className="w-4 h-4 text-[#0E7C5B]" />
-                <span>إضافة موظف للمتجر وتحديد صلاحياته</span>
-              </h3>
-              <div>
-                <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                  رقم جوال الموظف *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={staffPhone}
-                  onChange={(e) => setStaffPhone(e.target.value)}
-                  placeholder="9 أرقام يبدأ بـ 7"
-                  className="w-full min-h-[44px] px-3.5 text-sm font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
-                />
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-[#121619]">
+                فريق العمل والصلاحيات ({storeMembers.length})
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                  الاسم الكامل (مطلوب للحساب الجديد)
-                </label>
-                <input
-                  type="text"
-                  value={staffName}
-                  onChange={(e) => setStaffName(e.target.value)}
-                  placeholder="اسم الموظف"
-                  className="w-full min-h-[44px] px-3.5 text-sm border border-[#D1CEC5] rounded-xl bg-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                  كلمة مرور قوية (مطلوبة للحساب الجديد)
-                </label>
-                <input
-                  type="password"
-                  value={staffPassword}
-                  onChange={(e) => setStaffPassword(e.target.value)}
-                  placeholder="8 أحرف على الأقل"
-                  className="w-full min-h-[44px] px-3.5 text-sm border border-[#D1CEC5] rounded-xl bg-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-                  الدور الوظيفي
-                </label>
-                <select
-                  value={staffRole}
-                  onChange={(e) => {
-                    const nextR = e.target.value as Exclude<StoreStaffRole, 'owner'>;
-                    setStaffRole(nextR);
-                    setStaffPerms(getDefaultStorePermissions(nextR));
-                  }}
-                  className="w-full min-h-[44px] px-3.5 text-sm border border-[#D1CEC5] rounded-xl bg-white"
-                >
-                  {(['manager', 'accountant', 'cashier', 'inventory_manager', 'delivery_staff'] as const).map(
-                    (r) => (
-                      <option key={r} value={r}>
-                        {STORE_STAFF_ROLE_LABELS[r]}
-                      </option>
-                    )
-                  )}
-                </select>
-              </div>
-
-              <div className="max-h-44 overflow-y-auto border border-[#E2DFD7] rounded-xl bg-[#FAF9F6] p-3 space-y-2 text-xs">
-                {ALL_STORE_PERMISSIONS.map((perm) => (
-                  <label key={perm} className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={staffPerms.includes(perm)}
-                      onChange={(e) => {
-                        setStaffPerms((prev) =>
-                          e.target.checked
-                            ? [...prev, perm]
-                            : prev.filter((p) => p !== perm)
-                        );
-                      }}
-                      className="w-3.5 h-3.5 accent-[#0E7C5B]"
-                    />
-                    <span>{STORE_PERMISSION_LABELS[perm]}</span>
-                  </label>
-                ))}
-              </div>
-
               <button
-                type="submit"
-                disabled={savingStaff}
-                className="w-full min-h-[44px] bg-[#0E7C5B] text-white text-sm font-bold rounded-xl cursor-pointer"
+                type="button"
+                onClick={() => setAddStaffModalOpen(true)}
+                className="min-h-[40px] px-4 bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
               >
-                {savingStaff ? 'جاري الإضافة...' : 'اعتماد الموظف'}
+                <Plus className="w-4 h-4" />
+                <span>إضافة موظف للمتجر</span>
               </button>
-            </form>
+            </div>
 
-            <div className="lg:col-span-7 space-y-2.5">
+            {addStaffModalOpen && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="إضافة موظف للمتجر وتحديد صلاحياته"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) setAddStaffModalOpen(false);
+                }}
+                className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+              >
+                <form
+                  onSubmit={handleAddStaff}
+                  className="bg-white border border-[#E2DFD7] rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-2xl"
+                >
+                  <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-3">
+                    <h3 className="text-sm font-bold text-[#121619] flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-[#0E7C5B]" />
+                      <span>إضافة موظف للمتجر وتحديد صلاحياته</span>
+                    </h3>
+                    <button
+                      type="button"
+                      aria-label="إغلاق"
+                      onClick={() => setAddStaffModalOpen(false)}
+                      className="w-9 h-9 rounded-xl border border-[#E2DFD7] flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                      رقم جوال الموظف *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={staffPhone}
+                      onChange={(e) => setStaffPhone(e.target.value)}
+                      placeholder="9 أرقام يبدأ بـ 7"
+                      className="w-full min-h-[42px] px-3.5 text-sm font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                      الاسم الكامل (مطلوب للحساب الجديد)
+                    </label>
+                    <input
+                      type="text"
+                      value={staffName}
+                      onChange={(e) => setStaffName(e.target.value)}
+                      placeholder="اسم الموظف"
+                      className="w-full min-h-[42px] px-3.5 text-sm border border-[#D1CEC5] rounded-xl bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                      كلمة مرور قوية (مطلوبة للحساب الجديد)
+                    </label>
+                    <input
+                      type="password"
+                      value={staffPassword}
+                      onChange={(e) => setStaffPassword(e.target.value)}
+                      placeholder="8 أحرف على الأقل"
+                      className="w-full min-h-[42px] px-3.5 text-sm border border-[#D1CEC5] rounded-xl bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                      الدور الوظيفي
+                    </label>
+                    <select
+                      value={staffRole}
+                      onChange={(e) => {
+                        const nextR = e.target.value as Exclude<StoreStaffRole, 'owner'>;
+                        setStaffRole(nextR);
+                        setStaffPerms(getDefaultStorePermissions(nextR));
+                      }}
+                      className="w-full min-h-[42px] px-3.5 text-sm border border-[#D1CEC5] rounded-xl bg-white"
+                    >
+                      {(['manager', 'accountant', 'cashier', 'inventory_manager', 'delivery_staff'] as const).map(
+                        (r) => (
+                          <option key={r} value={r}>
+                            {STORE_STAFF_ROLE_LABELS[r]}
+                          </option>
+                        )
+                      )}
+                    </select>
+                  </div>
+
+                  <div className="max-h-44 overflow-y-auto border border-[#E2DFD7] rounded-xl bg-[#FAF9F6] p-3 space-y-2 text-xs">
+                    {ALL_STORE_PERMISSIONS.map((perm) => (
+                      <label key={perm} className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={staffPerms.includes(perm)}
+                          onChange={(e) => {
+                            setStaffPerms((prev) =>
+                              e.target.checked
+                                ? [...prev, perm]
+                                : prev.filter((p) => p !== perm)
+                            );
+                          }}
+                          className="w-3.5 h-3.5 accent-[#0E7C5B]"
+                        />
+                        <span>{STORE_PERMISSION_LABELS[perm]}</span>
+                      </label>
+                    ))}
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-2 border-t border-[#E2DFD7]">
+                    <button
+                      type="button"
+                      onClick={() => setAddStaffModalOpen(false)}
+                      className="min-h-[42px] px-4 rounded-xl border border-[#D1CEC5] text-xs font-semibold cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingStaff}
+                      className="min-h-[42px] px-5 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl cursor-pointer"
+                    >
+                      {savingStaff ? 'جاري الإضافة...' : 'اعتماد الموظف'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            <div className="space-y-2.5">
               {storeMembers.length === 0 ? (
                 <div className="py-10 text-center text-xs text-[#6B7280] border border-dashed border-[#D1CEC5] rounded-xl">
                   لا يوجد موظفون مضافون لهذا المتجر حالياً (فقط مالك المتجر).
@@ -1092,27 +1231,27 @@ export const StoreManagerControlPanel: React.FC<StoreManagerControlPanelProps> =
                         {m.userPhone} · {m.permissions.length} صلاحية مفعلة
                       </div>
                     </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openEditStaffModal(m)}
-                          className="min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#D1CEC5] bg-[#F7F6F2] text-[#121619] flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>تعديل الصلاحيات</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleStaffActive(m.id, !m.active)}
-                          className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer whitespace-nowrap ${
-                            m.active
-                              ? 'bg-red-50 border-red-200 text-red-700'
-                              : 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
-                          }`}
-                        >
-                          {m.active ? 'إيقاف الصلاحية' : 'إعادة التفعيل'}
-                        </button>
-                      </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openEditStaffModal(m)}
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#D1CEC5] bg-[#F7F6F2] text-[#121619] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>تعديل الصلاحيات</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleStaffActive(m.id, !m.active)}
+                        className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer whitespace-nowrap ${
+                          m.active
+                            ? 'bg-red-50 border-red-200 text-red-700'
+                            : 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+                        }`}
+                      >
+                        {m.active ? 'إيقاف الصلاحية' : 'إعادة التفعيل'}
+                      </button>
+                    </div>
                   </div>
                 ))
               )}

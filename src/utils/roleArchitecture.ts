@@ -897,16 +897,16 @@ export function resolvePrimaryPortalTarget(
     return {
       allowed: true,
       section: 'merchant',
-      labelAr: 'إدارة متجري',
-      shortLabelAr: 'متجري',
+      labelAr: 'بوابة التاجر وكنز أعمال',
+      shortLabelAr: 'التاجر',
     };
   }
   if (userHasPermission(user, 'business_erp') || hasBusinessAccess) {
     return {
       allowed: true,
-      section: 'business',
-      labelAr: 'إدارة الأعمال',
-      shortLabelAr: 'أعمالي',
+      section: 'merchant',
+      labelAr: 'بوابة التاجر وكنز أعمال',
+      shortLabelAr: 'التاجر',
     };
   }
   return {
@@ -977,7 +977,11 @@ export function canUserAccessSection(
     case 'doctor':
       return userHasPermission(user, 'doctor_portal');
     case 'merchant':
-      return userHasPermission(user, 'merchant_portal');
+      return (
+        userHasPermission(user, 'merchant_portal') ||
+        ((userHasPermission(user, 'business_erp') || hasBusinessAccess) &&
+          user.role !== 'craftsman')
+      );
     case 'business':
       return userHasPermission(user, 'business_erp') || hasBusinessAccess;
     case 'admin':

@@ -76,13 +76,26 @@ export const OffersPanel: React.FC<BusinessCommonProps> = ({
   const [editTerms, setEditTerms] = useState('');
   const [whatsappSyncOpen, setWhatsappSyncOpen] = useState(false);
   const [whatsappSyncTab, setWhatsappSyncTab] = useState<'import' | 'export'>('export');
-  const [activeOffersTab, setActiveOffersTab] = useState<'store_offers' | 'stories_and_deals'>('store_offers');
+  const [activeOffersTab, setActiveOffersTab] = useState<'store_offers' | 'stories' | 'deals'>('store_offers');
+  const [createModalOpen, setCreateModalOpen] = useState(false);
 
   useEffect(() => {
     if (!productId && physicalProducts[0]) {
       setProductId(physicalProducts[0].id);
     }
   }, [physicalProducts, productId]);
+
+  useEffect(() => {
+    if (!createModalOpen && !editingOffer) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setCreateModalOpen(false);
+        setEditingOffer(null);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [createModalOpen, editingOffer]);
 
   const selectedProduct = physicalProducts.find((p) => p.id === productId);
   const cleanOfferPrice = Math.round(Number(offerPrice) || 0);
@@ -138,6 +151,7 @@ export const OffersPanel: React.FC<BusinessCommonProps> = ({
       setTitle('');
       setOfferPrice('');
       setTerms('');
+      setCreateModalOpen(false);
       await onRefresh();
     } catch (err) {
       onErrorToast(err instanceof Error ? err.message : 'تعذر إنشاء العرض.');
@@ -219,246 +233,289 @@ export const OffersPanel: React.FC<BusinessCommonProps> = ({
   };
 
   return (
-    <div className="space-y-5" dir="rtl">
-      {/* Top Switcher: Store Offers vs Stories & Flash Deals */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-2 bg-white border border-[#E2DFD7] rounded-2xl">
-        <div className="flex items-center gap-2">
+    <div className="space-y-4" dir="rtl">
+      {/* Flat Peer Switcher: Store Offers · Stories · Flash Deals */}
+      <div className="flex flex-wrap items-center justify-between gap-2 p-2 bg-white border border-[#E2DFD7] rounded-2xl">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setActiveOffersTab('store_offers')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
               activeOffersTab === 'store_offers'
-                ? 'bg-[#0E7C5B] text-white shadow-sm'
-                : 'text-stone-600 hover:text-stone-900 hover:bg-stone-100'
+                ? 'bg-[#0E7C5B] text-white'
+                : 'text-[#4B5563] hover:text-[#121619] hover:bg-[#FAF9F6]'
             }`}
           >
-            <Tag className="w-4 h-4" />
-            <span>عروض المتجر والمخزون ({offers.length})</span>
+            <Tag className="w-3.5 h-3.5" />
+            <span>عروض المتجر ({offers.length})</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveOffersTab('stories_and_deals')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-              activeOffersTab === 'stories_and_deals'
-                ? 'bg-amber-600 text-white shadow-sm'
-                : 'text-stone-600 hover:text-stone-900 hover:bg-stone-100'
+            onClick={() => setActiveOffersTab('stories')}
+            className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              activeOffersTab === 'stories'
+                ? 'bg-[#0E7C5B] text-white'
+                : 'text-[#4B5563] hover:text-[#121619] hover:bg-[#FAF9F6]'
             }`}
           >
-            <Flame className="w-4 h-4" />
-            <span>القصص الحية وعروض الفلاش</span>
-            <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
-              جديد
-            </span>
+            <Play className="w-3.5 h-3.5" />
+            <span>القصص الحية</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveOffersTab('deals')}
+            className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              activeOffersTab === 'deals'
+                ? 'bg-amber-600 text-white'
+                : 'text-[#4B5563] hover:text-[#121619] hover:bg-[#FAF9F6]'
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5" />
+            <span>عروض الفلاش</span>
           </button>
         </div>
+
+        {activeOffersTab === 'store_offers' && (
+          <button
+            type="button"
+            onClick={() => setCreateModalOpen(true)}
+            className="min-h-[38px] px-4 bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>إنشاء عرض جديد</span>
+          </button>
+        )}
       </div>
 
-      {activeOffersTab === 'stories_and_deals' ? (
+      {activeOffersTab !== 'store_offers' ? (
         <MerchantStoriesAndDeals
           store={store}
           products={physicalProducts}
+          controlledSection={activeOffersTab === 'deals' ? 'deals' : 'stories'}
           onApiRequest={onApiRequest}
           onSuccessToast={onSuccessToast}
           onErrorToast={onErrorToast}
         />
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <form
-            onSubmit={handleCreateOffer}
-            className="lg:col-span-5 bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4"
-          >
-        <h2 className="text-base font-bold text-[#121619] flex items-center gap-2 border-b border-[#E2DFD7] pb-3">
-          <Tag className="w-5 h-5 text-[#0E7C5B]" />
-          <span>إنشاء عرض ترويجي مرتبط بالمخزون</span>
-        </h2>
-
-        <div>
-          <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-            الصنف من المخزون
-          </label>
-          <select
-            value={productId}
-            onChange={(e) => setProductId(e.target.value)}
-            className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-[#D1CEC5] rounded-xl bg-white"
-          >
-            {physicalProducts.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.title} · {formatYER(p.price)} (المتاح: {Math.round(p.stockQty ?? 0)})
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-            عنوان العرض الترويجي *
-          </label>
-          <input
-            type="text"
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="مثال: خصم نهاية الأسبوع"
-            className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-[#D1CEC5] rounded-xl"
-          />
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div>
-            <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-              سعر العرض (ر.ي) *
-            </label>
-            <input
-              type="number"
-              min={1}
-              required
-              value={offerPrice}
-              onChange={(e) => setOfferPrice(e.target.value)}
-              className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-              الكمية المخصصة *
-            </label>
-            <input
-              type="number"
-              min={1}
-              required
-              value={maxQuantity}
-              onChange={(e) => setMaxQuantity(e.target.value)}
-              className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <label className="block text-xs font-semibold text-[#4B5563]">
-            تاريخ وساعة انتهاء العرض المحددة
-          </label>
-          <input
-            type="datetime-local"
-            required
-            value={endsAt}
-            onChange={(e) => setEndsAt(e.target.value)}
-            className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
-          />
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-0.5">
-            {[
-              { label: '+6 ساعات', hours: 6 },
-              { label: '+24 ساعة', hours: 24 },
-              { label: '+3 أيام', hours: 72 },
-              { label: '+7 أيام', hours: 168 },
-            ].map((p) => (
-              <button
-                key={p.hours}
-                type="button"
-                onClick={() => applyPresetHours(p.hours, 'create')}
-                className="min-h-[36px] px-2.5 py-1 text-xs font-semibold bg-[#F7F6F2] border border-[#E2DFD7] hover:border-[#0E7C5B] rounded-xl cursor-pointer"
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div>
-          <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
-            شروط العرض (اختياري)
-          </label>
-          <input
-            type="text"
-            value={terms}
-            onChange={(e) => setTerms(e.target.value)}
-            placeholder="مثال: يسري للطلب المباشر أو حتى نفاد الكمية"
-            className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-[#D1CEC5] rounded-xl"
-          />
-        </div>
-
-        {/* Live Preview before Publish */}
-        {selectedProduct && cleanOfferPrice > 0 && (
-          <div className="p-3.5 bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl space-y-1">
-            <div className="text-[11px] font-bold text-[#065F46]">
-              معاينة العرض قبل النشر (حصري داخل متجر {store.name})
-            </div>
-            <div className="text-sm font-bold text-[#121619]">
-              {title || selectedProduct.title}
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs font-mono-num">
-              <span className="text-[#0E7C5B] font-bold">
-                {formatYER(cleanOfferPrice)}
-              </span>
-              <span className="line-through text-[#6B7280]">
-                {formatYER(selectedProduct.price)}
-              </span>
-              <span className="text-[#4B5563]">
-                · الكمية: {cleanMaxQty} · ينتهي:{' '}
-                {Number.isFinite(Date.parse(endsAt))
-                  ? new Date(endsAt).toLocaleString('ar-YE', {
-                      month: 'short',
-                      day: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })
-                  : endsAt}
-              </span>
-            </div>
-          </div>
-        )}
-
-        <label className="flex items-center gap-2 text-xs font-semibold text-[#121619] cursor-pointer py-1">
-          <input
-            type="checkbox"
-            checked={publishNow}
-            onChange={(e) => setPublishNow(e.target.checked)}
-            className="w-4 h-4 accent-[#0E7C5B]"
-          />
-          <span>نشر العرض في صفحة متجري بالمتجر العام (مقيد بوقت الانتهاء)</span>
-        </label>
-
-        <button
-          type="submit"
-          disabled={saving}
-          className="w-full min-h-[44px] bg-[#0E7C5B] text-white text-sm font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{saving ? 'جاري الحفظ...' : 'حفظ العرض'}</span>
-        </button>
-      </form>
-
-      <div className="lg:col-span-7 bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-base font-bold text-[#121619]">
-            عروض المتجر ({filteredOffers.length})
-          </h3>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setWhatsappSyncTab('export');
-                setWhatsappSyncOpen(true);
+        <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-3">
+          {createModalOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="إنشاء عرض ترويجي مرتبط بالمخزون"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setCreateModalOpen(false);
               }}
-              className="min-h-[38px] px-3 py-1.5 text-xs font-bold border border-[#0E7C5B] bg-[#ECFDF5] text-[#065F46] rounded-xl hover:bg-[#D1FAE5] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
             >
-              <MessageCircle className="w-3.5 h-3.5 text-[#0E7C5B]" />
-              <span>تصدير / استيراد عروض واتساب</span>
-            </button>
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-              aria-label="تصفية حالة العرض"
-              className="min-h-[38px] px-3 py-1 text-xs border border-[#D1CEC5] rounded-xl bg-[#FAF9F6]"
-            >
-              <option value="all">كل الحالات</option>
-              <option value="active">نشط ومنشور</option>
-              <option value="draft">مسودة</option>
-              <option value="paused">متوقف مؤقتاً</option>
-              <option value="expired">منتهي</option>
-              <option value="depleted">نفدت الكمية</option>
-            </select>
+              <form
+                onSubmit={handleCreateOffer}
+                className="bg-white border border-[#E2DFD7] rounded-2xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-2xl"
+              >
+                <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-3">
+                  <h2 className="text-base font-bold text-[#121619] flex items-center gap-2">
+                    <Tag className="w-5 h-5 text-[#0E7C5B]" />
+                    <span>إنشاء عرض ترويجي مرتبط بالمخزون</span>
+                  </h2>
+                  <button
+                    type="button"
+                    aria-label="إغلاق"
+                    onClick={() => setCreateModalOpen(false)}
+                    className="w-9 h-9 rounded-xl border border-[#E2DFD7] flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                    الصنف من المخزون
+                  </label>
+                  <select
+                    value={productId}
+                    onChange={(e) => setProductId(e.target.value)}
+                    className="w-full min-h-[42px] px-3.5 py-2 text-sm border border-[#D1CEC5] rounded-xl bg-white"
+                  >
+                    {physicalProducts.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title} · {formatYER(p.price)} (المتاح: {Math.round(p.stockQty ?? 0)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                    عنوان العرض الترويجي *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="مثال: خصم نهاية الأسبوع"
+                    className="w-full min-h-[42px] px-3.5 py-2 text-sm border border-[#D1CEC5] rounded-xl"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                      سعر العرض (ر.ي) *
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={offerPrice}
+                      onChange={(e) => setOfferPrice(e.target.value)}
+                      className="w-full min-h-[42px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                      الكمية المخصصة *
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={maxQuantity}
+                      onChange={(e) => setMaxQuantity(e.target.value)}
+                      className="w-full min-h-[42px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-[#4B5563]">
+                    تاريخ وساعة انتهاء العرض المحددة
+                  </label>
+                  <input
+                    type="datetime-local"
+                    required
+                    value={endsAt}
+                    onChange={(e) => setEndsAt(e.target.value)}
+                    className="w-full min-h-[42px] px-3.5 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl"
+                  />
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-0.5">
+                    {[
+                      { label: '+6 ساعات', hours: 6 },
+                      { label: '+24 ساعة', hours: 24 },
+                      { label: '+3 أيام', hours: 72 },
+                      { label: '+7 أيام', hours: 168 },
+                    ].map((p) => (
+                      <button
+                        key={p.hours}
+                        type="button"
+                        onClick={() => applyPresetHours(p.hours, 'create')}
+                        className="min-h-[36px] px-2.5 py-1 text-xs font-semibold bg-[#F7F6F2] border border-[#E2DFD7] hover:border-[#0E7C5B] rounded-xl cursor-pointer"
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                    شروط العرض (اختياري)
+                  </label>
+                  <input
+                    type="text"
+                    value={terms}
+                    onChange={(e) => setTerms(e.target.value)}
+                    placeholder="مثال: يسري للطلب المباشر أو حتى نفاد الكمية"
+                    className="w-full min-h-[42px] px-3.5 py-2 text-sm border border-[#D1CEC5] rounded-xl"
+                  />
+                </div>
+
+                {selectedProduct && cleanOfferPrice > 0 && (
+                  <div className="p-3.5 bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl space-y-1">
+                    <div className="text-[11px] font-bold text-[#065F46]">
+                      معاينة العرض قبل النشر
+                    </div>
+                    <div className="text-sm font-bold text-[#121619]">
+                      {title || selectedProduct.title}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-mono-num">
+                      <span className="text-[#0E7C5B] font-bold">
+                        {formatYER(cleanOfferPrice)}
+                      </span>
+                      <span className="line-through text-[#6B7280]">
+                        {formatYER(selectedProduct.price)}
+                      </span>
+                      <span className="text-[#4B5563]">
+                        · الكمية: {cleanMaxQty}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <label className="flex items-center gap-2 text-xs font-semibold text-[#121619] cursor-pointer py-1">
+                  <input
+                    type="checkbox"
+                    checked={publishNow}
+                    onChange={(e) => setPublishNow(e.target.checked)}
+                    className="w-4 h-4 accent-[#0E7C5B]"
+                  />
+                  <span>نشر العرض في صفحة متجري بالمتجر العام (مقيد بوقت الانتهاء)</span>
+                </label>
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-[#E2DFD7]">
+                  <button
+                    type="button"
+                    onClick={() => setCreateModalOpen(false)}
+                    className="min-h-[42px] px-4 border border-[#D1CEC5] rounded-xl text-xs font-semibold cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="min-h-[42px] px-5 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>{saving ? 'جاري الحفظ...' : 'حفظ العرض'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-bold text-[#121619]">
+              عروض المتجر ({filteredOffers.length})
+            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setWhatsappSyncTab('export');
+                  setWhatsappSyncOpen(true);
+                }}
+                className="min-h-[38px] px-3 py-1.5 text-xs font-bold border border-[#0E7C5B]/40 bg-[#ECFDF5] text-[#065F46] rounded-xl hover:bg-[#D1FAE5] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <MessageCircle className="w-3.5 h-3.5 text-[#0E7C5B]" />
+                <span>عروض واتساب</span>
+              </button>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+                aria-label="تصفية حالة العرض"
+                className="min-h-[38px] px-3 py-1 text-xs border border-[#D1CEC5] rounded-xl bg-[#FAF9F6]"
+              >
+                <option value="all">كل الحالات</option>
+                <option value="active">نشط ومنشور</option>
+                <option value="draft">مسودة</option>
+                <option value="paused">متوقف مؤقتاً</option>
+                <option value="expired">منتهي</option>
+                <option value="depleted">نفدت الكمية</option>
+              </select>
+            </div>
           </div>
-        </div>
 
         <div className="space-y-2.5">
           {filteredOffers.length === 0 ? (
@@ -554,9 +611,8 @@ export const OffersPanel: React.FC<BusinessCommonProps> = ({
             })
           )}
         </div>
-      </div>
-    </div>
-  )}
+        </div>
+      )}
 
       {editingOffer && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">

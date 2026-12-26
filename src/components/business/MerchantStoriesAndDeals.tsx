@@ -10,6 +10,7 @@ import {
   Search,
   Trash2,
   Video,
+  X,
 } from 'lucide-react';
 import type { ProductItem, StoreVendor } from '../../types/platform';
 import { compressImageToDataUrl } from '../../utils/imageHelpers';
@@ -19,6 +20,7 @@ import { WebMediaSearchModal } from '../media/WebMediaSearchModal';
 interface MerchantStoriesAndDealsProps {
   store: StoreVendor;
   products: ProductItem[];
+  controlledSection?: 'stories' | 'deals';
   onApiRequest: (url: string, options?: RequestInit) => Promise<any>;
   onSuccessToast: (msg: string) => void;
   onErrorToast: (msg: string) => void;
@@ -60,11 +62,15 @@ interface FlashDealItem {
 export const MerchantStoriesAndDeals: React.FC<MerchantStoriesAndDealsProps> = ({
   store,
   products,
+  controlledSection,
   onApiRequest,
   onSuccessToast,
   onErrorToast,
 }) => {
-  const [activeSection, setActiveSection] = useState<'stories' | 'deals'>('stories');
+  const [internalSection, setInternalSection] = useState<'stories' | 'deals'>('stories');
+  const activeSection = controlledSection ?? internalSection;
+  const [storyModalOpen, setStoryModalOpen] = useState(false);
+  const [dealModalOpen, setDealModalOpen] = useState(false);
 
   // Stories State
   const [stories, setStories] = useState<StoryItem[]>([]);
@@ -95,6 +101,18 @@ export const MerchantStoriesAndDeals: React.FC<MerchantStoriesAndDealsProps> = (
       setDealProductId(products[0].id);
     }
   }, [products, dealProductId]);
+
+  useEffect(() => {
+    if (!storyModalOpen && !dealModalOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setStoryModalOpen(false);
+        setDealModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [storyModalOpen, dealModalOpen]);
 
   const loadStories = async () => {
     setLoadingStories(true);
@@ -168,6 +186,7 @@ export const MerchantStoriesAndDeals: React.FC<MerchantStoriesAndDealsProps> = (
         setStoryCaption('');
         setStoryMediaUrl('');
         setSelectedProductIdForStory('');
+        setStoryModalOpen(false);
         onSuccessToast('تم نشر قصتك بنجاح في الواجهة التفاعلية للسوق!');
       }
     } catch (err) {
@@ -245,6 +264,7 @@ export const MerchantStoriesAndDeals: React.FC<MerchantStoriesAndDealsProps> = (
       if (data?.ok && data.flashDeal) {
         setDeals((prev) => [data.flashDeal, ...prev]);
         setDealPrice('');
+        setDealModalOpen(false);
         onSuccessToast('تم تفعيل عرض الفلاش بنجاح وظهوره في السوق!');
       }
     } catch (err) {
@@ -287,199 +307,237 @@ export const MerchantStoriesAndDeals: React.FC<MerchantStoriesAndDealsProps> = (
   };
 
   return (
-    <div className="space-y-6" dir="rtl">
-      {/* Subtab Switcher */}
-      <div className="flex items-center gap-2 p-1.5 bg-stone-100 rounded-xl w-fit">
-        <button
-          type="button"
-          onClick={() => setActiveSection('stories')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-            activeSection === 'stories'
-              ? 'bg-[#0E7C5B] text-white shadow-sm'
-              : 'text-stone-600 hover:text-stone-900 hover:bg-stone-200/60'
-          }`}
-        >
-          <Play className="w-4 h-4" />
-          <span>القصص الحية والمقاطع السريعة ({stories.length})</span>
-        </button>
+    <div className="space-y-5" dir="rtl">
+      {/* Subtab Switcher — only rendered when uncontrolled */}
+      {!controlledSection && (
+        <div className="flex items-center gap-2 p-1.5 bg-stone-100 rounded-xl w-fit">
+          <button
+            type="button"
+            onClick={() => setInternalSection('stories')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              activeSection === 'stories'
+                ? 'bg-[#0E7C5B] text-white shadow-sm'
+                : 'text-stone-600 hover:text-stone-900 hover:bg-stone-200/60'
+            }`}
+          >
+            <Play className="w-4 h-4" />
+            <span>القصص الحية والمقاطع السريعة ({stories.length})</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveSection('deals')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-            activeSection === 'deals'
-              ? 'bg-amber-600 text-white shadow-sm'
-              : 'text-stone-600 hover:text-stone-900 hover:bg-stone-200/60'
-          }`}
-        >
-          <Flame className="w-4 h-4" />
-          <span>عروض الفلاش التنازلية ({deals.length})</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => setInternalSection('deals')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              activeSection === 'deals'
+                ? 'bg-amber-600 text-white shadow-sm'
+                : 'text-stone-600 hover:text-stone-900 hover:bg-stone-200/60'
+            }`}
+          >
+            <Flame className="w-4 h-4" />
+            <span>عروض الفلاش التنازلية ({deals.length})</span>
+          </button>
+        </div>
+      )}
 
       {/* 1. Stories Section */}
       {activeSection === 'stories' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Create Story Form */}
-          <form
-            onSubmit={handleCreateStory}
-            className="lg:col-span-5 bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4"
-          >
-            <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-3">
-              <h3 className="text-sm sm:text-base font-bold text-[#121619] flex items-center gap-2">
-                <Play className="w-4 h-4 text-[#0E7C5B]" />
-                <span>نشر قصة حية لمتجرك في السوق</span>
-              </h3>
-              <span className="text-[11px] text-stone-500 font-medium">تظهر لجميع الزوار</span>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                ربط بمنتج من متجرك (اختياري)
-              </label>
-              <select
-                value={selectedProductIdForStory}
-                onChange={(e) => handleSelectProductForStory(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
-              >
-                <option value="">عام عن المتجر (بدون منتج محدد)</option>
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title} · {formatYER(p.price)}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                نص ووصف القصة *
-              </label>
-              <textarea
-                rows={2}
-                required
-                value={storyCaption}
-                onChange={(e) => setStoryCaption(e.target.value)}
-                placeholder="اكتب وصفاً مشوقاً عن العرض أو المنتجات الجديدة..."
-                className="w-full px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
-                  نوع الوسائط
-                </label>
-                <select
-                  value={storyMediaType}
-                  onChange={(e) => setStoryMediaType(e.target.value as any)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
-                >
-                  <option value="image">صورة (Image)</option>
-                  <option value="video">فيديو سريع (Video/Reel)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
-                  مدة ظهور القصة
-                </label>
-                <select
-                  value={storyDurationHours}
-                  onChange={(e) => setStoryDurationHours(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
-                >
-                  <option value="12">12 ساعة</option>
-                  <option value="24">24 ساعة (يوم كامل)</option>
-                  <option value="48">48 ساعة (يومان)</option>
-                  <option value="72">72 ساعة (3 أيام)</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                رابط صورة أو مقطع القصة *
-              </label>
-              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-                <input
-                  type="text"
-                  required
-                  value={storyMediaUrl}
-                  onChange={(e) => setStoryMediaUrl(e.target.value)}
-                  placeholder="https://... أو ارفع/ابحث"
-                  className="flex-1 min-w-[160px] min-h-[38px] px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
-                />
-                <button
-                  type="button"
-                  onClick={() => setWebSearchOpen(true)}
-                  className="inline-flex items-center gap-1 min-h-[38px] px-3 py-2 bg-[#EEF2FF] border border-[#C7D2FE] text-[#3730A3] rounded-xl text-xs font-semibold cursor-pointer shrink-0 hover:bg-[#E0E7FF]"
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  <span>بحث ويب</span>
-                </button>
-                <label className="inline-flex items-center gap-1 min-h-[38px] px-3 py-2 bg-white border border-[#0E7C5B] text-[#0E7C5B] rounded-xl text-xs font-semibold cursor-pointer shrink-0 hover:bg-[#ECFDF5]">
-                  <ImagePlus className="w-3.5 h-3.5" />
-                  <span>رفع صورة</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      try {
-                        const d = await compressImageToDataUrl(f, 1080, 0.85);
-                        setStoryMediaUrl(d);
-                      } catch {
-                        onErrorToast('تعذر رفع الصورة.');
-                      }
-                    }}
-                  />
-                </label>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                نص زر الإجراء (CTA)
-              </label>
-              <input
-                type="text"
-                value={storyCtaLabel}
-                onChange={(e) => setStoryCtaLabel(e.target.value)}
-                placeholder="مثال: استعرض العرض أو اطلب الآن"
-                className="w-full px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={postingStory}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 bg-[#0E7C5B] hover:bg-[#0A6348] text-white font-bold text-xs sm:text-sm rounded-xl cursor-pointer transition-colors shadow-sm"
-            >
-              <Play className="w-4 h-4" />
-              <span>{postingStory ? 'جارٍ نشر القصة...' : 'نشر القصة في واجهة السوق'}</span>
-            </button>
-          </form>
-
-          {/* Stories List */}
-          <div className="lg:col-span-7 bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-3">
-              <h3 className="text-sm sm:text-base font-bold text-[#121619] flex items-center gap-2">
-                <span>قصص متجرك المنشورة</span>
-                <span className="text-xs font-normal text-stone-500 font-mono">({stories.length})</span>
-              </h3>
+        <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-3">
+            <h3 className="text-sm sm:text-base font-bold text-[#121619] flex items-center gap-2">
+              <Play className="w-4 h-4 text-[#0E7C5B]" />
+              <span>قصص متجرك المنشورة</span>
+              <span className="text-xs font-normal text-stone-500 font-mono">({stories.length})</span>
+            </h3>
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={loadingStories}
                 onClick={() => void loadStories()}
-                className="text-xs font-semibold text-stone-600 hover:text-stone-900 flex items-center gap-1 cursor-pointer"
+                className="min-h-[38px] px-3 text-xs font-semibold text-stone-600 hover:text-stone-900 border border-[#D1CEC5] rounded-xl flex items-center gap-1 cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingStories ? 'animate-spin' : ''}`} />
                 <span>تحديث</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setStoryModalOpen(true)}
+                className="min-h-[38px] px-4 bg-[#0E7C5B] hover:bg-[#0A6348] text-white font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>نشر قصة جديدة</span>
+              </button>
             </div>
+          </div>
+
+          {storyModalOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="نشر قصة حية لمتجرك في السوق"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setStoryModalOpen(false);
+              }}
+              className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+            >
+              <form
+                onSubmit={handleCreateStory}
+                className="bg-white border border-[#E2DFD7] rounded-2xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-2xl"
+              >
+                <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-3">
+                  <h3 className="text-sm sm:text-base font-bold text-[#121619] flex items-center gap-2">
+                    <Play className="w-4 h-4 text-[#0E7C5B]" />
+                    <span>نشر قصة حية لمتجرك في السوق</span>
+                  </h3>
+                  <button
+                    type="button"
+                    aria-label="إغلاق"
+                    onClick={() => setStoryModalOpen(false)}
+                    className="w-9 h-9 rounded-xl border border-[#E2DFD7] flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    ربط بمنتج من متجرك (اختياري)
+                  </label>
+                  <select
+                    value={selectedProductIdForStory}
+                    onChange={(e) => handleSelectProductForStory(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
+                  >
+                    <option value="">عام عن المتجر (بدون منتج محدد)</option>
+                    {products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title} · {formatYER(p.price)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    نص ووصف القصة *
+                  </label>
+                  <textarea
+                    rows={2}
+                    required
+                    value={storyCaption}
+                    onChange={(e) => setStoryCaption(e.target.value)}
+                    placeholder="اكتب وصفاً مشوقاً عن العرض أو المنتجات الجديدة..."
+                    className="w-full px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      نوع الوسائط
+                    </label>
+                    <select
+                      value={storyMediaType}
+                      onChange={(e) => setStoryMediaType(e.target.value as 'image' | 'video')}
+                      className="w-full min-h-[40px] px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
+                    >
+                      <option value="image">صورة (Image)</option>
+                      <option value="video">فيديو سريع (Video/Reel)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      مدة ظهور القصة
+                    </label>
+                    <select
+                      value={storyDurationHours}
+                      onChange={(e) => setStoryDurationHours(e.target.value)}
+                      className="w-full min-h-[40px] px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
+                    >
+                      <option value="12">12 ساعة</option>
+                      <option value="24">24 ساعة (يوم كامل)</option>
+                      <option value="48">48 ساعة (يومان)</option>
+                      <option value="72">72 ساعة (3 أيام)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    رابط صورة أو مقطع القصة *
+                  </label>
+                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={storyMediaUrl}
+                      onChange={(e) => setStoryMediaUrl(e.target.value)}
+                      placeholder="https://... أو ارفع/ابحث"
+                      className="flex-1 min-w-[160px] min-h-[40px] px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setWebSearchOpen(true)}
+                      className="inline-flex items-center gap-1 min-h-[40px] px-3 py-2 bg-[#EEF2FF] border border-[#C7D2FE] text-[#3730A3] rounded-xl text-xs font-semibold cursor-pointer shrink-0 hover:bg-[#E0E7FF]"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                      <span>بحث ويب</span>
+                    </button>
+                    <label className="inline-flex items-center gap-1 min-h-[40px] px-3 py-2 bg-white border border-[#0E7C5B] text-[#0E7C5B] rounded-xl text-xs font-semibold cursor-pointer shrink-0 hover:bg-[#ECFDF5]">
+                      <ImagePlus className="w-3.5 h-3.5" />
+                      <span>رفع صورة</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          try {
+                            const d = await compressImageToDataUrl(f, 1080, 0.85);
+                            setStoryMediaUrl(d);
+                          } catch {
+                            onErrorToast('تعذر رفع الصورة.');
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    نص زر الإجراء (CTA)
+                  </label>
+                  <input
+                    type="text"
+                    value={storyCtaLabel}
+                    onChange={(e) => setStoryCtaLabel(e.target.value)}
+                    placeholder="مثال: استعرض العرض أو اطلب الآن"
+                    className="w-full min-h-[40px] px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-[#E2DFD7]">
+                  <button
+                    type="button"
+                    onClick={() => setStoryModalOpen(false)}
+                    className="min-h-[42px] px-4 rounded-xl border border-[#D1CEC5] text-xs font-semibold cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={postingStory}
+                    className="min-h-[42px] px-5 inline-flex items-center justify-center gap-2 bg-[#0E7C5B] hover:bg-[#0A6348] text-white font-bold text-xs rounded-xl cursor-pointer transition-colors"
+                  >
+                    <Play className="w-4 h-4" />
+                    <span>{postingStory ? 'جارٍ نشر القصة...' : 'نشر القصة الآن'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
 
             {stories.length === 0 ? (
               <div className="text-center py-12 space-y-2 text-stone-500">
@@ -604,137 +662,172 @@ export const MerchantStoriesAndDeals: React.FC<MerchantStoriesAndDealsProps> = (
               </div>
             )}
           </div>
-        </div>
       )}
 
       {/* 2. Flash Deals Section */}
       {activeSection === 'deals' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Create Flash Deal Form */}
-          <form
-            onSubmit={handleCreateFlashDeal}
-            className="lg:col-span-5 bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4"
-          >
-            <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-3">
-              <h3 className="text-sm sm:text-base font-bold text-[#121619] flex items-center gap-2">
-                <Flame className="w-4 h-4 text-amber-600" />
-                <span>إطلاق عرض فلاش ترويجي سريع</span>
-              </h3>
-              <span className="text-[11px] text-amber-700 font-medium">يظهر في بطاقة عروض الفلاش</span>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                اختر المنتج من مخزونك *
-              </label>
-              <select
-                value={dealProductId}
-                onChange={(e) => setDealProductId(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
-              >
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title} · السعر الحالي: {formatYER(p.price)}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {selectedDealProduct && (
-              <div className="p-3 bg-stone-50 rounded-xl flex items-center gap-3 border border-stone-200">
-                <img
-                  src={selectedDealProduct.image}
-                  alt=""
-                  className="w-12 h-12 rounded-lg object-cover bg-white shrink-0"
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).src =
-                      '/src/assets/images/store_mocha_coffee_1794956799801.jpg';
-                  }}
-                />
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-stone-900 truncate">
-                    {selectedDealProduct.title}
-                  </p>
-                  <p className="text-[11px] text-stone-500 font-mono">
-                    السعر الأصلي: {formatYER(selectedDealProduct.price)}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
-                  سعر العرض المخفض (ر.ي) *
-                </label>
-                <input
-                  type="number"
-                  required
-                  value={dealPrice}
-                  onChange={(e) => setDealPrice(e.target.value)}
-                  placeholder="مثال: 15000"
-                  className="w-full px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl font-bold text-amber-700"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
-                  الكمية المخصصة للعرض
-                </label>
-                <input
-                  type="number"
-                  value={dealAllocatedQty}
-                  onChange={(e) => setDealAllocatedQty(e.target.value)}
-                  placeholder="مثال: 10"
-                  className="w-full px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                مدة سريان العرض
-              </label>
-              <select
-                value={dealDurationHours}
-                onChange={(e) => setDealDurationHours(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
-              >
-                <option value="6">6 ساعات</option>
-                <option value="12">12 ساعة</option>
-                <option value="24">24 ساعة (يوم كامل)</option>
-                <option value="48">48 ساعة (يومان)</option>
-                <option value="72">72 ساعة (3 أيام)</option>
-              </select>
-            </div>
-
-            <button
-              type="submit"
-              disabled={creatingDeal}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs sm:text-sm rounded-xl cursor-pointer transition-colors shadow-sm"
-            >
-              <Flame className="w-4 h-4" />
-              <span>{creatingDeal ? 'جارٍ إطلاق العرض...' : 'إطلاق عرض الفلاش الآن'}</span>
-            </button>
-          </form>
-
-          {/* Deals List */}
-          <div className="lg:col-span-7 bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-3">
-              <h3 className="text-sm sm:text-base font-bold text-[#121619] flex items-center gap-2">
-                <span>عروض الفلاش الخاصة بمتجرك</span>
-                <span className="text-xs font-normal text-stone-500 font-mono">({deals.length})</span>
-              </h3>
+        <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-3">
+            <h3 className="text-sm sm:text-base font-bold text-[#121619] flex items-center gap-2">
+              <Flame className="w-4 h-4 text-amber-600" />
+              <span>عروض الفلاش الخاصة بمتجرك</span>
+              <span className="text-xs font-normal text-stone-500 font-mono">({deals.length})</span>
+            </h3>
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={loadingDeals}
                 onClick={() => void loadDeals()}
-                className="text-xs font-semibold text-stone-600 hover:text-stone-900 flex items-center gap-1 cursor-pointer"
+                className="min-h-[38px] px-3 text-xs font-semibold text-stone-600 hover:text-stone-900 border border-[#D1CEC5] rounded-xl flex items-center gap-1 cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingDeals ? 'animate-spin' : ''}`} />
                 <span>تحديث</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setDealModalOpen(true)}
+                className="min-h-[38px] px-4 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Flame className="w-3.5 h-3.5" />
+                <span>إطلاق عرض فلاش</span>
+              </button>
             </div>
+          </div>
+
+          {dealModalOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="إطلاق عرض فلاش ترويجي سريع"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setDealModalOpen(false);
+              }}
+              className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+            >
+              <form
+                onSubmit={handleCreateFlashDeal}
+                className="bg-white border border-[#E2DFD7] rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-2xl"
+              >
+                <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-3">
+                  <h3 className="text-sm sm:text-base font-bold text-[#121619] flex items-center gap-2">
+                    <Flame className="w-4 h-4 text-amber-600" />
+                    <span>إطلاق عرض فلاش ترويجي سريع</span>
+                  </h3>
+                  <button
+                    type="button"
+                    aria-label="إغلاق"
+                    onClick={() => setDealModalOpen(false)}
+                    className="w-9 h-9 rounded-xl border border-[#E2DFD7] flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    اختر المنتج من مخزونك *
+                  </label>
+                  <select
+                    value={dealProductId}
+                    onChange={(e) => setDealProductId(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
+                  >
+                    {products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title} · السعر الحالي: {formatYER(p.price)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {selectedDealProduct && (
+                  <div className="p-3 bg-stone-50 rounded-xl flex items-center gap-3 border border-stone-200">
+                    <img
+                      src={selectedDealProduct.image}
+                      alt=""
+                      className="w-12 h-12 rounded-lg object-cover bg-white shrink-0"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).src =
+                          '/src/assets/images/store_mocha_coffee_1794956799801.jpg';
+                      }}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-stone-900 truncate">
+                        {selectedDealProduct.title}
+                      </p>
+                      <p className="text-[11px] text-stone-500 font-mono">
+                        السعر الأصلي: {formatYER(selectedDealProduct.price)}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      سعر العرض المخفض (ر.ي) *
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      value={dealPrice}
+                      onChange={(e) => setDealPrice(e.target.value)}
+                      placeholder="مثال: 15000"
+                      className="w-full min-h-[40px] px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl font-bold text-amber-700"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      الكمية المخصصة للعرض
+                    </label>
+                    <input
+                      type="number"
+                      value={dealAllocatedQty}
+                      onChange={(e) => setDealAllocatedQty(e.target.value)}
+                      placeholder="مثال: 10"
+                      className="w-full min-h-[40px] px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    مدة سريان العرض
+                  </label>
+                  <select
+                    value={dealDurationHours}
+                    onChange={(e) => setDealDurationHours(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl"
+                  >
+                    <option value="6">6 ساعات</option>
+                    <option value="12">12 ساعة</option>
+                    <option value="24">24 ساعة (يوم كامل)</option>
+                    <option value="48">48 ساعة (يومان)</option>
+                    <option value="72">72 ساعة (3 أيام)</option>
+                  </select>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-[#E2DFD7]">
+                  <button
+                    type="button"
+                    onClick={() => setDealModalOpen(false)}
+                    className="min-h-[42px] px-4 rounded-xl border border-[#D1CEC5] text-xs font-semibold cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={creatingDeal}
+                    className="min-h-[42px] px-5 inline-flex items-center justify-center gap-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl cursor-pointer transition-colors"
+                  >
+                    <Flame className="w-4 h-4" />
+                    <span>{creatingDeal ? 'جارٍ إطلاق العرض...' : 'إطلاق عرض الفلاش'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
 
             {deals.length === 0 ? (
               <div className="text-center py-12 space-y-2 text-stone-500">
@@ -860,7 +953,6 @@ export const MerchantStoriesAndDeals: React.FC<MerchantStoriesAndDealsProps> = (
               </div>
             )}
           </div>
-        </div>
       )}
 
       <WebMediaSearchModal

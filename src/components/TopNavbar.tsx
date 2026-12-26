@@ -94,14 +94,13 @@ export const TopNavbar: React.FC<TopNavbarProps> = React.memo(({
       { id: 'tracking', label: PORTAL_LABELS.orders.full },
       { id: 'driver', label: PORTAL_LABELS.driver.full },
       { id: 'merchant', label: PORTAL_LABELS.merchant.full },
-      { id: 'business', label: PORTAL_LABELS.business.full },
       { id: 'craftsman', label: PORTAL_LABELS.craftsman.full },
       { id: 'medical', label: PORTAL_LABELS.medical.full },
       { id: 'doctor', label: PORTAL_LABELS.doctor.full },
       { id: 'admin', label: PORTAL_LABELS.admin.full },
     ];
     return candidates.filter((item) => {
-      if (item.id === 'merchant' && currentUser?.role === 'craftsman') {
+      if (item.id === 'merchant' && currentUser?.role === 'craftsman' && !hasBusinessAccess) {
         return false;
       }
       return canUserAccessSection(currentUser, item.id, hasBusinessAccess);
@@ -161,7 +160,9 @@ export const TopNavbar: React.FC<TopNavbarProps> = React.memo(({
           className="hidden md:flex items-center gap-2.5 lg:gap-3 xl:gap-3.5 text-xs xl:text-[13px] font-medium min-w-0 overflow-x-auto no-scrollbar"
         >
           {visibleNavItems.map((item) => {
-            const isActive = activeSection === item.id;
+            const isActive =
+              activeSection === item.id ||
+              (item.id === 'merchant' && activeSection === 'business');
             const handlePrefetch = () => {
               preloadSectionBundle(item.id);
               onPrefetchSection?.(item.id);

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   FileDown,
@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Sparkles,
   Wallet,
+  X,
 } from 'lucide-react';
 import type { WalletProvider } from '../../types/platform';
 import {
@@ -68,10 +69,21 @@ export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
   const [expAmount, setExpAmount] = useState('');
   const [expMethod, setExpMethod] = useState<WalletProvider>('cod');
   const [savingExp, setSavingExp] = useState(false);
+  const [showExpenseModal, setShowExpenseModal] = useState(false);
+  const [subTab, setSubTab] = useState<'overview' | 'expenses' | 'audit'>('overview');
   const [exportSpec, setExportSpec] = useState<PdfDocumentSpec | null>(null);
   const [aiInsightBusy, setAiInsightBusy] = useState(false);
   const [aiInsightText, setAiInsightText] = useState('');
   const [aiInsightEngine, setAiInsightEngine] = useState<string>('');
+
+  useEffect(() => {
+    if (!showExpenseModal) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowExpenseModal(false);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [showExpenseModal]);
 
   const applyDatePreset = (preset: 'today' | 'week' | 'month' | 'all') => {
     const now = new Date();
@@ -192,6 +204,7 @@ export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
       onSuccessToast('تم تسجيل المصروف وترحيله في دليل الحسابات وسجل التدقيق.');
       setExpTitle('');
       setExpAmount('');
+      setShowExpenseModal(false);
       await onRefresh();
     } catch (err) {
       onErrorToast(err instanceof Error ? err.message : 'تعذر تسجيل المصروف.');
@@ -202,12 +215,12 @@ export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Period filter + financial KPIs */}
+      {/* Shared Period Filter + PDF + Sub-tabs Header */}
       <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base font-bold text-[#121619] flex items-center gap-2">
             <BarChart3 className="w-5 h-5 text-[#0E7C5B]" />
-            <span>الماليات والتقارير التفصيلية للمتجر</span>
+            <span>الماليات والتقارير</span>
           </h2>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <div className="flex items-center gap-1 bg-[#F7F6F2] p-1 rounded-xl border border-[#E2DFD7]">
@@ -273,10 +286,44 @@ export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
               className="min-h-[38px] px-3.5 py-1.5 bg-[#0E7C5B] text-white font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
             >
               <FileDown className="w-4 h-4" />
-              <span>التقرير المالي PDF / واتساب</span>
+              <span>التقرير المالي PDF</span>
             </button>
           </div>
         </div>
+
+        {/* Clean 3-tab Switcher */}
+        <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[#F7F6F2] rounded-xl border border-[#E2DFD7] w-fit">
+          <button
+            type="button"
+            onClick={() => setSubTab('overview')}
+            className={`min-h-[36px] px-3.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+              subTab === 'overview' ? 'bg-white text-[#121619] shadow-xs' : 'text-[#4B5563] hover:text-[#121619]'
+            }`}
+          >
+            الملخص المالي والحسابات
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('expenses')}
+            className={`min-h-[36px] px-3.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+              subTab === 'expenses' ? 'bg-white text-[#121619] shadow-xs' : 'text-[#4B5563] hover:text-[#121619]'
+            }`}
+          >
+            المصروفات التشغيلية ({expenses.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('audit')}
+            className={`min-h-[36px] px-3.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+              subTab === 'audit' ? 'bg-white text-[#121619] shadow-xs' : 'text-[#4B5563] hover:text-[#121619]'
+            }`}
+          >
+            سجل التدقيق ({auditLogs.length})
+          </button>
+        </div>
+
+        {subTab === 'overview' && (
+          <div className="space-y-4">
 
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
           <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E2DFD7]">
@@ -474,19 +521,118 @@ export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
             </div>
           </div>
         </div>
+          </div>
+        )}
+
+        {/* Expenses Sub-Tab */}
+        {subTab === 'expenses' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[#121619] flex items-center gap-2">
+                <Receipt className="w-4 h-4 text-[#0E7C5B]" />
+                <span>سجل المصروفات التشغيلية ({expenses.length})</span>
+              </h3>
+              {canAddExpense && (
+                <button
+                  type="button"
+                  onClick={() => setShowExpenseModal(true)}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#121619] hover:bg-[#272D33] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>تسجيل مصروف تشغيلي</span>
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2 max-h-[420px] overflow-y-auto">
+              {expenses.length === 0 ? (
+                <div className="text-xs text-[#6B7280] py-8 text-center border border-dashed border-[#D1CEC5] rounded-xl">
+                  لا توجد مصروفات مسجلة في هذه الفترة.
+                </div>
+              ) : (
+                expenses.map((ex) => (
+                  <div
+                    key={ex.id}
+                    className="p-3 bg-[#FAF9F6] border border-[#E2DFD7] rounded-xl flex items-center justify-between text-xs"
+                  >
+                    <div>
+                      <div className="font-bold text-[#121619]">{ex.title}</div>
+                      <div className="text-[#6B7280]">
+                        {ex.category} · {ex.expenseDate} · {ex.createdByName}
+                      </div>
+                    </div>
+                    <span className="font-mono-num font-bold text-[#B91C1C]">
+                      -{formatYER(ex.amount)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Audit Trail Sub-Tab */}
+        {subTab === 'audit' && (
+          <div className="space-y-3">
+            <h3 className="text-sm font-bold text-[#121619] flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#0E7C5B]" />
+              <span>سجل التدقيق المالي والتشغيلي غير القابل للحذف</span>
+            </h3>
+            <div className="space-y-1.5 max-h-[440px] overflow-y-auto text-xs">
+              {auditLogs.length === 0 ? (
+                <div className="text-[#6B7280] py-8 text-center">لا توجد قيود تدقيقية بعد.</div>
+              ) : (
+                auditLogs.slice(0, 60).map((log) => (
+                  <div
+                    key={log.id}
+                    className="p-2.5 border-b border-[#E2DFD7] last:border-b-0 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div>
+                      <span className="font-semibold text-[#121619]">{log.summary}</span>
+                      <span className="text-[#6B7280] mr-2">
+                        ({log.actorName} · {log.entityType})
+                      </span>
+                    </div>
+                    <span className="font-mono-num text-[11px] text-[#6B7280]">
+                      {new Date(log.createdAt).toLocaleString('ar-YE')}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Add Expense + Expenses List */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {canAddExpense && (
+      {/* Add Expense Modal */}
+      {showExpenseModal && canAddExpense && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="تسجيل مصروف تشغيلي جديد"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowExpenseModal(false);
+          }}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <form
             onSubmit={handleAddExpense}
-            className="lg:col-span-5 bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-3"
+            className="bg-white border border-[#E2DFD7] rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-2xl"
           >
-            <h3 className="text-sm font-bold text-[#121619] flex items-center gap-2">
-              <Wallet className="w-4 h-4 text-[#0E7C5B]" />
-              <span>تسجيل مصروف تشغيلي جديد</span>
-            </h3>
+            <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-3">
+              <h3 className="text-sm font-bold text-[#121619] flex items-center gap-2">
+                <Wallet className="w-4 h-4 text-[#0E7C5B]" />
+                <span>تسجيل مصروف تشغيلي جديد</span>
+              </h3>
+              <button
+                type="button"
+                aria-label="إغلاق"
+                onClick={() => setShowExpenseModal(false)}
+                className="w-9 h-9 rounded-xl border border-[#E2DFD7] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
             <select
               value={expCategory}
               onChange={(e) => setExpCategory(e.target.value)}
@@ -506,7 +652,7 @@ export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
               placeholder="بيان المصروف *"
               className="w-full min-h-[42px] px-3 py-2 text-sm border border-[#D1CEC5] rounded-xl"
             />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <input
                 type="number"
                 min={1}
@@ -526,82 +672,26 @@ export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
                 <option value="onecash">{WALLET_LABELS.onecash}</option>
               </select>
             </div>
-            <button
-              type="submit"
-              disabled={savingExp}
-              className="w-full min-h-[44px] bg-[#121619] text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{savingExp ? 'جاري التسجيل...' : 'ترحيل المصروف'}</span>
-            </button>
-          </form>
-        )}
-
-        <div
-          className={`${
-            canAddExpense ? 'lg:col-span-7' : 'lg:col-span-12'
-          } bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-3`}
-        >
-          <h3 className="text-sm font-bold text-[#121619] flex items-center gap-2">
-            <Receipt className="w-4 h-4 text-[#0E7C5B]" />
-            <span>سجل المصروفات ({expenses.length})</span>
-          </h3>
-          <div className="space-y-2 max-h-[260px] overflow-y-auto">
-            {expenses.length === 0 ? (
-              <div className="text-xs text-[#6B7280] py-6 text-center">
-                لا توجد مصروفات مسجلة.
-              </div>
-            ) : (
-              expenses.map((ex) => (
-                <div
-                  key={ex.id}
-                  className="p-3 bg-[#FAF9F6] border border-[#E2DFD7] rounded-xl flex items-center justify-between text-xs"
-                >
-                  <div>
-                    <div className="font-bold text-[#121619]">{ex.title}</div>
-                    <div className="text-[#6B7280]">
-                      {ex.category} · {ex.expenseDate} · {ex.createdByName}
-                    </div>
-                  </div>
-                  <span className="font-mono-num font-bold text-[#B91C1C]">
-                    -{formatYER(ex.amount)}
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Immutable Audit Trail */}
-      <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-3">
-        <h3 className="text-sm font-bold text-[#121619] flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-[#0E7C5B]" />
-          <span>سجل التدقيق المالي والتشغيلي غير القابل للحذف</span>
-        </h3>
-        <div className="space-y-1.5 max-h-[260px] overflow-y-auto text-xs">
-          {auditLogs.length === 0 ? (
-            <div className="text-[#6B7280] py-4 text-center">لا توجد قيود تدقيقية بعد.</div>
-          ) : (
-            auditLogs.slice(0, 60).map((log) => (
-              <div
-                key={log.id}
-                className="p-2.5 border-b border-[#E2DFD7] last:border-b-0 flex flex-wrap items-center justify-between gap-2"
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#E2DFD7]">
+              <button
+                type="button"
+                onClick={() => setShowExpenseModal(false)}
+                className="min-h-[42px] px-4 rounded-xl border border-[#D1CEC5] text-xs font-semibold cursor-pointer"
               >
-                <div>
-                  <span className="font-semibold text-[#121619]">{log.summary}</span>
-                  <span className="text-[#6B7280] mr-2">
-                    ({log.actorName} · {log.entityType})
-                  </span>
-                </div>
-                <span className="font-mono-num text-[11px] text-[#6B7280]">
-                  {new Date(log.createdAt).toLocaleString('ar-YE')}
-                </span>
-              </div>
-            ))
-          )}
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={savingExp}
+                className="min-h-[42px] px-5 bg-[#121619] text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{savingExp ? 'جاري التسجيل...' : 'ترحيل المصروف'}</span>
+              </button>
+            </div>
+          </form>
         </div>
-      </div>
+      )}
 
       <DocumentExportModal spec={exportSpec} onClose={() => setExportSpec(null)} />
     </div>

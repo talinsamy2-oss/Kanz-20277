@@ -198,19 +198,19 @@ export const SECTION_GUIDES: Record<PlatformSectionId, SectionGuideEntry> = {
   },
   merchant: {
     id: 'merchant',
-    titleAr: 'بوابة التاجر وإدارة المتجر',
-    shortTitleAr: 'متجري',
+    titleAr: 'بوابة التاجر وكنز أعمال (ERP)',
+    shortTitleAr: 'التاجر والأعمال',
     category: 'my_workspace',
     categoryLabelAr: 'بوابة عمل',
-    summaryAr: 'أدر منتجاتك وأسعارك وصورك، واستقبل طلبات العملاء وجهّزها للشحن بسرعة.',
+    summaryAr: 'أدر متجرك وأصنافك وطلباتك مع نظام كنز أعمال ونقطة البيع والمحاسبة المتكاملة في واجهة واحدة.',
     quickStepsAr: [
-      'حدّث بيانات المتجر وأقسامه وحالة الفتح والإغلاق وساعات العمل.',
-      'أضف منتجاتك مع صور واضحة وأسعار محدثة وتنبيهات المخزون.',
-      'راجع الطلبات الواردة، أكّد التجهيز، وانتقل لإدارة الأعمال للفواتير والمحاسبة.',
+      'حدّث بيانات المتجر وأقسامه وحالة الفتح والإغلاق وأضف منتجاتك مع صور وأسعار محدثة.',
+      'راجع الطلبات الواردة، أكّد التجهيز، وتابع المخزون وطلبات التخزين من التبويب الموحد.',
+      'افتح تبويب «كنز أعمال والنظام المحاسبي» لتشغيل نقطة البيع والفواتير والسندات والتقارير.',
     ],
-    tipAr: 'اربط عملك اليومي بقسم إدارة الأعمال لتشغيل نقطة البيع السريعة والجرد والتقارير.',
-    relatedSections: ['business', 'tracking', 'storefront'],
-    recommendedRoles: ['merchant', 'admin'],
+    tipAr: 'نظام كنز أعمال والمحاسبة مدمج بالكامل داخل بوابة التاجر لمزامنة المبيعات والمخزون لحظياً.',
+    relatedSections: ['tracking', 'storefront'],
+    recommendedRoles: ['merchant', 'staff', 'admin'],
     requiresAuth: true,
   },
   business: {
@@ -1113,13 +1113,13 @@ export function getPlaybookForUser(
         });
         existingTargets.add(sec.id);
       }
-    } else if (hasBusinessAccess && !existingTargets.has('business') && isSectionAccessibleInGuide('business', user, hasBusinessAccess)) {
-      const biz = resolveSectionGuideForUser('business', user, hasBusinessAccess);
+    } else if (hasBusinessAccess && !existingTargets.has('merchant') && isSectionAccessibleInGuide('merchant', user, hasBusinessAccess)) {
+      const biz = resolveSectionGuideForUser('merchant', user, hasBusinessAccess);
       finalSteps.push({
-        id: 'perm-business',
+        id: 'perm-merchant-business',
         titleAr: biz.titleAr,
         descriptionAr: biz.summaryAr,
-        targetSection: 'business',
+        targetSection: 'merchant',
         ctaLabelAr: biz.shortTitleAr,
       });
     }

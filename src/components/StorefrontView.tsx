@@ -196,6 +196,9 @@ import { notifySystem } from '../utils/systemNotifications';
 import { trackStorefrontEvent } from '../utils/storefrontAnalytics';
 import { BentoEngagementHub } from './engagement/BentoEngagementHub';
 import { ProductDetailModal } from './storefront/ProductDetailModal';
+import { ExclusiveOffersModal } from './storefront/ExclusiveOffersModal';
+import { mergeMarketFlashDeals } from '../utils/offersShowcaseEngine';
+import type { FlashDealItem } from '../utils/engagementClient';
 
 const LazyDocumentExportModal = lazy(() =>
   import('./business/DocumentExportModal').then((m) => ({ default: m.DocumentExportModal }))
@@ -419,6 +422,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showAllCuratedProducts, setShowAllCuratedProducts] = useState(false);
+  const [flashDeals, setFlashDeals] = useState<FlashDealItem[]>([]);
+  const [offersModalOpen, setOffersModalOpen] = useState(false);
   const [hubTabRequest, setHubTabRequest] = useState<
     { tab: 'recommended' | 'following' | 'deals' | 'recent'; seq: number } | undefined
   >(undefined);
@@ -465,6 +470,18 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     trackStorefrontEvent('storefront_visit', {
       storeId: initialStoreId || undefined,
     });
+    let active = true;
+    fetch('/api/engagement/flash-deals')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { ok?: boolean; flashDeals?: FlashDealItem[] } | null) => {
+        if (active && data?.ok && Array.isArray(data.flashDeals)) {
+          setFlashDeals(data.flashDeals);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   const [activeStoreId, setActiveStoreId] = useState<string | null>(
@@ -761,6 +778,16 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const orderedSections = useMemo(
     () => sanitizeStorefrontSectionOrder(siteContent.storefrontSectionOrder),
     [siteContent.storefrontSectionOrder]
+  );
+  const marketOffers = useMemo(
+    () =>
+      mergeMarketFlashDeals({
+        flashDeals,
+        publishedOffers,
+        products,
+        stores,
+      }),
+    [flashDeals, publishedOffers, products, stores]
   );
   const adminGridColumns = sanitizeGridColumns(siteContent.gridColumns, 4);
   useEffect(() => {
@@ -2000,21 +2027,26 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         dir="rtl"
         className="overflow-x-auto overscroll-x-contain scroll-px-1 snap-x snap-mandatory py-1 px-0.5 no-scrollbar"
       >
-        <div className="flex items-start justify-center gap-3 sm:gap-5 w-max min-w-full">
+        <div className="flex items-start justify-start sm:justify-center gap-3 sm:gap-5 w-max min-w-full">
         {/* Exclusive Offers Circle */}
         <button
           type="button"
           data-testid="storefront-exclusive-offers-btn"
           onClick={() => {
             setHubTabRequest({ tab: 'deals', seq: Date.now() });
-            document.getElementById('storefront-engagement-hub')?.scrollIntoView({ behavior: 'smooth' });
+            setOffersModalOpen(true);
           }}
           className="group w-[72px] sm:w-[86px] shrink-0 snap-start flex flex-col items-center gap-1.5 text-center cursor-pointer"
         >
-          <span className="w-[62px] h-[62px] sm:w-[74px] sm:h-[74px] rounded-full p-[3px] border border-[#E6DCCA] bg-white group-hover:border-[#C8A24D] transition-colors flex items-center justify-center">
+          <span className="relative w-[62px] h-[62px] sm:w-[74px] sm:h-[74px] rounded-full p-[3px] border border-[#E6DCCA] bg-white group-hover:border-[#C8A24D] transition-colors flex items-center justify-center">
             <span className="w-full h-full rounded-full bg-gradient-to-br from-[#DFBE6A] to-[#C19A41] flex items-center justify-center text-[#FAF6EE] shadow-xs group-hover:scale-[1.04] transition-transform">
               <Percent className="w-6 h-6 sm:w-7 sm:h-7 stroke-[2.4]" />
             </span>
+            {marketOffers.length > 0 && (
+              <span className="absolute -top-1 -left-1 min-w-[20px] h-5 px-1 rounded-full bg-[#B91C1C] text-white text-[10px] font-black font-mono-num flex items-center justify-center border-2 border-white shadow-xs">
+                {marketOffers.length}
+              </span>
+            )}
           </span>
           <span className="text-[11px] sm:text-xs font-bold text-[#1C1917] leading-tight line-clamp-2">
             عروض حصرية
@@ -2476,9 +2508,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       }
                       if (slide.id === 'slide-offers') {
                         setHubTabRequest({ tab: 'deals', seq: Date.now() });
-                        document
-                          .getElementById('storefront-engagement-hub')
-                          ?.scrollIntoView({ behavior: 'smooth' });
+                        setOffersModalOpen(true);
                         return;
                       }
                       if (
@@ -2744,27 +2774,42 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       className="space-y-3.5 scroll-mt-20"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <h2 className="text-base sm:text-xl font-extrabold text-[#1C1917]">
+                        <h2 className="text-base sm:text-xl font-extrabold text-[#1C1917] truncate">
                           مختارات كنز | الأكثر مبيعاً
                         </h2>
-                        <button
-                          type="button"
-                          data-testid="storefront-curated-view-all-btn"
-                          onClick={() => {
-                            if (hasActiveStoreFilters) {
-                              handleResetStorefrontFilters();
-                              setShowAllCuratedProducts(true);
-                            } else {
-                              setShowAllCuratedProducts((prev) => !prev);
-                            }
-                          }}
-                          className="inline-flex items-center gap-0.5 text-xs sm:text-sm font-bold text-[#B38E3A] hover:text-[#8C6D22] cursor-pointer whitespace-nowrap"
-                        >
-                          <span>
-                            {showAllCuratedProducts && !hasActiveStoreFilters ? 'عرض أقل' : 'عرض الكل'}
-                          </span>
-                          <ChevronLeft className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                          <button
+                            type="button"
+                            data-testid="storefront-toolbar-offers-btn"
+                            onClick={() => {
+                              setHubTabRequest({ tab: 'deals', seq: Date.now() });
+                              setOffersModalOpen(true);
+                            }}
+                            className="min-h-[34px] px-2.5 sm:px-3 rounded-lg bg-[#FFF8E8] hover:bg-[#F5E6C4] border border-[#D4AF5A]/70 text-[#7A5B14] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+                          >
+                            <Percent className="w-3.5 h-3.5 text-[#9A782B]" />
+                            <span>العروض</span>
+                            <span className="font-mono-num tabular-nums">({marketOffers.length})</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="storefront-curated-view-all-btn"
+                            onClick={() => {
+                              if (hasActiveStoreFilters) {
+                                handleResetStorefrontFilters();
+                                setShowAllCuratedProducts(true);
+                              } else {
+                                setShowAllCuratedProducts((prev) => !prev);
+                              }
+                            }}
+                            className="inline-flex items-center gap-0.5 text-xs sm:text-sm font-bold text-[#B38E3A] hover:text-[#8C6D22] cursor-pointer whitespace-nowrap"
+                          >
+                            <span>
+                              {showAllCuratedProducts && !hasActiveStoreFilters ? 'عرض أقل' : 'عرض الكل'}
+                            </span>
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
                       <div
                         className={`grid grid-cols-2 md:grid-cols-3 ${gridColsClass} gap-3 sm:gap-4`}
@@ -2913,6 +2958,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                         isGuest={!currentUser}
                         gridColumns={gridColumns === 2 ? 3 : gridColumns}
                         todayPick={siteContent.todayPick}
+                        publishedOffers={publishedOffers}
                         requestedTab={hubTabRequest}
                         products={products.map((p) => ({
                           id: p.id,
@@ -5578,6 +5624,27 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           />
         </Suspense>
       )}
+
+      <ExclusiveOffersModal
+        open={offersModalOpen}
+        onClose={() => setOffersModalOpen(false)}
+        offers={marketOffers}
+        formatPrice={fmtPrice}
+        flashOfferBanner={siteContent.flashOfferBanner}
+        onSelectOfferProduct={(offer) => {
+          const found = productById.get(offer.productId);
+          if (found) {
+            setQuickViewProduct(found);
+          } else if (offer.storeId) {
+            openDedicatedStore(offer.storeId);
+          }
+        }}
+        onSelectOfferStore={(sid) => openDedicatedStore(sid)}
+        onCopyCouponNotice={(code) => {
+          setPromoCode(code);
+          notifySystem(`تم نسخ وتطبيق كود الخصم: ${code}`, 'success');
+        }}
+      />
 
       {/* Floating Cart Button symmetrically aligned across from the Live Assistant launcher */}
       <div className="kanz-floating-cart-anchor fixed bottom-[72px] md:bottom-5 right-3 sm:right-5 z-[45] flex items-center">

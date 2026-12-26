@@ -347,55 +347,157 @@ async function ensureEngagementShowcaseSeeded(db: PlatformDatabase): Promise<voi
       }
     }
 
-    const existingDeals = await sqlDb.select({ id: flashDeals.id }).from(flashDeals).limit(1);
-    if (existingDeals.length === 0) {
+    const nowIsoCheck = new Date(now).toISOString();
+    const activeDeals = await sqlDb
+      .select({ id: flashDeals.id })
+      .from(flashDeals)
+      .where(and(eq(flashDeals.active, true), gte(flashDeals.endsAt, nowIsoCheck)))
+      .limit(1);
+
+    if (activeDeals.length === 0) {
+      const existingDeals = await sqlDb.select({ id: flashDeals.id }).from(flashDeals).limit(10);
       const storeMap = new Map((db.stores || []).map((s) => [s.id, s]));
-      const candidateProducts = (db.products || []).filter((p) => p.inStock !== false && p.price > 0).slice(0, 3);
-      const dealRows: Array<typeof flashDeals.$inferInsert> = candidateProducts.map((product, idx) => {
-        const discountRate = idx === 0 ? 0.2 : idx === 1 ? 0.15 : 0.12;
-        const dealPrice = Math.max(100, Math.round(product.price * (1 - discountRate)));
-        return {
-          id: `fd-seed-${product.id}`,
-          storeId: product.storeId,
-          storeName: storeMap.get(product.storeId)?.name || 'متجر كنز',
-          productId: product.id,
-          title: product.title,
-          image: product.image,
-          originalPrice: product.price,
-          dealPrice,
-          allocatedQty: 20 - idx * 4,
-          claimedQty: 6 + idx * 2,
-          startsAt: createdIso,
-          endsAt: new Date(now + (14 + idx * 6) * 3600_000).toISOString(),
-          active: true,
-          createdAt: createdIso,
-          updatedAt: createdIso,
-        };
-      });
-      if (dealRows.length > 0) {
-        await sqlDb.insert(flashDeals).values(dealRows).onConflictDoNothing();
+      const candidateProducts = (db.products || [])
+        .filter((p) => p.inStock !== false && p.price > 0)
+        .slice(0, 3);
+      if (existingDeals.length === 0) {
+        const dealRows: Array<typeof flashDeals.$inferInsert> = candidateProducts.map((product, idx) => {
+          const discountRate = idx === 0 ? 0.2 : idx === 1 ? 0.15 : 0.12;
+          const dealPrice = Math.max(100, Math.round(product.price * (1 - discountRate)));
+          return {
+            id: `fd-seed-${product.id}`,
+            storeId: product.storeId,
+            storeName: storeMap.get(product.storeId)?.name || 'متجر كنز',
+            productId: product.id,
+            title: product.title,
+            image: product.image,
+            originalPrice: product.price,
+            dealPrice,
+            allocatedQty: 20 - idx * 4,
+            claimedQty: 4 + idx * 2,
+            startsAt: createdIso,
+            endsAt: new Date(now + (36 + idx * 12) * 3600_000).toISOString(),
+            active: true,
+            createdAt: createdIso,
+            updatedAt: createdIso,
+          };
+        });
+        if (dealRows.length > 0) {
+          await sqlDb.insert(flashDeals).values(dealRows).onConflictDoNothing();
+        }
+      } else {
+        const seedRows = existingDeals.filter((d) => d.id.startsWith('fd-seed-'));
+        for (let idx = 0; idx < seedRows.length; idx += 1) {
+          await sqlDb
+            .update(flashDeals)
+            .set({
+              active: true,
+              startsAt: createdIso,
+              endsAt: new Date(now + (36 + idx * 12) * 3600_000).toISOString(),
+              claimedQty: 4 + idx * 2,
+              updatedAt: createdIso,
+            })
+            .where(eq(flashDeals.id, seedRows[idx].id));
+        }
       }
-    } else {
-      // Heal known watermelon image on seeded honey flash deal
-      const currentHoneyDeal = await sqlDb
-        .select()
-        .from(flashDeals)
-        .where(eq(flashDeals.id, 'fd-seed-prd-201'))
-        .limit(1);
-      const dealRow = currentHoneyDeal[0];
-      if (dealRow && (dealRow.image || '').includes(BAD_HONEY_URL_FRAGMENT)) {
-        await sqlDb
-          .update(flashDeals)
-          .set({
-            image: HONEY_ASSET_URL,
-            updatedAt: new Date(now).toISOString(),
-          })
-          .where(eq(flashDeals.id, 'fd-seed-prd-201'));
-      }
+    }
+
+    // Heal known watermelon image on seeded honey flash deal
+    const currentHoneyDeal = await sqlDb
+      .select()
+      .from(flashDeals)
+      .where(eq(flashDeals.id, 'fd-seed-prd-201'))
+      .limit(1);
+    const dealRow = currentHoneyDeal[0];
+    if (dealRow && (dealRow.image || '').includes(BAD_HONEY_URL_FRAGMENT)) {
+      await sqlDb
+        .update(flashDeals)
+        .set({
+          image: HONEY_ASSET_URL,
+          updatedAt: new Date(now).toISOString(),
+        })
+        .where(eq(flashDeals.id, 'fd-seed-prd-201'));
     }
   } catch {
     // Ignore seed failure gracefully
   }
+}
+
+function mergeDealsWithCatalogFallbacks(
+  db: PlatformDatabase,
+  sqlDeals: Array<typeof flashDeals.$inferSelect>,
+  storeIdFilter?: string
+): Array<typeof flashDeals.$inferSelect> {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const storeMap = new Map((db.stores || []).map((s) => [s.id, s]));
+  const productMap = new Map((db.products || []).map((p) => [p.id, p]));
+  const result = [...sqlDeals];
+  const seenProductIds = new Set(result.map((d) => d.productId));
+
+  for (const offer of db.businessOffers || []) {
+    if (!offer || !offer.publishedToStorefront || offer.status !== 'active') continue;
+    if (storeIdFilter && offer.storeId !== storeIdFilter) continue;
+    const endMs = offer.endsAt ? Date.parse(offer.endsAt) : NaN;
+    if (Number.isFinite(endMs) && endMs <= nowMs) continue;
+    if (offer.maxQuantity > 0 && offer.soldQuantity >= offer.maxQuantity) continue;
+    if (seenProductIds.has(offer.productId)) continue;
+    const prod = productMap.get(offer.productId);
+    const store = storeMap.get(offer.storeId);
+    if (prod && prod.inStock === false) continue;
+    if (store && store.isOpen === false) continue;
+    seenProductIds.add(offer.productId);
+    result.push({
+      id: offer.id,
+      storeId: offer.storeId,
+      storeName: store?.name || 'متجر كنز',
+      productId: offer.productId,
+      title: offer.title || offer.productTitle || prod?.title || 'عرض خاص',
+      image: prod?.image || '/src/assets/images/store_mocha_coffee_1794956799801.jpg',
+      originalPrice: Math.max(offer.originalPrice || prod?.price || 0, offer.offerPrice || 0),
+      dealPrice: Math.max(1, offer.offerPrice),
+      allocatedQty: Math.max(1, offer.maxQuantity || 15),
+      claimedQty: Math.max(0, offer.soldQuantity || 0),
+      startsAt: offer.startsAt || nowIso,
+      endsAt: offer.endsAt || new Date(nowMs + 36 * 3600_000).toISOString(),
+      active: true,
+      createdAt: offer.createdAt || nowIso,
+      updatedAt: offer.updatedAt || nowIso,
+    });
+  }
+
+  if (result.length === 0) {
+    const candidates = (db.products || [])
+      .filter((p) => {
+        if (storeIdFilter && p.storeId !== storeIdFilter) return false;
+        if (p.inStock === false || !p.price || p.price <= 0) return false;
+        const st = storeMap.get(p.storeId);
+        return !st || st.isOpen !== false;
+      })
+      .slice(0, 3);
+    candidates.forEach((product, idx) => {
+      const discountRate = idx === 0 ? 0.18 : idx === 1 ? 0.14 : 0.1;
+      result.push({
+        id: `fd-catalog-${product.id}`,
+        storeId: product.storeId,
+        storeName: storeMap.get(product.storeId)?.name || 'متجر كنز',
+        productId: product.id,
+        title: product.title,
+        image: product.image || '/src/assets/images/store_mocha_coffee_1794956799801.jpg',
+        originalPrice: product.price,
+        dealPrice: Math.max(100, Math.round(product.price * (1 - discountRate))),
+        allocatedQty: 20 - idx * 4,
+        claimedQty: 5 + idx * 2,
+        startsAt: nowIso,
+        endsAt: new Date(nowMs + (36 + idx * 12) * 3600_000).toISOString(),
+        active: true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    });
+  }
+
+  return result;
 }
 
 async function advanceMissionProgress(
@@ -654,7 +756,8 @@ export function registerEngagementRoutes(deps: EngagementRouteDeps): void {
       }
     }
 
-    const flashDealProductIds = new Set(deals.map((d) => d.productId));
+    const mergedDeals = mergeDealsWithCatalogFallbacks(db, deals);
+    const flashDealProductIds = new Set(mergedDeals.map((d) => d.productId));
     const reviewCounts = new Map<string, number>();
     for (const rv of db.reviews || []) {
       if (rv.targetType === 'product') {
@@ -686,7 +789,7 @@ export function registerEngagementRoutes(deps: EngagementRouteDeps): void {
         likedByMe: likedStoryIds.has(s.id),
         viewedByMe: viewedStoryIds.has(s.id),
       })),
-      flashDeals: deals,
+      flashDeals: mergedDeals,
       recentlyViewed: recentItems,
       recommendedProductIds: rankedProducts.slice(0, 12).map((r) => r.productId),
       followedProductIds: rankedProducts
@@ -1030,11 +1133,12 @@ export function registerEngagementRoutes(deps: EngagementRouteDeps): void {
     const includeInactive = wantsInactive && (isAdmin || isStoreOwner);
 
     if (!isSqlConfigured()) {
-      res.json({ ok: true, flashDeals: [] });
+      res.json({ ok: true, flashDeals: mergeDealsWithCatalogFallbacks(db, [], storeId || undefined) });
       return;
     }
 
     try {
+      await ensureEngagementShowcaseSeeded(db);
       const nowIso = new Date().toISOString();
       const conditions = [];
       if (storeId) {
@@ -1052,7 +1156,12 @@ export function registerEngagementRoutes(deps: EngagementRouteDeps): void {
         .orderBy(desc(flashDeals.createdAt))
         .limit(100);
 
-      res.json({ ok: true, flashDeals: rows });
+      res.json({
+        ok: true,
+        flashDeals: includeInactive
+          ? rows
+          : mergeDealsWithCatalogFallbacks(db, rows, storeId || undefined),
+      });
     } catch (err) {
       console.error('Failed to list flash deals:', err);
       res.status(500).json({ error: 'تعذر جلب عروض الفلاش.' });

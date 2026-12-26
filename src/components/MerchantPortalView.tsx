@@ -1,7 +1,6 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Store,
-  Plus,
   CheckCircle2,
   Wallet,
   Settings,
@@ -15,6 +14,7 @@ import {
   Clock,
   Boxes,
   BarChart3,
+  ChevronDown,
 } from 'lucide-react';
 import {
   buildDuplicateProductDraft,
@@ -38,12 +38,14 @@ import type {
   StoreBusinessType,
   StoreDisplayLayoutId,
   StoreDisplayThemeId,
+  StoreMember,
   StoreVendor,
   SupportedCurrencyCode,
   WalletProvider,
   WalletTransaction,
   YemenGovernorate,
 } from '../types/platform';
+import { userHasPermission } from '../utils/roleArchitecture';
 import { resolveStoreType } from '../utils/storeThemeEngine';
 import {
   WALLET_LABELS,
@@ -72,6 +74,7 @@ import {
 import {
   computeUnifiedMerchantAccountingSummary,
   moveProductInList,
+  shouldShowMerchantLifecycleStrip,
   sortStorefrontProducts,
 } from '../utils/merchantStorefrontHelpers';
 import { KanzGoldEmblem } from './storefront/KanzLuxuryChrome';
@@ -207,6 +210,10 @@ interface MerchantPortalViewProps {
   onRefreshState?: () => Promise<void>;
   onOpenBusinessPortal?: () => void;
   onInspectOrder?: (orderId: string) => void;
+  initialTab?: 'catalog' | 'inventory_storage' | 'reports' | 'accounting';
+  initialBusinessTab?: BusinessTabId;
+  storeMemberships?: StoreMember[];
+  hasBusinessAccess?: boolean;
 }
 
 export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
@@ -237,18 +244,39 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
   onUpdateOrderStatus,
   onWithdrawPayout,
   onRefreshState,
-  onOpenBusinessPortal,
   onInspectOrder,
+  initialTab,
+  initialBusinessTab,
+  storeMemberships = [],
+  hasBusinessAccess = false,
 }) => {
-  const isMerchantOrCraft =
-    currentUser?.role === 'merchant' || currentUser?.role === 'craftsman';
+  const isPlatformAdminOrStaff =
+    currentUser?.role === 'admin' || currentUser?.role === 'staff';
+
+  const canManageCatalog = Boolean(
+    currentUser &&
+      (userHasPermission(currentUser, 'merchant_portal') ||
+        isPlatformAdminOrStaff)
+  );
+
+  const memberStoreIdSet = useMemo(
+    () =>
+      new Set(
+        storeMemberships
+          .filter((m) => m.active !== false)
+          .map((m) => m.storeId)
+      ),
+    [storeMemberships]
+  );
 
   const accessibleStores = useMemo(() => {
-    if (isMerchantOrCraft) {
-      return stores.filter((s) => s.ownerId === currentUser?.id);
+    if (isPlatformAdminOrStaff) {
+      return stores;
     }
-    return stores;
-  }, [stores, isMerchantOrCraft, currentUser]);
+    return stores.filter(
+      (s) => s.ownerId === currentUser?.id || memberStoreIdSet.has(s.id)
+    );
+  }, [stores, isPlatformAdminOrStaff, currentUser, memberStoreIdSet]);
 
   const [selectedStoreId, setSelectedStoreId] = useState<string>(
     accessibleStores[0]?.id || ''
@@ -273,9 +301,27 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
   // Modals, Tabs & Drawers State
   const [merchantTab, setMerchantTab] = useState<
     'catalog' | 'inventory_storage' | 'reports' | 'accounting'
-  >('catalog');
-  const [businessInitialTab, setBusinessInitialTab] =
-    useState<BusinessTabId>('overview');
+  >(() => {
+    if (initialTab) return initialTab;
+    return canManageCatalog ? 'catalog' : 'accounting';
+  });
+  const [businessInitialTab, setBusinessInitialTab] = useState<BusinessTabId>(
+    initialBusinessTab || 'overview'
+  );
+
+  useEffect(() => {
+    if (initialTab) {
+      setMerchantTab(initialTab);
+    } else if (!canManageCatalog) {
+      setMerchantTab('accounting');
+    }
+  }, [initialTab, canManageCatalog]);
+
+  useEffect(() => {
+    if (initialBusinessTab) {
+      setBusinessInitialTab(initialBusinessTab);
+    }
+  }, [initialBusinessTab]);
   const [orderStationOpen, setOrderStationOpen] = useState(false);
   const [orderStationInitialStage, setOrderStationInitialStage] =
     useState<StationStageKey>('all');
@@ -285,6 +331,29 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
   const [whatsappSyncOpen, setWhatsappSyncOpen] = useState(false);
   const [whatsappSyncTab, setWhatsappSyncTab] = useState<'import' | 'export'>('import');
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!toolsMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        toolsMenuRef.current &&
+        !toolsMenuRef.current.contains(e.target as Node)
+      ) {
+        setToolsMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setToolsMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [toolsMenuOpen]);
 
   // Unified Product Modal State (Create / Edit / Duplicate)
   const [productModalOpen, setProductModalOpen] = useState(false);
@@ -817,6 +886,44 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
   };
 
   if (!activeStore) {
+    if (
+      authHeaders &&
+      currentUser &&
+      (hasBusinessAccess || userHasPermission(currentUser, 'business_erp'))
+    ) {
+      return (
+        <div
+          className="max-w-[1360px] mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5"
+          dir="rtl"
+          data-testid="merchant-unified-business-fallback"
+        >
+          <Suspense
+            fallback={
+              <div className="bg-white border border-[#EAE2D3] rounded-2xl p-8 text-center text-sm text-[#575046]">
+                جاري تحميل منظومة بوابة التاجر وكنز أعمال...
+              </div>
+            }
+          >
+            <LazyEmbeddedBusinessView
+              currentUser={currentUser}
+              authHeaders={authHeaders}
+              categories={categories}
+              stores={stores}
+              governorates={governorates}
+              config={config}
+              initialTab={businessInitialTab}
+              onCreateCategory={onCreateCategory}
+              onRefreshPlatformState={async () => {
+                await onRefreshState?.();
+              }}
+              onInspectOrder={(orderId) => {
+                onInspectOrder?.(orderId);
+              }}
+            />
+          </Suspense>
+        </div>
+      );
+    }
     return (
       <div className="max-w-[920px] mx-auto px-4 sm:px-6 py-12" dir="rtl">
         <div className="bg-white border border-[#E2DFD7] rounded-2xl p-6 sm:p-10 text-center space-y-5">
@@ -825,7 +932,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
           </div>
           <div className="space-y-2 max-w-lg mx-auto">
             <h1 className="text-xl sm:text-2xl font-extrabold text-[#121619]">
-              متجرك على منصة كنز اليمن
+              بوابة التاجر وكنز أعمال
             </h1>
             <p className="text-xs sm:text-sm text-[#4B5563] leading-relaxed">
               لا يوجد متجر مرتبط بحسابك حالياً. يرجى التواصل مع الإدارة لتفعيل متجرك على المنصة.
@@ -848,346 +955,243 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
   const orderPlan = resolveStoreOrderPlan(activeStore);
   const canEmbedBusiness =
     Boolean(authHeaders && currentUser) && activeStore.vendorType !== 'craftsman';
+  const showOrderPipelineStrip = shouldShowMerchantLifecycleStrip(merchantTab);
 
   return (
-    <div className="max-w-[1360px] mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5" dir="rtl">
-      {/* Warm Espresso #1C1917 Luxury Header matching Customer Storefront Chrome */}
-      <header className="bg-[#1C1917] text-white border border-[#342F2A] rounded-2xl p-5 sm:p-6 flex flex-col gap-5 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-            <div className="w-12 h-12 rounded-2xl bg-[#27231E] border border-[#3D362E] flex items-center justify-center shrink-0">
-              <KanzGoldEmblem className="w-8 h-8" />
-            </div>
-            <div className="space-y-1 min-w-0">
-              <div className="text-xs font-semibold text-[#D4AF5A] flex flex-wrap items-center gap-2">
-                <span className="whitespace-nowrap">
-                  واجهة متجر التاجر · {activeTypeMeta.labelAr}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono-num text-[#E9DFCD] whitespace-nowrap">
-                  عمولة المنصة {rate}%
-                </span>
-              </div>
-              <h1 className="text-xl sm:text-2xl font-extrabold text-white flex items-center gap-2">
-                <span className="truncate">{activeStore.name}</span>
-                {activeStore.verified && (
-                  <span title="متجر موثق رسمياً" className="shrink-0">
-                    <ShieldCheck className="w-5 h-5 text-[#D4AF5A]" />
-                  </span>
-                )}
-              </h1>
-              <p className="text-xs text-[#CEC4B4]">
-                {activeStore.governorate} · {activeStore.district} ·{' '}
-                <span
-                  className={
-                    activeStore.isOpen
-                      ? 'text-emerald-300 font-bold'
-                      : 'text-amber-300 font-bold'
-                  }
-                >
-                  {activeStore.isOpen ? 'مفتوح للعملاء' : 'مغلق مؤقتاً'}
-                </span>{' '}
-                · التجهيز:{' '}
-                <span className="font-mono-num font-semibold">
-                  {activeStore.deliveryMinutes ?? 30} دقيقة
-                </span>
-              </p>
-            </div>
+    <div className="max-w-[1360px] mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4" dir="rtl">
+      {/* Single-Row Clean Merchant & Kanz Business Workspace Header */}
+      <header className="bg-[#1C1917] text-white border border-[#342F2A] rounded-2xl px-4 py-3.5 sm:px-6 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-11 h-11 rounded-xl bg-[#27231E] border border-[#3D362E] flex items-center justify-center shrink-0">
+            <KanzGoldEmblem className="w-7 h-7" />
           </div>
-
-          {/* Multi-store switcher & primary actions */}
-          <div className="flex flex-wrap items-center gap-2">
-            {accessibleStores.length > 1 && (
-              <select
-                aria-label="اختر المتجر"
-                value={activeStore.id}
-                onChange={(e) => setSelectedStoreId(e.target.value)}
-                className="h-[44px] px-3 text-xs font-bold bg-[#292521] text-white border border-[#443C33] rounded-xl cursor-pointer"
-              >
-                {accessibleStores.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.governorate})
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {onChangeCurrency && enabledCurrencies.length > 1 && (
-              <select
-                aria-label="عملة العرض للتاجر"
-                data-testid="merchant-currency-switcher"
-                value={currentCurrency}
-                onChange={(e) =>
-                  onChangeCurrency(e.target.value as SupportedCurrencyCode)
+          <div className="min-w-0 space-y-0.5">
+            <h1 className="text-lg sm:text-xl font-extrabold text-white flex items-center gap-2">
+              <span className="truncate">{activeStore.name}</span>
+              {activeStore.verified && (
+                <span title="متجر موثق رسمياً" className="shrink-0">
+                  <ShieldCheck className="w-4 h-4 text-[#D4AF5A]" />
+                </span>
+              )}
+            </h1>
+            <p className="text-xs text-[#CEC4B4] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span>{activeTypeMeta.labelAr}</span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {activeStore.governorate} ({activeStore.district})
+              </span>
+              <span aria-hidden="true">·</span>
+              <span
+                className={
+                  activeStore.isOpen
+                    ? 'text-emerald-300 font-bold'
+                    : 'text-amber-300 font-bold'
                 }
-                className="h-[44px] px-3 text-xs font-bold bg-[#292521] text-white border border-[#443C33] rounded-xl cursor-pointer"
               >
-                {enabledCurrencies.map((c) => (
-                  <option key={c} value={c}>
-                    {CURRENCY_META[c]?.labelAr || c} ({c})
-                  </option>
-                ))}
-              </select>
-            )}
-
-            <button
-              type="button"
-              onClick={openCreateModal}
-              data-testid="merchant-header-add-product-btn"
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] text-xs sm:text-sm font-extrabold bg-[#C8A24D] hover:bg-[#B89038] text-[#171614] rounded-xl cursor-pointer whitespace-nowrap transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              <span>إضافة صنف</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openStationToStage('all')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold bg-[#0E7C5B] hover:bg-[#0B6449] text-white rounded-xl cursor-pointer whitespace-nowrap transition-colors"
-            >
-              {getDepartmentIcon(orderPlan.iconKey, 'w-4 h-4 text-white')}
-              <span>{orderPlan.headerButtonLabelAr}</span>
-              {orderStageCounters.pendingApproval > 0 ? (
-                <span className="px-2 py-0.5 rounded-full bg-amber-400 text-amber-950 font-mono-num text-xs font-black">
-                  {orderStageCounters.pendingApproval} جديد
-                </span>
-              ) : storeOrders.length > 0 ? (
-                <span className="px-2 py-0.5 rounded-full bg-black/25 text-white font-mono-num text-xs">
-                  {storeOrders.length}
-                </span>
-              ) : null}
-            </button>
+                {activeStore.isOpen ? 'مفتوح للعملاء' : 'مغلق مؤقتاً'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-num">عمولة {rate}%</span>
+            </p>
           </div>
         </div>
 
-        {/* Clean Secondary Utility Strip */}
-        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#342F2A]">
-          <button
-            type="button"
-            onClick={() => {
-              setDrawerTab('settings');
-              setSettingsDrawerOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold bg-[#292521] hover:bg-[#36302B] border border-[#443C33] text-[#F5EFE6] rounded-xl cursor-pointer whitespace-nowrap transition-colors"
-          >
-            <Settings className="w-4 h-4 text-[#D4AF5A]" />
-            <span>إعدادات المتجر والمحفظة</span>
-          </button>
+        {/* Streamlined Header Controls: Store / Currency Selectors, Tools Menu & Order Station */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {accessibleStores.length > 1 && (
+            <select
+              aria-label="اختر المتجر"
+              value={activeStore.id}
+              onChange={(e) => setSelectedStoreId(e.target.value)}
+              className="h-[40px] px-3 text-xs font-bold bg-[#292521] text-white border border-[#443C33] rounded-xl cursor-pointer"
+            >
+              {accessibleStores.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.governorate})
+                </option>
+              ))}
+            </select>
+          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setWhatsappSyncTab('import');
-              setWhatsappSyncOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold bg-[#292521] hover:bg-[#36302B] border border-[#443C33] text-[#F5EFE6] rounded-xl cursor-pointer whitespace-nowrap"
-          >
-            <MessageCircle className="w-4 h-4 text-emerald-400" />
-            <span>مجموعة واتساب</span>
-          </button>
+          {onChangeCurrency && enabledCurrencies.length > 1 && (
+            <select
+              aria-label="عملة العرض للتاجر"
+              data-testid="merchant-currency-switcher"
+              value={currentCurrency}
+              onChange={(e) =>
+                onChangeCurrency(e.target.value as SupportedCurrencyCode)
+              }
+              className="h-[40px] px-3 text-xs font-bold bg-[#292521] text-white border border-[#443C33] rounded-xl cursor-pointer"
+            >
+              {enabledCurrencies.map((c) => (
+                <option key={c} value={c}>
+                  {CURRENCY_META[c]?.labelAr || c} ({c})
+                </option>
+              ))}
+            </select>
+          )}
 
-          <button
-            type="button"
-            onClick={() =>
-              setExportSpec(
-                buildMerchantSalesReportPdfSpec(
-                  activeStore,
-                  storeOrders,
-                  storeProducts
-                )
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold bg-[#292521] hover:bg-[#36302B] border border-[#443C33] text-[#F5EFE6] rounded-xl cursor-pointer whitespace-nowrap"
-          >
-            <FileText className="w-4 h-4 text-[#D4AF5A]" />
-            <span>تقرير المبيعات PDF</span>
-          </button>
-
-          {canEmbedBusiness ? (
+          {/* Overflow Store Tools Dropdown (Consolidating Settings, Wallet, WhatsApp, Sales PDF) */}
+          <div className="relative" ref={toolsMenuRef}>
             <button
               type="button"
-              onClick={() => {
-                setBusinessInitialTab('pos');
-                setMerchantTab('accounting');
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold bg-[#292521] hover:bg-[#36302B] border border-[#443C33] text-[#F5EFE6] rounded-xl cursor-pointer whitespace-nowrap"
+              onClick={() => setToolsMenuOpen((prev) => !prev)}
+              aria-expanded={toolsMenuOpen}
+              aria-haspopup="menu"
+              data-testid="merchant-tools-menu-btn"
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-[40px] text-xs font-bold bg-[#292521] hover:bg-[#36302B] border border-[#443C33] text-[#F5EFE6] rounded-xl cursor-pointer whitespace-nowrap transition-colors"
             >
-              <Briefcase className="w-4 h-4 text-emerald-400" />
-              <span>نقطة البيع والنظام المحاسبي</span>
+              <Settings className="w-4 h-4 text-[#D4AF5A]" />
+              <span>أدوات المتجر</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${
+                  toolsMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
             </button>
-          ) : (
-            onOpenBusinessPortal &&
-            activeStore.vendorType !== 'craftsman' && (
-              <button
-                type="button"
-                onClick={onOpenBusinessPortal}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold bg-[#292521] hover:bg-[#36302B] border border-[#443C33] text-[#F5EFE6] rounded-xl cursor-pointer whitespace-nowrap"
+
+            {toolsMenuOpen && (
+              <div
+                role="menu"
+                className="absolute left-0 mt-2 w-60 bg-white text-[#1C1917] border border-[#EAE2D3] rounded-2xl shadow-xl py-1.5 z-40"
               >
-                <Briefcase className="w-4 h-4 text-emerald-400" />
-                <span>إدارة الأعمال</span>
-              </button>
-            )
-          )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setDrawerTab('settings');
+                    setSettingsDrawerOpen(true);
+                  }}
+                  className="w-full px-4 py-2.5 text-right text-xs font-bold hover:bg-[#FAF6EE] flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Settings className="w-4 h-4 text-[#8C703B] shrink-0" />
+                  <span>إعدادات المتجر والغلاف</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setDrawerTab('wallet');
+                    setSettingsDrawerOpen(true);
+                  }}
+                  className="w-full px-4 py-2.5 text-right text-xs font-bold hover:bg-[#FAF6EE] flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Wallet className="w-4 h-4 text-[#0E7C5B] shrink-0" />
+                    <span>المحفظة وسحب الأرباح</span>
+                  </span>
+                  <span className="font-mono-num text-[11px] text-[#0E7C5B]">
+                    {fmtPrice(storeOwner?.walletBalance || totalNetEarnings)}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setWhatsappSyncTab('import');
+                    setWhatsappSyncOpen(true);
+                  }}
+                  className="w-full px-4 py-2.5 text-right text-xs font-bold hover:bg-[#FAF6EE] flex items-center gap-2.5 cursor-pointer"
+                >
+                  <MessageCircle className="w-4 h-4 text-[#0E7C5B] shrink-0" />
+                  <span>مزامنة مجموعة واتساب</span>
+                </button>
+                <div className="my-1 border-t border-[#EFE8D8]" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setExportSpec(
+                      buildMerchantSalesReportPdfSpec(
+                        activeStore,
+                        storeOrders,
+                        storeProducts
+                      )
+                    );
+                  }}
+                  className="w-full px-4 py-2.5 text-right text-xs font-bold hover:bg-[#FAF6EE] flex items-center gap-2.5 cursor-pointer"
+                >
+                  <FileText className="w-4 h-4 text-[#8C703B] shrink-0" />
+                  <span>تقرير المبيعات PDF</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => openStationToStage('all')}
+            className="inline-flex items-center gap-2 px-4 min-h-[40px] text-xs font-bold bg-[#0E7C5B] hover:bg-[#0B6449] text-white rounded-xl cursor-pointer whitespace-nowrap transition-colors"
+          >
+            {getDepartmentIcon(orderPlan.iconKey, 'w-4 h-4 text-white')}
+            <span>{orderPlan.headerButtonLabelAr}</span>
+            {orderStageCounters.pendingApproval > 0 ? (
+              <span className="px-2 py-0.5 rounded-full bg-amber-400 text-amber-950 font-mono-num text-[11px] font-black">
+                {orderStageCounters.pendingApproval} جديد
+              </span>
+            ) : storeOrders.length > 0 ? (
+              <span className="px-2 py-0.5 rounded-full bg-black/25 text-white font-mono-num text-[11px]">
+                {storeOrders.length}
+              </span>
+            ) : null}
+          </button>
         </div>
       </header>
 
-      {/* Live Order Lifecycle KPI Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <button
-          type="button"
-          onClick={() => openStationToStage('pending_approval')}
-          className={`p-3.5 rounded-2xl border text-right transition-all cursor-pointer ${
-            orderStageCounters.pendingApproval > 0
-              ? 'bg-amber-50 border-amber-300 ring-1 ring-amber-300'
-              : 'bg-white border-[#EAE2D3] hover:border-[#C8A24D]'
-          }`}
-        >
-          <div className="text-[11px] font-bold text-amber-800 flex items-center justify-between gap-1">
-            <span className="leading-snug">{orderPlan.stageMeta.pending_approval.labelAr}</span>
-            <Clock className="w-3.5 h-3.5 shrink-0" />
-          </div>
-          <div className="text-xl font-extrabold text-[#1C1917] font-mono-num mt-1 flex items-baseline justify-between gap-1">
-            <span>{orderStageCounters.pendingApproval}</span>
-            <span className="text-[11px] text-amber-700 font-bold whitespace-nowrap">
-              {orderPlan.stageMeta.pending_approval.shortKpiLabelAr}
-            </span>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => openStationToStage('in_preparation')}
-          className="p-3.5 rounded-2xl border bg-white border-[#EAE2D3] hover:border-[#C8A24D] text-right transition-all cursor-pointer"
-        >
-          <div className="text-[11px] font-bold text-orange-800 flex items-center justify-between gap-1">
-            <span className="leading-snug">{orderPlan.stageMeta.in_preparation.labelAr}</span>
-            <span className="text-orange-600 shrink-0">
-              {getDepartmentIcon(orderPlan.iconKey, 'w-3.5 h-3.5')}
-            </span>
-          </div>
-          <div className="text-xl font-extrabold text-orange-900 font-mono-num mt-1 flex items-baseline justify-between gap-1">
-            <span>{orderStageCounters.inPreparation}</span>
-            <span className="text-[11px] text-orange-700 whitespace-nowrap">
-              {orderPlan.stageMeta.in_preparation.shortKpiLabelAr}
-            </span>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => openStationToStage('ready_for_pickup')}
-          className="p-3.5 rounded-2xl border bg-white border-[#EAE2D3] hover:border-[#C8A24D] text-right transition-all cursor-pointer"
-        >
-          <div className="text-[11px] font-bold text-blue-800 flex items-center justify-between gap-1">
-            <span className="leading-snug">{orderPlan.stageMeta.ready_for_pickup.labelAr}</span>
-            <PackageCheck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-          </div>
-          <div className="text-xl font-extrabold text-blue-900 font-mono-num mt-1 flex items-baseline justify-between gap-1">
-            <span>{orderStageCounters.readyForPickup}</span>
-            <span className="text-[11px] text-blue-700 whitespace-nowrap">
-              {orderPlan.stageMeta.ready_for_pickup.shortKpiLabelAr}
-            </span>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => openStationToStage('with_driver')}
-          className="p-3.5 rounded-2xl border bg-white border-[#EAE2D3] hover:border-[#C8A24D] text-right transition-all cursor-pointer"
-        >
-          <div className="text-[11px] font-bold text-indigo-800 flex items-center justify-between gap-1">
-            <span className="leading-snug">{orderPlan.stageMeta.with_driver.labelAr}</span>
-            <Bike className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-          </div>
-          <div className="text-xl font-extrabold text-indigo-900 font-mono-num mt-1 flex items-baseline justify-between gap-1">
-            <span>{orderStageCounters.withDriver}</span>
-            <span className="text-[11px] text-indigo-700 whitespace-nowrap">
-              {orderPlan.stageMeta.with_driver.shortKpiLabelAr}
-            </span>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => openStationToStage('delivered')}
-          className="p-3.5 rounded-2xl border bg-white border-[#EAE2D3] hover:border-[#C8A24D] text-right transition-all cursor-pointer"
-        >
-          <div className="text-[11px] font-bold text-emerald-800 flex items-center justify-between gap-1">
-            <span className="leading-snug">{orderPlan.stageMeta.delivered.labelAr}</span>
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-          </div>
-          <div className="text-xl font-extrabold text-emerald-900 font-mono-num mt-1 flex items-baseline justify-between gap-1">
-            <span>{orderStageCounters.delivered}</span>
-            <span className="text-[11px] text-emerald-700 whitespace-nowrap">
-              {orderPlan.stageMeta.delivered.shortKpiLabelAr}
-            </span>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setDrawerTab('wallet');
-            setSettingsDrawerOpen(true);
-          }}
-          className="p-3.5 rounded-2xl border bg-white border-[#EAE2D3] hover:border-[#0E7C5B] text-right transition-all cursor-pointer"
-        >
-          <div className="text-[11px] font-bold text-[#0E7C5B] flex items-center justify-between">
-            <span>الأرباح والمحفظة</span>
-            <Wallet className="w-3.5 h-3.5" />
-          </div>
-          <div className="text-base font-extrabold text-[#0E7C5B] font-mono-num mt-1 truncate">
-            {fmtPrice(storeOwner?.walletBalance || totalNetEarnings)}
-          </div>
-        </button>
-      </div>
-
-      {/* Unified Merchant Navigation Tabs */}
+      {/* Primary Workspace Navigation Tabs */}
       <nav
-        aria-label="أقسام بوابة التاجر"
+        aria-label="أقسام بوابة التاجر وكنز أعمال"
         className="bg-white border border-[#EAE2D3] rounded-2xl p-1.5 flex items-center gap-1.5 overflow-x-auto sm:flex-wrap no-scrollbar"
       >
-        <button
-          type="button"
-          data-testid="merchant-catalog-tab"
-          onClick={() => setMerchantTab('catalog')}
-          className={`inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-            merchantTab === 'catalog'
-              ? 'bg-[#1C1917] text-[#F7F3EA]'
-              : 'text-[#575046] hover:bg-[#FAF6EE]'
-          }`}
-        >
-          <Store className="w-4 h-4 text-[#D4AF5A]" />
-          <span>واجهة متجري ({storeProducts.length})</span>
-        </button>
+        {canManageCatalog && (
+          <>
+            <button
+              type="button"
+              data-testid="merchant-catalog-tab"
+              onClick={() => setMerchantTab('catalog')}
+              className={`inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                merchantTab === 'catalog'
+                  ? 'bg-[#1C1917] text-[#F7F3EA]'
+                  : 'text-[#575046] hover:bg-[#FAF6EE]'
+              }`}
+            >
+              <Store className="w-4 h-4 text-[#D4AF5A]" />
+              <span>واجهة متجري ({storeProducts.length})</span>
+            </button>
 
-        <button
-          type="button"
-          data-testid="merchant-inventory-tab"
-          onClick={() => setMerchantTab('inventory_storage')}
-          className={`inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-            merchantTab === 'inventory_storage'
-              ? 'bg-[#1C1917] text-[#F7F3EA]'
-              : 'text-[#575046] hover:bg-[#FAF6EE]'
-          }`}
-        >
-          <Boxes className="w-4 h-4 text-[#0E7C5B]" />
-          <span>المخزون وطلبات التخزين</span>
-        </button>
+            <button
+              type="button"
+              data-testid="merchant-inventory-tab"
+              onClick={() => setMerchantTab('inventory_storage')}
+              className={`inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                merchantTab === 'inventory_storage'
+                  ? 'bg-[#1C1917] text-[#F7F3EA]'
+                  : 'text-[#575046] hover:bg-[#FAF6EE]'
+              }`}
+            >
+              <Boxes className="w-4 h-4 text-[#0E7C5B]" />
+              <span>المخزون وطلبات التخزين</span>
+            </button>
 
-        <button
-          type="button"
-          data-testid="merchant-reports-tab"
-          onClick={() => setMerchantTab('reports')}
-          className={`inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-            merchantTab === 'reports'
-              ? 'bg-[#1C1917] text-[#F7F3EA]'
-              : 'text-[#575046] hover:bg-[#FAF6EE]'
-          }`}
-        >
-          <BarChart3 className="w-4 h-4 text-[#0E7C5B]" />
-          <span>تقارير المبيعات</span>
-        </button>
+            <button
+              type="button"
+              data-testid="merchant-reports-tab"
+              onClick={() => setMerchantTab('reports')}
+              className={`inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                merchantTab === 'reports'
+                  ? 'bg-[#1C1917] text-[#F7F3EA]'
+                  : 'text-[#575046] hover:bg-[#FAF6EE]'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4 text-[#0E7C5B]" />
+              <span>تقارير المبيعات</span>
+            </button>
+          </>
+        )}
 
         <button
           type="button"
@@ -1206,6 +1210,119 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
           <span>كنز أعمال والنظام المحاسبي</span>
         </button>
       </nav>
+
+      {/* Compact Single-Bar Order Pipeline (Shown on Catalog & Inventory views only) */}
+      {showOrderPipelineStrip && (
+        <div className="bg-white border border-[#EAE2D3] rounded-2xl grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 lg:divide-x lg:divide-x-reverse divide-[#EFE8D8] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => openStationToStage('pending_approval')}
+            className={`px-3.5 py-2.5 text-right transition-colors cursor-pointer ${
+              orderStageCounters.pendingApproval > 0
+                ? 'bg-amber-50/90 hover:bg-amber-50'
+                : 'hover:bg-[#FAF8F4]'
+            }`}
+          >
+            <div className="text-[11px] font-bold text-amber-800 flex items-center justify-between gap-1">
+              <span className="truncate">{orderPlan.stageMeta.pending_approval.labelAr}</span>
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+            </div>
+            <div className="text-lg font-extrabold text-[#1C1917] font-mono-num mt-0.5 flex items-baseline justify-between gap-1">
+              <span>{orderStageCounters.pendingApproval}</span>
+              <span className="text-[11px] text-amber-700 font-semibold truncate">
+                {orderPlan.stageMeta.pending_approval.shortKpiLabelAr}
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openStationToStage('in_preparation')}
+            className="px-3.5 py-2.5 text-right hover:bg-[#FAF8F4] transition-colors cursor-pointer"
+          >
+            <div className="text-[11px] font-bold text-orange-800 flex items-center justify-between gap-1">
+              <span className="truncate">{orderPlan.stageMeta.in_preparation.labelAr}</span>
+              <span className="text-orange-600 shrink-0">
+                {getDepartmentIcon(orderPlan.iconKey, 'w-3.5 h-3.5')}
+              </span>
+            </div>
+            <div className="text-lg font-extrabold text-orange-900 font-mono-num mt-0.5 flex items-baseline justify-between gap-1">
+              <span>{orderStageCounters.inPreparation}</span>
+              <span className="text-[11px] text-orange-700 truncate">
+                {orderPlan.stageMeta.in_preparation.shortKpiLabelAr}
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openStationToStage('ready_for_pickup')}
+            className="px-3.5 py-2.5 text-right hover:bg-[#FAF8F4] transition-colors cursor-pointer"
+          >
+            <div className="text-[11px] font-bold text-blue-800 flex items-center justify-between gap-1">
+              <span className="truncate">{orderPlan.stageMeta.ready_for_pickup.labelAr}</span>
+              <PackageCheck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            </div>
+            <div className="text-lg font-extrabold text-blue-900 font-mono-num mt-0.5 flex items-baseline justify-between gap-1">
+              <span>{orderStageCounters.readyForPickup}</span>
+              <span className="text-[11px] text-blue-700 truncate">
+                {orderPlan.stageMeta.ready_for_pickup.shortKpiLabelAr}
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openStationToStage('with_driver')}
+            className="px-3.5 py-2.5 text-right hover:bg-[#FAF8F4] transition-colors cursor-pointer"
+          >
+            <div className="text-[11px] font-bold text-indigo-800 flex items-center justify-between gap-1">
+              <span className="truncate">{orderPlan.stageMeta.with_driver.labelAr}</span>
+              <Bike className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+            </div>
+            <div className="text-lg font-extrabold text-indigo-900 font-mono-num mt-0.5 flex items-baseline justify-between gap-1">
+              <span>{orderStageCounters.withDriver}</span>
+              <span className="text-[11px] text-indigo-700 truncate">
+                {orderPlan.stageMeta.with_driver.shortKpiLabelAr}
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openStationToStage('delivered')}
+            className="px-3.5 py-2.5 text-right hover:bg-[#FAF8F4] transition-colors cursor-pointer"
+          >
+            <div className="text-[11px] font-bold text-emerald-800 flex items-center justify-between gap-1">
+              <span className="truncate">{orderPlan.stageMeta.delivered.labelAr}</span>
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            </div>
+            <div className="text-lg font-extrabold text-emerald-900 font-mono-num mt-0.5 flex items-baseline justify-between gap-1">
+              <span>{orderStageCounters.delivered}</span>
+              <span className="text-[11px] text-emerald-700 truncate">
+                {orderPlan.stageMeta.delivered.shortKpiLabelAr}
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerTab('wallet');
+              setSettingsDrawerOpen(true);
+            }}
+            className="px-3.5 py-2.5 text-right hover:bg-[#F2FBF8] transition-colors cursor-pointer"
+          >
+            <div className="text-[11px] font-bold text-[#0E7C5B] flex items-center justify-between gap-1">
+              <span className="truncate">الأرباح والمحفظة</span>
+              <Wallet className="w-3.5 h-3.5 shrink-0" />
+            </div>
+            <div className="text-sm font-extrabold text-[#0E7C5B] font-mono-num mt-1 truncate">
+              {fmtPrice(storeOwner?.walletBalance || totalNetEarnings)}
+            </div>
+          </button>
+        </div>
+      )}
 
       {errorNotice && (
         <div

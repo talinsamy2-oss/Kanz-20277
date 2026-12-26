@@ -52,6 +52,7 @@ import { ApkDownloadButton } from './PWAInstallButton';
 import { SidebarDisplayControls } from './SidebarDisplayControls';
 import type { AppSection } from './TopNavbar';
 import { preloadSectionBundle } from '../utils/sectionLoader';
+import { PORTAL_LABELS } from '../utils/arabicTextHelper';
 
 export interface WorkspaceNavItem {
   id: AppSection;
@@ -226,19 +227,12 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
       },
       {
         id: 'merchant',
-        label: 'إدارة متجري',
+        label: PORTAL_LABELS.merchant.full,
         group: 'portals',
         icon: <Briefcase className="w-4 h-4 shrink-0" />,
         allowed:
-          hasPermission(currentUser, 'merchant_portal') &&
+          (hasPermission(currentUser, 'merchant_portal') || hasBusinessAccess) &&
           currentUser.role !== 'craftsman',
-      },
-      {
-        id: 'business',
-        label: 'إدارة الأعمال',
-        group: 'portals',
-        icon: <LayoutGrid className="w-4 h-4 shrink-0" />,
-        allowed: hasBusinessAccess,
       },
       {
         id: 'craftsman',
@@ -283,8 +277,11 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
     return all.filter((item) => item.allowed);
   }, [currentUser, hasBusinessAccess]);
 
+  const normalizedActiveSection =
+    activeSection === 'business' ? 'merchant' : activeSection;
+
   const activeNavItem =
-    visibleNavItems.find((item) => item.id === activeSection) ||
+    visibleNavItems.find((item) => item.id === normalizedActiveSection) ||
     visibleNavItems[0];
 
   const groupedItems = useMemo(() => {

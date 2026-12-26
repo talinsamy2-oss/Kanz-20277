@@ -76,7 +76,7 @@ export const PORTAL_LABELS = {
   jobs: { full: 'الوظائف', short: 'الوظائف' },
   transport: { full: 'النقل والتوصيل', short: 'النقل' },
   orders: { full: 'طلباتي', short: 'طلباتي' },
-  merchant: { full: 'إدارة متجري', short: 'متجري' },
+  merchant: { full: 'بوابة التاجر وكنز أعمال', short: 'التاجر' },
   business: { full: 'إدارة الأعمال', short: 'أعمالي' },
   craftsman: { full: 'إدارة مهنتي', short: 'مهنتي' },
   driver: { full: 'طلبات التوصيل', short: 'توصيلي' },
