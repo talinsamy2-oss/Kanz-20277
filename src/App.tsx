@@ -68,7 +68,6 @@ import {
   saveCurrencyPreference,
 } from './utils/currencyEngine';
 import { canUserEnterApp, hasPermission } from './utils/permissions';
-import type { PendingGuestAction } from './utils/engagementEngine';
 import {
   canUserAccessSection,
   resolveDefaultSectionForUser,
@@ -209,12 +208,6 @@ interface PlatformState {
   governorates: YemenGovernorate[];
 }
 
-interface PendingGuestCheckout {
-  productId: string;
-  storeId: string;
-  variantId?: string;
-}
-
 const DEFAULT_PUBLIC_CONFIG: CommissionConfig = {
   merchantCommissionPercent: 8,
   craftsmanCommissionPercent: 10,
@@ -309,7 +302,6 @@ export default function App() {
   const [deepLinkStoreId, setDeepLinkStoreId] = useState<string | null>(
     initialStoreParam
   );
-  const [pendingGuestCheckout, setPendingGuestCheckout] = useState<PendingGuestCheckout | null>(null);
   const [reorderPayload, setReorderPayload] = useState<{
     storeId: string;
     items: { productId: string; qty: number }[];
@@ -2582,8 +2574,7 @@ export default function App() {
     const handleGuestAuthComplete = (
       user: PlatformUser,
       updatedConfig?: CommissionConfig,
-      token?: string,
-      pendingAction?: PendingGuestAction | null
+      token?: string
     ) => {
       if (token) {
         sessionTokenRef.current = token;
@@ -2593,33 +2584,8 @@ export default function App() {
       if (updatedConfig) {
         setState((prev) => ({ ...prev, config: updatedConfig }));
       }
-      const checkoutPayload = pendingAction?.kind === 'checkout' ? pendingAction.payload : undefined;
-      const checkoutProductId = pendingAction?.entityType === 'product'
-        ? pendingAction.entityId
-        : undefined;
-      const checkoutStoreId = typeof checkoutPayload?.storeId === 'string'
-        ? checkoutPayload.storeId
-        : undefined;
-      const checkoutVariantId = typeof checkoutPayload?.variantId === 'string'
-        ? checkoutPayload.variantId
-        : undefined;
-      const canResumeCheckout = Boolean(
-        user.accountStatus === 'active' &&
-        checkoutProductId &&
-        checkoutStoreId &&
-        canAccessSection(user, 'storefront')
-      );
-      if (canResumeCheckout && checkoutProductId && checkoutStoreId) {
-        setPendingGuestCheckout({
-          productId: checkoutProductId,
-          storeId: checkoutStoreId,
-          variantId: checkoutVariantId,
-        });
-        setDeepLinkStoreId(checkoutStoreId);
-      }
-      const nextSec = canResumeCheckout
-        ? 'storefront'
-        : initialTrackCode && canAccessSection(user, 'tracking')
+      const nextSec =
+        initialTrackCode && canAccessSection(user, 'tracking')
           ? 'tracking'
           : defaultSectionForUser(user);
       setActiveSection(nextSec);
@@ -2885,9 +2851,7 @@ export default function App() {
                 currentUser={currentUser}
                 mapsApiKey={mapsApiKey}
                 customerTrustScore={state.customerTrustScore}
-                initialStoreId={pendingGuestCheckout?.storeId || deepLinkStoreId}
-                resumeGuestCheckout={pendingGuestCheckout}
-                onResumeGuestCheckout={() => setPendingGuestCheckout(null)}
+                initialStoreId={deepLinkStoreId}
                 favoriteStoreIds={state.favoriteStores
                   .filter((f) => f.userId === currentUser.id)
                   .map((f) => f.storeId)}

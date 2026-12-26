@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {
   base64ToPcm16Float32,
   classifyLiveVoiceError,
-  computeLiveReconnectDelay,
   computeLiveWorkflowStage,
   extractNavigationTarget,
   formatLiveDraftSummaryArabic,
@@ -52,14 +51,6 @@ test('computeLiveWorkflowStage tracks progress from intent -> draft -> confirmin
     computeLiveWorkflowStage({ hasDraft: false, isSubmitting: false, hasReceipt: true }),
     'tracking'
   );
-});
-
-test('computeLiveReconnectDelay backs off and caps retries', () => {
-  assert.deepEqual(
-    [0, 1, 2, 3, 4, 5, 10].map(computeLiveReconnectDelay),
-    [1000, 2000, 4000, 8000, 16000, 30000, 30000]
-  );
-  assert.equal(computeLiveReconnectDelay(-1), 1000);
 });
 
 test('parseLiveCommandToActionIntent classifies Arabic purchase, craft, transport, topup, and tracking', () => {

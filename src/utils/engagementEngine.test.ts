@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildEngagementFunnel,
-  buildEngagementSessionFunnel,
   computeNextStreak,
   detectPriceDrop,
   evaluateFlashDealCountdown,
@@ -118,26 +117,6 @@ test('buildEngagementFunnel calculates sequential conversion rates accurately', 
   assert.equal(funnel[3].count, 10);
   assert.equal(funnel[4].count, 5);
   assert.equal(funnel[4].conversionFromPrevPercent, 50);
-});
-
-test('buildEngagementSessionFunnel deduplicates repeated events by session', () => {
-  const funnel = buildEngagementSessionFunnel([
-    { name: 'guest_visit', sessionId: 's1' },
-    { name: 'guest_visit', sessionId: 's1' },
-    { name: 'guest_visit', sessionId: 's2' },
-    { name: 'product_view', sessionId: 's1' },
-    { name: 'product_view', sessionId: 's1' },
-    { name: 'product_view', sessionId: 's2' },
-    { name: 'add_to_cart', sessionId: 's1' },
-    { name: 'add_to_cart', sessionId: 's2' },
-    { name: 'guest_converted', sessionId: 's1' },
-    { name: 'checkout_open', sessionId: 's2' },
-    { name: 'order_created', userId: 'u1' },
-    { name: 'product_view' },
-  ]);
-
-  assert.deepEqual(funnel.map((step) => step.count), [2, 2, 2, 2, 1]);
-  assert.deepEqual(funnel.map((step) => step.conversionFromPrevPercent), [100, 100, 100, 100, 50]);
 });
 
 test('scorePersonalizedProduct boosts followed stores, flash deals, and recent categories', () => {

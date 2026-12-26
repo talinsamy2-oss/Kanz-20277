@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { getAuthBearerHeaders } from '../services/localAppStorage';
+import { UnifiedFilterBar } from './UnifiedFilterBar';
 import {
   AlertCircle,
   ArrowUpDown,
@@ -698,77 +699,71 @@ export const JobsView: React.FC<JobsViewProps> = ({
       data-testid="jobs-view"
       className="max-w-[1440px] mx-auto px-3.5 sm:px-6 py-4 sm:py-6 space-y-5"
     >
-      {/* Sticky Unified Obsidian Top Search, Governorate & Sort Bar (Standalone / Logged-in mode) */}
+      {/* Sticky Unified Top Search, Governorate & Sort Bar */}
       {!hideInnerSearch && (
-        <div
-          data-testid="jobs-top-search-sort-bar"
-          className="sticky top-14 md:top-16 z-30 -mx-3.5 sm:-mx-6 -mt-4 sm:-mt-6 bg-[#171614]/95 backdrop-blur-md border-b border-[#2D2922] shadow-sm"
-        >
-          <div className="max-w-[1440px] mx-auto px-2.5 sm:px-6 py-2.5 flex flex-nowrap items-center gap-1.5 sm:gap-2">
-            <div className="relative flex-1 min-w-0 flex items-center bg-white rounded-xl ring-1 ring-white/10 focus-within:ring-2 focus-within:ring-[#C8A24D]">
-              <Search className="w-4 h-4 text-[#78716C] absolute right-2.5 sm:right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="ابحث بالمسمى الوظيفي، أو الجهة..."
-                aria-label="بحث في الوظائف"
-                className="w-full min-h-[42px] rounded-xl bg-transparent pr-8 sm:pr-10 pl-8 text-xs sm:text-sm text-[#1C1917] placeholder:text-[#8C8478] focus:outline-none truncate"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="مسح البحث"
-                  className="absolute left-2 w-7 h-7 rounded-lg inline-flex items-center justify-center text-[#78716C] hover:text-[#1C1917] cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <div className="relative flex items-center shrink-0">
-                <MapPin className="w-3.5 h-3.5 text-[#D4AF5A] absolute right-2 sm:right-2.5 pointer-events-none" />
-                <select
-                  value={selectedGov}
-                  onChange={(e) => setSelectedGov(e.target.value)}
-                  aria-label="فرز حسب المحافظة"
-                  className="min-h-[42px] max-w-[92px] sm:max-w-[160px] rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-6 sm:pr-7 pl-1.5 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer"
-                >
-                  <option value="all" className="text-[#121619] bg-white">كل المحافظات</option>
-                  {govOptions.map((g) => (
-                    <option key={g} value={g} className="text-[#121619] bg-white">
-                      {g}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <button
-                type="button"
-                data-testid="jobs-top-nearby-btn"
-                onClick={handleLocateNearby}
-                disabled={nearbyBusy}
-                aria-label="تحديد الأقرب مني"
-                title="تحديد منطقتي الحالية وفرز الأقرب"
-                className="min-h-[42px] w-[38px] sm:w-auto sm:px-3 rounded-xl border border-[#C8A24D]/45 bg-[#25211A] hover:bg-[#312B22] text-[#E5C97B] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
-              >
-                <LocateFixed className={`w-3.5 h-3.5 shrink-0 ${nearbyBusy ? 'animate-spin' : ''}`} />
-                <span className="hidden sm:inline whitespace-nowrap">الأقرب</span>
-              </button>
-            </div>
-            <div className="relative flex items-center shrink-0">
-              <ArrowUpDown className="w-3.5 h-3.5 text-[#D4AF5A] absolute right-2 sm:right-3 pointer-events-none" />
+        <UnifiedFilterBar
+          testId="jobs-unified-filter-bar"
+          ariaLabel="شريط البحث والفرز للوظائف"
+          searchInputId="jobs-search"
+          searchValue={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="ابحث بالمسمى الوظيفي، أو الجهة..."
+          resultCount={filteredJobs.length}
+          resultLabel="وظيفة شاغرة"
+          activeFilterCount={
+            (searchQuery.trim() ? 1 : 0) +
+            (selectedGov !== 'all' ? 1 : 0) +
+            (selectedCat !== 'all' ? 1 : 0) +
+            (selectedWorkType !== 'all' ? 1 : 0) +
+            (quickFilter !== 'all' ? 1 : 0) +
+            (sortBy !== 'newest' ? 1 : 0)
+          }
+          onResetFilters={() => {
+            setSearchQuery('');
+            setSortBy('newest');
+            setSelectedGov('all');
+            setSelectedCat('all');
+            setSelectedWorkType('all');
+            setQuickFilter('all');
+          }}
+          primaryControls={
+            <div className="flex items-center gap-1.5">
               <select
+                aria-label="تصفية حسب المحافظة"
+                value={selectedGov}
+                onChange={(e) => setSelectedGov(e.target.value)}
+                className="h-8 px-2.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(255,255,255,0.12)] text-white border border-[rgba(253,230,138,0.30)] cursor-pointer max-w-[120px] sm:max-w-[150px]"
+              >
+                <option value="all" className="text-[#121619] bg-white">كل المحافظات</option>
+                {govOptions.map((g) => (
+                  <option key={g} value={g} className="text-[#121619] bg-white">{g}</option>
+                ))}
+              </select>
+            </div>
+          }
+          desktopExtraControls={
+            <div className="flex items-center gap-1.5">
+              <select
+                aria-label="نوع الدوام"
+                value={selectedWorkType}
+                onChange={(e) => setSelectedWorkType(e.target.value as any)}
+                className="h-9 px-2.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(255,255,255,0.12)] text-white border border-[rgba(253,230,138,0.30)] cursor-pointer"
+              >
+                <option value="all" className="text-[#121619] bg-white">كل أنواع الدوام</option>
+                <option value="full_time" className="text-[#121619] bg-white">دوام كامل</option>
+                <option value="part_time" className="text-[#121619] bg-white">دوام جزئي</option>
+                <option value="remote" className="text-[#121619] bg-white">عن بعد</option>
+                <option value="contract" className="text-[#121619] bg-white">عقد مؤقت</option>
+              </select>
+              <select
+                aria-label="ترتيب الوظائف"
                 value={sortBy}
                 onChange={(e) => {
-                  const next = e.target.value as 'newest' | 'deadline' | 'salary' | 'nearest';
+                  const next = e.target.value as any;
                   setSortBy(next);
-                  if (next === 'nearest' && !activeGeoPoint) {
-                    void handleLocateNearby();
-                  }
+                  if (next === 'nearest' && !activeGeoPoint) void handleLocateNearby();
                 }}
-                aria-label="ترتيب الوظائف"
-                className="min-h-[42px] max-w-[84px] sm:max-w-none rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-6 sm:pr-8 pl-1.5 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer"
+                className="h-9 px-2.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(255,255,255,0.12)] text-white border border-[rgba(253,230,138,0.30)] cursor-pointer"
               >
                 <option value="newest" className="text-[#121619] bg-white">الأحدث</option>
                 <option value="nearest" className="text-[#121619] bg-white">الأقرب لموقعي</option>
@@ -776,30 +771,8 @@ export const JobsView: React.FC<JobsViewProps> = ({
                 <option value="salary" className="text-[#121619] bg-white">الأعلى راتباً</option>
               </select>
             </div>
-            {(searchQuery.trim() ||
-              sortBy !== 'newest' ||
-              selectedGov !== 'all' ||
-              selectedCat !== 'all' ||
-              selectedWorkType !== 'all' ||
-              quickFilter !== 'all') && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setSortBy('newest');
-                  setSelectedGov('all');
-                  setSelectedCat('all');
-                  setSelectedWorkType('all');
-                  setQuickFilter('all');
-                }}
-                className="min-h-[42px] px-3 rounded-xl bg-[#C8A24D] text-[#171614] hover:bg-[#B89038] text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>إعادة ضبط</span>
-              </button>
-            )}
-          </div>
-        </div>
+          }
+        />
       )}
 
       {/* Editorial YemenHR-style Header */}

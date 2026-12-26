@@ -1,5 +1,3 @@
-import { getOrCreateGuestSessionId } from './engagementClient';
-
 export type StorefrontAnalyticsEventName =
   | 'storefront_visit'
   | 'category_view'
@@ -63,7 +61,6 @@ export function trackStorefrontEvent(
 
   const payload = JSON.stringify({
     name,
-    sessionId: getOrCreateGuestSessionId(),
     properties: safeProperties,
     occurredAt: new Date().toISOString(),
   });

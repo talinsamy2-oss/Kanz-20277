@@ -57,7 +57,6 @@ import {
   LIVE_MILESTONE_STEPS,
   base64ToPcm16Float32,
   classifyLiveVoiceError,
-  computeLiveReconnectDelay,
   computeLiveMilestoneCompletedCount,
   pcm16FloatToBase64,
   resolveLiveMicrophoneMode,
@@ -196,10 +195,6 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
   const startSpeechRecognitionRef = useRef<(() => void) | null>(null);
   const mountedRef = useRef(true);
   const wsRef = useRef<WebSocket | null>(null);
-  const liveReconnectTimerRef = useRef<number | null>(null);
-  const liveReconnectAttemptsRef = useRef(0);
-  const liveSessionWantedRef = useRef(false);
-  const startLiveVoiceSessionRef = useRef<(() => Promise<void>) | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const captureCtxRef = useRef<AudioContext | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
@@ -651,12 +646,6 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
   }, [cleanupRecorderVad]);
 
   const stopLiveVoiceSession = useCallback(() => {
-    liveSessionWantedRef.current = false;
-    if (liveReconnectTimerRef.current !== null) {
-      window.clearTimeout(liveReconnectTimerRef.current);
-      liveReconnectTimerRef.current = null;
-    }
-    liveReconnectAttemptsRef.current = 0;
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
@@ -807,30 +796,6 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
   const speakFallbackArabicRef = useRef(speakFallbackArabic);
   const stopLiveVoiceSessionRef = useRef(stopLiveVoiceSession);
 
-  const scheduleLiveReconnect = useCallback(() => {
-    if (
-      !mountedRef.current ||
-      !liveSessionWantedRef.current ||
-      liveReconnectTimerRef.current !== null
-    ) {
-      return;
-    }
-    const delayMs = computeLiveReconnectDelay(liveReconnectAttemptsRef.current);
-    liveReconnectAttemptsRef.current += 1;
-    setConnState('reconnecting');
-    setVoiceHint(`انقطع اتصال Live؛ إعادة المحاولة خلال ${Math.ceil(delayMs / 1000)} ثوانٍ...`);
-    liveReconnectTimerRef.current = window.setTimeout(() => {
-      liveReconnectTimerRef.current = null;
-      if (!mountedRef.current || !liveSessionWantedRef.current) return;
-      const previousSocket = wsRef.current;
-      wsRef.current = null;
-      try {
-        previousSocket?.close();
-      } catch {}
-      void startLiveVoiceSessionRef.current?.();
-    }, delayMs);
-  }, []);
-
   useEffect(() => {
     hydrateDraftIntoFormRef.current = hydrateDraftIntoForm;
     play24kPcmChunkRef.current = play24kPcmChunk;
@@ -847,24 +812,13 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
     stopLiveVoiceSession,
   ]);
 
-  const startLiveVoiceSession = useCallback(async (forceReconnect = false) => {
-    liveSessionWantedRef.current = true;
-    if (liveReconnectTimerRef.current !== null) {
-      if (!forceReconnect) return;
-      window.clearTimeout(liveReconnectTimerRef.current);
-      liveReconnectTimerRef.current = null;
-    }
+  const startLiveVoiceSession = useCallback(async () => {
     if (
       wsRef.current &&
       (wsRef.current.readyState === WebSocket.OPEN ||
         wsRef.current.readyState === WebSocket.CONNECTING)
     ) {
-      if (!forceReconnect) return;
-      const previousSocket = wsRef.current;
-      wsRef.current = null;
-      try {
-        previousSocket.close();
-      } catch {}
+      return;
     }
 
     setConnState('connecting');
@@ -903,7 +857,6 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
             reply?: string;
           };
           if (msg.type === 'live_ready') {
-            liveReconnectAttemptsRef.current = 0;
             cloudLiveReadyRef.current = true;
             hasGreetedRef.current = true;
             setCloudLiveReady(true);
@@ -925,14 +878,12 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
             clearQueuedPlaybackRef.current();
           } else if (msg.type === 'turn_complete') {
             outputTurnActiveRef.current = false;
-            setActionBusy(false);
-            if (mountedRef.current) setVoiceHint('كنز لايف جاهز للمساعدة');
           } else if (msg.type === 'input_transcript' && msg.text) {
             outputTurnActiveRef.current = false;
             setLastUserUtterance(msg.text.trim());
           } else if (msg.type === 'output_transcript' && msg.text) {
             // Suppress immediate TTS narration echoes when a deterministic action caption was just rendered
-            if (lastNarrateSentAtRef.current > 0 && Date.now() - lastNarrateSentAtRef.current < 5500) {
+            if (Date.now() - lastNarrateSentAtRef.current < 5500) {
               return;
             }
             const chunk = msg.text;
@@ -997,7 +948,6 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
             setCloudLiveReady(false);
             setEngineBadge('sovereign_continuous');
             setConnState('idle');
-            setActionBusy(false);
             setVoiceHint('الوضع السيادي المستمر (مجاني) — تكلّم أو اكتب');
             if (!hasGreetedRef.current) {
               hasGreetedRef.current = true;
@@ -1007,7 +957,8 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
             cloudLiveReadyRef.current = false;
             setCloudLiveReady(false);
             setEngineBadge('sovereign_continuous');
-            scheduleLiveReconnect();
+            setConnState('idle');
+            setVoiceHint('الوضع السيادي المستمر (مجاني)');
           }
         } catch {
           // Ignore malformed frame
@@ -1015,23 +966,20 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
       };
 
       ws.onerror = () => {
-        if (!mountedRef.current || wsRef.current !== ws) return;
+        if (!mountedRef.current) return;
         cloudLiveReadyRef.current = false;
         setCloudLiveReady(false);
         setEngineBadge('sovereign_continuous');
-        setActionBusy(false);
-        wsRef.current = null;
-        scheduleLiveReconnect();
+        setConnState('idle');
+        setVoiceHint('الوضع السيادي المستمر (مجاني)');
       };
 
       ws.onclose = () => {
-        if (!mountedRef.current || !liveSessionWantedRef.current || wsRef.current !== ws) return;
+        if (!mountedRef.current) return;
         cloudLiveReadyRef.current = false;
         setCloudLiveReady(false);
         setEngineBadge('sovereign_continuous');
-        setActionBusy(false);
-        wsRef.current = null;
-        scheduleLiveReconnect();
+        setConnState('idle');
       };
     } catch {
       if (!mountedRef.current) return;
@@ -1039,11 +987,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
       setConnState('idle');
       setVoiceHint('الوضع السيادي المستمر (مجاني) — تحدث أو اكتب طلبك');
     }
-  }, [attachMicrophoneToLiveWs, scheduleLiveReconnect]);
-
-  useEffect(() => {
-    startLiveVoiceSessionRef.current = startLiveVoiceSession;
-  }, [startLiveVoiceSession]);
+  }, [attachMicrophoneToLiveWs]);
 
   // Auto-open live voice and greet once on mount without tearing down on parent polls
   useEffect(() => {
@@ -1361,24 +1305,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
 
       const currentDraft = draftRef.current;
       setActionBusy(true);
-      let waitingForLiveTurn = false;
       try {
-        if (
-          !currentDraft &&
-          cloudLiveReadyRef.current &&
-          wsRef.current?.readyState === WebSocket.OPEN
-        ) {
-          try {
-            lastNarrateSentAtRef.current = 0;
-            wsRef.current.send(JSON.stringify({ type: 'text', text: clean }));
-            waitingForLiveTurn = true;
-            setVoiceHint('كنز لايف يعالج طلبك...');
-            return;
-          } catch {
-            // Fall back to the deterministic action route if the live socket closes during send.
-          }
-        }
-
         const draftConfirmPayload =
           currentDraft?.kind === 'order'
             ? {
@@ -1456,7 +1383,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
           void speakFallbackArabic(msg);
         }
       } finally {
-        if (seq === latestActionSeqRef.current && mountedRef.current && !waitingForLiveTurn) {
+        if (seq === latestActionSeqRef.current && mountedRef.current) {
           setActionBusy(false);
         }
       }
@@ -1730,7 +1657,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
           } else if (speechDetected && now - startedAt > 900) {
             if (silenceStartedAt === 0) {
               silenceStartedAt = now;
-            } else if (now - silenceStartedAt > 750) {
+            } else if (now - silenceStartedAt > 1050) {
               mediaRecorderRef.current?.stop();
               return;
             }
@@ -2147,7 +2074,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
               <button
                 type="button"
                 data-testid="live-reconnect-btn"
-                onClick={() => void startLiveVoiceSession(true)}
+                onClick={() => void startLiveVoiceSession()}
                 title="إعادة محاولة الاتصال بالصوت المباشر"
                 aria-label="إعادة الاتصال بالصوت المباشر"
                 className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-emerald-200 cursor-pointer transition-colors shrink-0"

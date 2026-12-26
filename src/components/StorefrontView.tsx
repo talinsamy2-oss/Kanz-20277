@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { UnifiedFilterBar } from './UnifiedFilterBar';
 import {
   ShoppingBag,
   MapPin,
@@ -231,12 +232,6 @@ interface StorefrontViewProps {
   mapsApiKey?: string;
   customerTrustScore?: CustomerTrustScore;
   initialStoreId?: string | null;
-  resumeGuestCheckout?: {
-    productId: string;
-    storeId: string;
-    variantId?: string;
-  } | null;
-  onResumeGuestCheckout?: () => void;
   favoriteStoreIds?: string[];
   followedStoreIds?: string[];
   followedProductIds?: string[];
@@ -340,8 +335,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   mapsApiKey = '',
   customerTrustScore,
   initialStoreId,
-  resumeGuestCheckout,
-  onResumeGuestCheckout,
   favoriteStoreIds = [],
   followedStoreIds = [],
   followedProductIds = [],
@@ -608,26 +601,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const [shareNote, setShareNote] = useState('');
   const [orderConfirmation, setOrderConfirmation] = useState<PlatformOrder | null>(null);
   const [policyModalOpen, setPolicyModalOpen] = useState(false);
-
-  const handleShareProduct = async (product: ProductItem) => {
-    const url = new URL(window.location.href);
-    url.searchParams.set('section', 'storefront');
-    url.searchParams.set('store', product.storeId);
-    url.searchParams.set('product', product.id);
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: `${product.title} | كنز اليمن`, url: url.toString() });
-      } else if (navigator.clipboard) {
-        await navigator.clipboard.writeText(url.toString());
-        setShareNote('تم نسخ رابط المنتج للمشاركة.');
-      } else {
-        setShareNote(`رابط المنتج جاهز: ${url.toString()}`);
-      }
-    } catch {
-      setShareNote(`رابط المنتج جاهز: ${url.toString()}`);
-    }
-    window.setTimeout(() => setShareNote(''), 3500);
-  };
 
   useEffect(() => {
     if (shareNote) notifySystem(shareNote, 'success');
@@ -1548,35 +1521,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       setCartOpen(true);
     }
   };
-
-  const resumedGuestCheckoutRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!resumeGuestCheckout) return;
-    const intentKey = `${resumeGuestCheckout.productId}:${resumeGuestCheckout.variantId || ''}`;
-    if (resumedGuestCheckoutRef.current === intentKey) return;
-    const product = products.find((item) => item.id === resumeGuestCheckout.productId);
-    if (!product) return;
-
-    resumedGuestCheckoutRef.current = intentKey;
-    setActiveStoreId(product.storeId);
-    const variant = resumeGuestCheckout.variantId
-      ? product.variants?.find((item) => item.id === resumeGuestCheckout.variantId)
-      : undefined;
-    if (resumeGuestCheckout.variantId && !variant) {
-      setQuickViewProduct(product);
-      notifySystem('تعذر استعادة الخيار المحدد. اختر الخيار المناسب لإكمال الطلب.', 'info');
-    } else if (
-      (variant && !isVariantAvailable(variant, product.inStock)) ||
-      (!variant && !product.inStock)
-    ) {
-      setQuickViewProduct(product);
-      notifySystem('المنتج لم يعد متاحاً للطلب. تحقق من الخيارات المتاحة.', 'info');
-    } else {
-      addToCart(product, undefined, { openDrawer: true, variant });
-      notifySystem('أُضيف المنتج إلى السلة. راجع العنوان وطريقة الدفع لإكمال الطلب.', 'success');
-    }
-    onResumeGuestCheckout?.();
-  }, [resumeGuestCheckout, products, addToCart, onResumeGuestCheckout]);
 
   const updateCartQty = (
     productId: string,
@@ -2562,244 +2506,110 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         </div>
       )}
 
-      {/* Clean Sticky Utility Bar: Search, Currency Switcher, Hidden Options Menu & Cart */}
-      <section
-        aria-label="شريط البحث والعملة والخيارات"
-        className={`sticky ${stripStickyTopClass} z-30 border-b py-2.5 backdrop-blur-md shadow-xs`}
-        style={{
-          backgroundColor: marketPalette.heroBg,
-          color: marketPalette.heroText,
-          borderColor: marketPalette.borderColor,
-        }}
-      >
-        <div className="max-w-[1520px] mx-auto px-3 sm:px-6 flex flex-wrap sm:flex-nowrap items-center gap-2">
-          <div className="relative basis-full sm:basis-auto sm:flex-1 min-w-0 sm:min-w-[220px]">
-            <Search
-              className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              style={{ color: marketPalette.ctaBg }}
-            />
-            <label htmlFor="store-search" className="sr-only">
-              ابحث عن متجر أو خدمة أو منتج
-            </label>
-            <input
-              id="store-search"
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ابحث عن منتج أو متجر أو خدمة"
-              aria-describedby="store-search-scope"
-              className="w-full h-11 pr-10 pl-20 text-sm sm:text-[15px] rounded-xl border-2 font-medium shadow-sm focus:outline-none focus:ring-2 focus:ring-amber-400/60"
+      {/* Single-Row Compact Unified Filter Bar */}
+      <UnifiedFilterBar
+        testId="storefront-unified-filter-bar"
+        ariaLabel="شريط البحث والفرز للمتاجر والخدمات"
+        shellMode={stripStickyTopClass.includes('92px') ? 'command_bar' : undefined}
+        colorPalette={config.siteContent?.storefrontColorPalette || 'royal_mocha'}
+        searchInputId="store-search"
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchPlaceholder="ابحث عن منتج أو متجر أو خدمة..."
+        resultCount={activeStoreId ? displayedProducts.length : filteredStores.length}
+        resultLabel={activeStoreId ? 'منتج' : 'متجر'}
+        activeFilterCount={activeStoreFilterCount}
+        onResetFilters={handleResetStorefrontFilters}
+        primaryControls={
+          <div className="flex items-center gap-1 shrink-0">
+            <select
+              aria-label="تصفية حسب المحافظة"
+              value={selectedGov}
+              onChange={(e) => setSelectedGov(e.target.value)}
+              className="h-8 px-2 text-[11px] font-semibold rounded-lg border cursor-pointer max-w-[120px]"
               style={{
-                backgroundColor: '#FFFFFF',
-                color: '#121619',
-                borderColor: searchQuery ? marketPalette.ctaBg : '#D1CEC5',
+                backgroundColor: marketPalette.secondaryBtnBg,
+                color: marketPalette.heroText,
+                borderColor: marketPalette.secondaryBtnBorder,
               }}
-            />
-            {searchQuery && (
-              <span
-                id="store-search-scope"
-                className="absolute left-9 top-1/2 -translate-y-1/2 text-[10px] font-bold text-[#0E7C5B] whitespace-nowrap"
-              >
-                {activeStoreId
-                  ? `${displayedProducts.length} نتيجة`
-                  : `${filteredStores.length} متجر`}
-              </span>
-            )}
-            {!searchQuery && (
-              <span
-                id="store-search-scope"
-                className="sr-only"
-              >
-                البحث يشمل أسماء المنتجات والمتاجر والفئات والوصف
-              </span>
-            )}
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="مسح نص البحث"
-                className="absolute left-2 top-1/2 -translate-y-1/2 opacity-75 hover:opacity-100 cursor-pointer"
-                style={{ color: marketPalette.heroSubtext }}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+            >
+              <option value="all" className="text-[#121619] bg-white">كل المحافظات</option>
+              {governorates.map((g) => (
+                <option key={g.id} value={g.name} className="text-[#121619] bg-white">{g.name}</option>
+              ))}
+            </select>
           </div>
-
-          <div className="basis-full lg:basis-auto flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
-            <div className="shrink-0 flex items-center gap-1.5 flex-1 sm:flex-none min-w-[135px]">
-              <label htmlFor="storefront-top-gov" className="sr-only">
-                تصفية حسب المحافظة
-              </label>
-              <select
-                id="storefront-top-gov"
-                data-testid="storefront-top-gov-select"
-                aria-label="تصفية حسب المحافظة"
-                value={selectedGov}
-                onChange={(e) => setSelectedGov(e.target.value)}
-                className="h-9 flex-1 sm:flex-none sm:w-auto max-w-[140px] px-2.5 text-xs font-bold rounded-lg border cursor-pointer"
-                style={{
-                  backgroundColor: marketPalette.secondaryBtnBg,
-                  color: marketPalette.heroText,
-                  borderColor: marketPalette.secondaryBtnBorder,
-                }}
-              >
-                <option value="all" className="text-[#121619] bg-white">كل المحافظات</option>
-                {governorates.map((g) => (
-                  <option key={g.id} value={g.name} className="text-[#121619] bg-white">
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                data-testid="storefront-top-nearby-btn"
-                onClick={handleLocateNearbyRegion}
-                disabled={nearbyBusy}
-                aria-label="تحديد الأقرب مني"
-                title="تحديد منطقتي الحالية وفرز الأقرب"
-                className="h-9 px-2.5 rounded-lg border inline-flex items-center gap-1 text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-60"
-                style={{
-                  backgroundColor: marketPalette.secondaryBtnBg,
-                  color: marketPalette.heroText,
-                  borderColor: marketPalette.secondaryBtnBorder,
-                }}
-              >
-                <LocateFixed className={`w-3.5 h-3.5 ${nearbyBusy ? 'animate-spin' : ''}`} />
-                <span className="hidden sm:inline">الأقرب</span>
-              </button>
-            </div>
-
-            <div className="shrink-0 flex-1 sm:flex-none min-w-[115px]">
-              <label htmlFor="product-sort" className="sr-only">
-                ترتيب نتائج المنتجات
-              </label>
-              <select
-                id="product-sort"
-                aria-label="ترتيب نتائج المنتجات"
-                value={productSortMode}
-                onChange={(e) => {
-                  const next = e.target.value as 'default' | 'priceAsc' | 'priceDesc' | 'inStock' | 'nearest';
-                  setProductSortMode(next);
-                  if (next === 'nearest' && !userGeoPoint) {
-                    void handleLocateNearbyRegion();
-                  }
-                }}
-                className="h-9 w-full sm:w-auto px-2.5 text-xs font-bold rounded-lg border cursor-pointer"
-                style={{
-                  backgroundColor: marketPalette.secondaryBtnBg,
-                  color: marketPalette.heroText,
-                  borderColor: marketPalette.secondaryBtnBorder,
-                }}
-              >
-                <option value="default" className="text-[#121619] bg-white">ترتيب افتراضي</option>
-                <option value="nearest" className="text-[#121619] bg-white">الأقرب لموقعي</option>
-                <option value="priceAsc" className="text-[#121619] bg-white">السعر: الأقل أولاً</option>
-                <option value="priceDesc" className="text-[#121619] bg-white">السعر: الأعلى أولاً</option>
-                <option value="inStock" className="text-[#121619] bg-white">المتوفر أولاً</option>
-              </select>
-            </div>
-
-            <div className="shrink-0">
-              <label htmlFor="currency-switcher" className="sr-only">
-                اختيار العملة
-              </label>
-              <div className="relative flex items-center">
-                <Coins
-                  className="w-3.5 h-3.5 absolute right-2.5 pointer-events-none opacity-80"
-                  style={{ color: marketPalette.heroSubtext }}
-                />
-                <select
-                  id="currency-switcher"
-                  data-testid="currency-switcher"
-                  aria-label="تبديل العملة"
-                  value={currentCurrency}
-                  onChange={(e) =>
-                    onChangeCurrency?.(e.target.value as SupportedCurrencyCode)
-                  }
-                  className="h-9 pr-7 pl-2 text-xs font-bold rounded-lg border cursor-pointer"
-                  style={{
-                    backgroundColor: marketPalette.secondaryBtnBg,
-                    color: marketPalette.heroText,
-                    borderColor: marketPalette.secondaryBtnBorder,
-                  }}
-                >
-                  {enabledCurrencies.map((code) => (
-                    <option
-                      key={code}
-                      value={code}
-                      className="text-[#121619] bg-white"
-                    >
-                      {CURRENCY_META[code]?.shortAr || code} ({code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
+        }
+        desktopExtraControls={
+          <div className="flex items-center gap-1 shrink-0">
+            <select
+              aria-label="ترتيب المنتجات"
+              value={productSortMode}
+              onChange={(e) => setProductSortMode(e.target.value as any)}
+              className="h-8 px-2 text-[11px] font-semibold rounded-lg border cursor-pointer max-w-[115px]"
+              style={{
+                backgroundColor: marketPalette.secondaryBtnBg,
+                color: marketPalette.heroText,
+                borderColor: marketPalette.secondaryBtnBorder,
+              }}
+            >
+              <option value="default" className="text-[#121619] bg-white">ترتيب افتراضي</option>
+              <option value="nearest" className="text-[#121619] bg-white">الأقرب</option>
+              <option value="priceAsc" className="text-[#121619] bg-white">السعر الأقل</option>
+              <option value="priceDesc" className="text-[#121619] bg-white">السعر الأعلى</option>
+              <option value="inStock" className="text-[#121619] bg-white">المتوفر</option>
+            </select>
+            <select
+              aria-label="العملة"
+              value={currentCurrency}
+              onChange={(e) => onChangeCurrency?.(e.target.value as any)}
+              className="h-8 px-1.5 text-[11px] font-semibold rounded-lg border cursor-pointer max-w-[75px]"
+              style={{
+                backgroundColor: marketPalette.secondaryBtnBg,
+                color: marketPalette.heroText,
+                borderColor: marketPalette.secondaryBtnBorder,
+              }}
+            >
+              {enabledCurrencies.map((code) => (
+                <option key={code} value={code} className="text-[#121619] bg-white">
+                  {code}
+                </option>
+              ))}
+            </select>
+          </div>
+        }
+        trailingActions={
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              data-testid="storefront-open-nearby-map"
               onClick={openUnifiedNearbyMap}
-              className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 h-9 rounded-lg border border-[#0E7C5B]/35 bg-[#0E7C5B]/10 hover:bg-[#0E7C5B]/15 text-[#0E7C5B] text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
-              title="البحث عن المتاجر والمستشفيات والمهنيين القريبين على الخريطة"
+              className="h-8 px-2 rounded-lg border border-[#0E7C5B]/35 bg-[#0E7C5B]/10 hover:bg-[#0E7C5B]/15 text-[#0E7C5B] text-[11px] font-bold whitespace-nowrap cursor-pointer shrink-0 inline-flex items-center gap-1"
+              title="الخريطة القريبة"
             >
-              <MapPin className="w-3.5 h-3.5 shrink-0" />
-              <span className="sm:hidden">القريب</span>
-              <span className="hidden sm:inline">الخريطة والقريب</span>
+              <MapPin className="w-3 h-3" />
+              <span className="hidden sm:inline">الخريطة</span>
             </button>
-
             <button
               type="button"
-              data-testid="hidden-options-toggle"
               onClick={() => setOptionsDrawerOpen(true)}
-              aria-label="القائمة والخيارات المخفية"
-              className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 h-9 rounded-lg border text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
-              style={
-                activeStoreFilterCount > 0
-                  ? {
-                      backgroundColor: marketPalette.ctaBg,
-                      color: marketPalette.ctaText,
-                      borderColor: marketPalette.ctaBg,
-                    }
-                  : {
-                      backgroundColor: marketPalette.secondaryBtnBg,
-                      color: marketPalette.secondaryBtnText,
-                      borderColor: marketPalette.secondaryBtnBorder,
-                    }
-              }
+              aria-label="خيارات"
+              className="h-8 px-2 rounded-lg border text-[11px] font-bold whitespace-nowrap cursor-pointer shrink-0 inline-flex items-center gap-1"
+              style={{
+                backgroundColor: activeStoreFilterCount > 0 ? marketPalette.ctaBg : marketPalette.secondaryBtnBg,
+                color: activeStoreFilterCount > 0 ? marketPalette.ctaText : marketPalette.secondaryBtnText,
+                borderColor: activeStoreFilterCount > 0 ? marketPalette.ctaBg : marketPalette.secondaryBtnBorder,
+              }}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-              <span className="sm:hidden">خيارات</span>
-              <span className="hidden sm:inline">القائمة والخيارات</span>
+              <span>خيارات</span>
               {activeStoreFilterCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded bg-black/25 font-mono-num text-[11px] leading-none">
+                <span className="px-1 rounded bg-black/25 text-[10px] leading-none">
                   {activeStoreFilterCount}
                 </span>
               )}
             </button>
-
-            {hasActiveStoreFilters && (
-              <button
-                type="button"
-                data-testid="reset-active-sort"
-                onClick={handleResetStorefrontFilters}
-                aria-label="إعادة ضبط الفرز"
-                title="إعادة ضبط الفرز والفلاتر وإرجاع الترتيب الافتراضي"
-                className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer shadow-xs"
-                style={{
-                  backgroundColor: marketPalette.ctaBg,
-                  color: marketPalette.ctaText,
-                  borderColor: marketPalette.ctaBg,
-                }}
-              >
-                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                <span>إعادة ضبط الفرز</span>
-              </button>
-            )}
           </div>
-
-        </div>
+        }
+      />
 
         {sortMode !== 'default' && (
           <div className="max-w-[1520px] mx-auto px-3 sm:px-6 pt-2 flex items-center gap-2 justify-start">
@@ -2828,7 +2638,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             </button>
           </div>
         )}
-      </section>
+
 
       {/* Engagement Hub, Trust Strip & Promo Banners controlled below in section order */}
       {showHeroSection && !activeStoreId && siteContent.storefrontTrustStats?.length > 0 && (
@@ -5597,7 +5407,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             setQuickViewProduct(null);
             setCartOpen(true);
           }}
-          onShareProduct={() => void handleShareProduct(quickViewProduct)}
           isFollowed={followedProductSet.has(quickViewProduct.id)}
           onToggleFollow={
             onToggleFollowProduct && currentUser

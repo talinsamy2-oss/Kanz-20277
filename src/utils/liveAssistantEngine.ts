@@ -21,11 +21,6 @@ export type LiveConnectionState =
   | 'reconnecting'
   | 'error';
 
-export function computeLiveReconnectDelay(attempt: number): number {
-  const safeAttempt = Math.max(0, Math.min(10, Math.floor(Number(attempt) || 0)));
-  return Math.min(30_000, 1_000 * 2 ** safeAttempt);
-}
-
 export type LiveWorkflowStage =
   | 'intent'
   | 'draft_review'

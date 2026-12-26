@@ -683,20 +683,17 @@ export function registerMediaSearchRoutes(deps: MediaSearchRouteDeps): void {
       return;
     }
 
-    const [ddgImages, bingImages, openverseImages] = await Promise.all([
+    const [ddgImages, bingImages] = await Promise.all([
       searchDuckDuckGoImages(query, query),
       searchBingImagesAsync(query, query),
-      searchOpenverseImages(query, query),
     ]);
 
     const seenUrls = new Set<string>();
     const merged: MediaSearchImageResult[] = [];
     for (const img of [
       ...bingImages.filter((i) => i.isDirectImage),
-      ...openverseImages.filter((i) => i.isDirectImage),
       ...ddgImages.filter((i) => i.isDirectImage),
       ...bingImages.filter((i) => !i.isDirectImage),
-      ...openverseImages.filter((i) => !i.isDirectImage),
       ...ddgImages.filter((i) => !i.isDirectImage),
     ]) {
       if (seenUrls.has(img.imageUrl)) continue;
@@ -707,21 +704,21 @@ export function registerMediaSearchRoutes(deps: MediaSearchRouteDeps): void {
 
     let extraSources: MediaSearchSourceLink[] = [];
     let provider: MediaSearchResponse['provider'] =
-      bingImages.length > 0 && openverseImages.length > 0
+      bingImages.length > 0 && ddgImages.length > 0
         ? 'hybrid'
         : bingImages.length > 0
           ? 'bing_web'
-          : openverseImages.length > 0
-            ? 'openverse'
-            : ddgImages.length > 0
-              ? 'duckduckgo'
-              : 'openverse';
+          : 'duckduckgo';
 
     if (merged.length === 0) {
-      const geminiResult = ai
-        ? await searchWithGeminiGrounding(ai, 'image', query, query).catch(() => null)
-        : null;
-      for (const img of geminiResult?.images ?? []) {
+      const [openverseImages, geminiResult] = await Promise.all([
+        searchOpenverseImages(query, query),
+        ai ? searchWithGeminiGrounding(ai, 'image', query, query).catch(() => null) : Promise.resolve(null),
+      ]);
+      for (const img of [
+        ...(geminiResult?.images ?? []),
+        ...openverseImages,
+      ]) {
         if (seenUrls.has(img.imageUrl)) continue;
         seenUrls.add(img.imageUrl);
         merged.push(img);

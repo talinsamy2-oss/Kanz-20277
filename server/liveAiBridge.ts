@@ -957,7 +957,7 @@ export async function executeLiveAction(
       matchAllDomains: true,
       communitySnapshot: snapshot,
     });
-    if ((sovRes.confidencePercent ?? 0) >= 40 && sovRes.reply) {
+    if ((sovRes.confidencePercent ?? 0) >= 50 && sovRes.reply) {
       return {
         ok: true,
         reply: sovRes.reply,

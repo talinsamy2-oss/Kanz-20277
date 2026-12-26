@@ -18,7 +18,6 @@ import {
   PackageCheck,
   Plus,
   Ruler,
-  Share2,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
@@ -62,7 +61,6 @@ export interface ProductDetailModalProps {
   onIncrementCart?: (variant?: ProductVariant) => void;
   onDecrementCart?: (variant?: ProductVariant) => void;
   onCheckoutWithProduct?: (variant?: ProductVariant) => void;
-  onShareProduct?: () => void;
   isFollowed?: boolean;
   onToggleFollow?: () => void;
   reviewStats?: { averageRating: number; totalCount: number };
@@ -93,7 +91,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   onIncrementCart,
   onDecrementCart,
   onCheckoutWithProduct,
-  onShareProduct,
   isFollowed = false,
   onToggleFollow,
   reviewStats,
@@ -991,18 +988,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               >
                 <Bell className={`w-3.5 h-3.5 ${isFollowed ? 'fill-white' : ''}`} />
                 <span>{isFollowed ? 'تتابع ✓' : 'تنبيه الجديد'}</span>
-              </button>
-            )}
-
-            {onShareProduct && (
-              <button
-                type="button"
-                onClick={onShareProduct}
-                aria-label={`مشاركة رابط ${product.title}`}
-                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[42px] text-xs font-bold rounded-xl border border-[#D1CEC5] dark:border-stone-700 bg-white dark:bg-stone-800 hover:bg-[#E2DFD7] text-[#121619] dark:text-stone-200 whitespace-nowrap cursor-pointer"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                <span>مشاركة</span>
               </button>
             )}
 

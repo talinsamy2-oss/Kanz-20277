@@ -1,5 +1,5 @@
 export const DEFAULT_VSCODROID_REPO =
-  'https://github.com/talinsamy2-oss/Kanz-20277.git';
+  'https://github.com/talinsamy2-oss/Kanz-202.git';
 export const DEFAULT_VSCODROID_BRANCH = 'main';
 
 export interface ParsedGitHubRepo {

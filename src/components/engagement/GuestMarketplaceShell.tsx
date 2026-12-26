@@ -14,7 +14,6 @@ import {
   LogIn,
   MapPin,
   Mic,
-  MicOff,
   Percent,
   Plus,
   RotateCcw,
@@ -28,7 +27,6 @@ import {
   X,
 } from 'lucide-react';
 import type {
-  BusinessOffer,
   CommissionConfig,
   HarajListing,
   PlatformCategory,
@@ -127,39 +125,17 @@ interface PublicCatalogPayload {
   categories?: PlatformCategory[];
   stores?: StoreVendor[];
   products?: ProductItem[];
-  publishedOffers?: BusinessOffer[];
   harajListings?: HarajListing[];
   realEstateAds?: RealEstateAd[];
   governorates?: YemenGovernorate[];
   config?: CommissionConfig;
 }
 
-interface GuestSpeechRecognition {
-  lang: string;
-  interimResults: boolean;
-  maxAlternatives: number;
-  onresult: ((event: { resultIndex: number; results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
-  onerror: ((event: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
-interface GuestSpeechRecognitionWindow extends Window {
-  SpeechRecognition?: new () => GuestSpeechRecognition;
-  webkitSpeechRecognition?: new () => GuestSpeechRecognition;
-}
-
 interface GuestMarketplaceShellProps {
   governorates: YemenGovernorate[];
   config: CommissionConfig;
   mapsApiKey?: string;
-  onAuthSuccess: (
-    user: PlatformUser,
-    updatedConfig?: CommissionConfig,
-    token?: string,
-    pendingAction?: PendingGuestAction | null
-  ) => void;
+  onAuthSuccess: (user: PlatformUser, updatedConfig?: CommissionConfig, token?: string) => void;
   AuthGatewayComponent: React.ComponentType<{
     governorates: YemenGovernorate[];
     config: CommissionConfig;
@@ -185,40 +161,24 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
   const [catalog, setCatalog] = useState<PublicCatalogPayload>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [initialGuestRoute] = useState(() => {
-    const params = typeof window === 'undefined'
-      ? new URLSearchParams()
-      : new URLSearchParams(window.location.search);
-    const sectionParam = params.get('section');
-    const hasEntityLink = Boolean(params.get('store') || params.get('product'));
-    const section = hasEntityLink
-      ? 'storefront'
-      : sectionParam === 'haraj' || sectionParam === 'real_estate' ||
-          sectionParam === 'healthcare' || sectionParam === 'jobs'
-        ? sectionParam
-        : 'storefront';
-    return {
-      section: section as 'storefront' | 'haraj' | 'real_estate' | 'healthcare' | 'jobs',
-      storeId: params.get('store'),
-      productId: params.get('product'),
-    };
+  const [section, setSection] = useState<'storefront' | 'haraj' | 'real_estate' | 'healthcare' | 'jobs'>(() => {
+    if (typeof window === 'undefined') return 'storefront';
+    const q = new URLSearchParams(window.location.search).get('section');
+    if (q === 'haraj' || q === 'real_estate' || q === 'healthcare' || q === 'jobs') {
+      return q;
+    }
+    return 'storefront';
   });
-  const [section, setSection] = useState(initialGuestRoute.section);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGov, setSelectedGov] = useState<string>('all');
   const [sortBy, setSortBy] = useState<string>('default');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [selectedSubCategoryId, setSelectedSubCategoryId] = useState<string>('all');
-  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(initialGuestRoute.storeId);
+  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
   const [gridColumns, setGridColumns] = useState<2 | 3 | 4>(() => getPreferredGridColumns(4));
   const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(null);
   const [authSheetOpen, setAuthSheetOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<PendingGuestAction | null>(null);
-  const [voiceSearchActive, setVoiceSearchActive] = useState(false);
-  const voiceRecognitionRef = useRef<GuestSpeechRecognition | null>(null);
-  const loadedCatalogSectionsRef = useRef(new Set<string>());
-  const inFlightCatalogSectionsRef = useRef(new Set<string>());
-  const appliedInitialGuestRouteRef = useRef(false);
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const [carouselPaused, setCarouselPaused] = useState(false);
   const [nearbyMapOpen, setNearbyMapOpen] = useState(false);
@@ -235,15 +195,6 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
     setSection(next);
     setSortBy((prev) => (prev === 'nearest' ? 'nearest' : 'default'));
     if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      url.searchParams.set('section', next);
-      if (next !== 'storefront') {
-        url.searchParams.delete('store');
-        url.searchParams.delete('product');
-        setSelectedStoreId(null);
-        setSelectedProduct(null);
-      }
-      window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
@@ -340,98 +291,43 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
     }
   };
 
-  const fetchCatalog = async (
-    hasCachedSnapshot = false,
-    requestedSection: 'storefront' | 'haraj' | 'real_estate' = 'storefront'
-  ) => {
+  const fetchCatalog = async (hasCachedSnapshot = false) => {
     if (!hasCachedSnapshot) {
       setLoading(true);
     }
     setError(null);
-    inFlightCatalogSectionsRef.current.add(requestedSection);
     try {
-      const connection = (navigator as Navigator & {
-        connection?: { saveData?: boolean; effectiveType?: string };
-      }).connection;
-      const useLiteCatalog = Boolean(
-        connection?.saveData ||
-        connection?.effectiveType === 'slow-2g' ||
-        connection?.effectiveType === '2g'
-      );
-      const params = new URLSearchParams({ sections: requestedSection });
-      if (useLiteCatalog) params.set('lite', '1');
-      const res = await fetch(`/api/public/catalog?${params.toString()}`);
+      const res = await fetch('/api/public/catalog?sections=all');
       if (!res.ok) throw new Error('تعذر تحميل الكتالوج العام');
       const data = (await res.json()) as PublicCatalogPayload;
-      setCatalog((prev) => ({
-        ...prev,
-        ...data,
-        categories: data.categories || prev.categories,
-        governorates: data.governorates || prev.governorates,
-        config: data.config || prev.config,
-        stores: requestedSection === 'storefront' ? data.stores || [] : prev.stores || [],
-        products: requestedSection === 'storefront' ? data.products || [] : prev.products || [],
-        publishedOffers: requestedSection === 'storefront'
-          ? data.publishedOffers || []
-          : prev.publishedOffers || [],
-        harajListings: requestedSection === 'haraj'
-          ? data.harajListings || []
-          : prev.harajListings || [],
-        realEstateAds: requestedSection === 'real_estate'
-          ? data.realEstateAds || []
-          : prev.realEstateAds || [],
-      }));
-      loadedCatalogSectionsRef.current.add(requestedSection);
-      if (requestedSection === 'storefront') {
-        void writeLocalSnapshot(LOCAL_SNAPSHOT_KEYS.publicCatalog, data, 15 * 60 * 1000);
-      }
+      setCatalog(data);
+      void writeLocalSnapshot(LOCAL_SNAPSHOT_KEYS.publicCatalog, data, 15 * 60 * 1000);
     } catch {
       if (!hasCachedSnapshot) {
         setError('تعذر الاتصال بالسوق حالياً. تحقق من الاتصال وأعد المحاولة.');
       }
     } finally {
-      inFlightCatalogSectionsRef.current.delete(requestedSection);
-      if (inFlightCatalogSectionsRef.current.size === 0) setLoading(false);
+      setLoading(false);
     }
   };
 
   useEffect(() => {
     let active = true;
-    const initialCatalogSection = section === 'storefront' || section === 'haraj' || section === 'real_estate'
-      ? section
-      : null;
-    if (initialCatalogSection === 'storefront') {
-      inFlightCatalogSectionsRef.current.add('storefront');
-      void (async () => {
-        const cached = await readLocalSnapshot<PublicCatalogPayload>(LOCAL_SNAPSHOT_KEYS.publicCatalog);
-        if (active && cached?.data) {
-          setCatalog(cached.data);
-          loadedCatalogSectionsRef.current.add('storefront');
-          setLoading(false);
-        }
-        if (active) void fetchCatalog(Boolean(cached?.data), 'storefront');
-      })();
-    } else if (initialCatalogSection) {
-      void fetchCatalog(false, initialCatalogSection);
-    } else {
-      setLoading(false);
-    }
+    void (async () => {
+      const cached = await readLocalSnapshot<PublicCatalogPayload>(LOCAL_SNAPSHOT_KEYS.publicCatalog);
+      if (active && cached?.data) {
+        setCatalog(cached.data);
+        setLoading(false);
+        void fetchCatalog(true);
+      } else {
+        void fetchCatalog(false);
+      }
+    })();
     trackEngagementEvent('guest_visit', { categoryId: 'entry' });
     return () => {
       active = false;
     };
   }, []);
-
-  useEffect(() => {
-    if (section !== 'storefront' && section !== 'haraj' && section !== 'real_estate') return;
-    if (
-      loadedCatalogSectionsRef.current.has(section) ||
-      inFlightCatalogSectionsRef.current.has(section)
-    ) {
-      return;
-    }
-    void fetchCatalog(false, section);
-  }, [section]);
 
   const categories = useMemo(
     () => getMainCategories(catalog.categories || []),
@@ -541,46 +437,6 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
   }, [resolvedGovernorates]);
 
   const storeById = useMemo(() => new Map(stores.map((s) => [s.id, s])), [stores]);
-
-  useEffect(() => {
-    if (appliedInitialGuestRouteRef.current) return;
-    if (initialGuestRoute.productId) {
-      const product = products.find((item) => item.id === initialGuestRoute.productId);
-      if (!product) return;
-      appliedInitialGuestRouteRef.current = true;
-      setSection('storefront');
-      setSelectedStoreId(product.storeId);
-      setSelectedProduct(product);
-      return;
-    }
-    if (initialGuestRoute.storeId) {
-      if (!storeById.has(initialGuestRoute.storeId)) return;
-      appliedInitialGuestRouteRef.current = true;
-      setSection('storefront');
-      setSelectedStoreId(initialGuestRoute.storeId);
-      return;
-    }
-    appliedInitialGuestRouteRef.current = true;
-  }, [initialGuestRoute, products, storeById]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const url = new URL(window.location.href);
-    if (selectedStoreId) url.searchParams.set('store', selectedStoreId);
-    else url.searchParams.delete('store');
-    if (selectedProduct) {
-      url.searchParams.set('section', 'storefront');
-      url.searchParams.set('store', selectedProduct.storeId);
-      url.searchParams.set('product', selectedProduct.id);
-      trackEngagementEvent('product_view', {
-        productId: selectedProduct.id,
-        storeId: selectedProduct.storeId,
-      });
-    } else {
-      url.searchParams.delete('product');
-    }
-    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
-  }, [selectedProduct, selectedStoreId]);
 
   const filteredStores = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -744,13 +600,9 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
     return [...storeItems, ...facItems];
   }, [stores, nearbyFacilities]);
 
-  const openAuthPrompt = (
-    kind?: ProtectedActionKind,
-    labelAr?: string,
-    details?: Pick<PendingGuestAction, 'entityType' | 'entityId' | 'payload'>
-  ) => {
+  const openAuthPrompt = (kind?: ProtectedActionKind, labelAr?: string) => {
     if (kind) {
-      setPendingAction({ kind, labelAr: labelAr || 'تسجيل الدخول للمتابعة', section, ...details });
+      setPendingAction({ kind, labelAr: labelAr || 'تسجيل الدخول للمتابعة', section });
     } else {
       setPendingAction(null);
     }
@@ -769,82 +621,6 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
           : filteredRealEstate.length;
     trackEngagementEvent('search_submit', { searchQuery: q, resultCount: count, categoryId: section });
   };
-
-  const shareGuestProduct = async (product: ProductItem) => {
-    const url = new URL(window.location.href);
-    url.searchParams.set('section', 'storefront');
-    url.searchParams.set('store', product.storeId);
-    url.searchParams.set('product', product.id);
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: `${product.title} | كنز اليمن`, url: url.toString() });
-      } else if (navigator.clipboard) {
-        await navigator.clipboard.writeText(url.toString());
-        notifySystem('تم نسخ رابط المنتج للمشاركة.', 'success');
-      } else {
-        notifySystem(`رابط المنتج: ${url.toString()}`, 'info');
-      }
-    } catch {
-      notifySystem(`رابط المنتج: ${url.toString()}`, 'info');
-    }
-  };
-
-  const toggleVoiceSearch = () => {
-    const currentRecognition = voiceRecognitionRef.current;
-    if (currentRecognition) {
-      currentRecognition.stop();
-      return;
-    }
-
-    const speechWindow = window as GuestSpeechRecognitionWindow;
-    const SpeechRecognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      notifySystem('الإملاء الصوتي غير مدعوم في هذا المتصفح. يمكنك كتابة البحث.', 'info');
-      return;
-    }
-
-    const recognition = new SpeechRecognition();
-    recognition.lang = 'ar-YE';
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-    recognition.onresult = (event) => {
-      const transcript = event.results[event.resultIndex]?.[0]?.transcript?.trim();
-      if (transcript) {
-        setSearchQuery(transcript);
-        trackEngagementEvent('search_submit', {
-          searchQuery: transcript,
-          categoryId: section,
-        });
-      }
-    };
-    recognition.onerror = (event) => {
-      const message = event.error === 'not-allowed'
-        ? 'لم يُسمح باستخدام الميكروفون. تحقق من صلاحيات المتصفح.'
-        : 'تعذر التعرف على الصوت. حاول مرة أخرى أو اكتب البحث.';
-      notifySystem(message, 'info');
-    };
-    recognition.onend = () => {
-      if (voiceRecognitionRef.current === recognition) {
-        voiceRecognitionRef.current = null;
-        setVoiceSearchActive(false);
-      }
-    };
-
-    voiceRecognitionRef.current = recognition;
-    setVoiceSearchActive(true);
-    try {
-      recognition.start();
-    } catch {
-      voiceRecognitionRef.current = null;
-      setVoiceSearchActive(false);
-      notifySystem('تعذر بدء الميكروفون. حاول مرة أخرى.', 'info');
-    }
-  };
-
-  useEffect(() => () => {
-    voiceRecognitionRef.current?.stop();
-    voiceRecognitionRef.current = null;
-  }, []);
 
   const heroSlides = useMemo<LuxuryHeroSlide[]>(() => {
     const scrollToCatalog = () => {
@@ -1115,7 +891,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                           : 'ابحث عن وظيفة أو جهة...'
                 }
                 aria-label="بحث في السوق"
-                className="kanz-light-input w-full min-h-[42px] sm:min-h-[44px] rounded-xl bg-transparent pr-8 sm:pr-9 pl-[64px] sm:pl-[78px] text-xs sm:text-sm text-[#1C1917] placeholder:text-[#8C8478] focus:outline-none truncate"
+                className="kanz-light-input w-full min-h-[42px] sm:min-h-[44px] rounded-xl bg-transparent pr-8 sm:pr-9 pl-[34px] sm:pl-[78px] text-xs sm:text-sm text-[#1C1917] placeholder:text-[#8C8478] focus:outline-none truncate"
               />
               <div className="absolute left-1 sm:left-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
                 {searchQuery && (
@@ -1152,13 +928,19 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={toggleVoiceSearch}
-                  aria-label={voiceSearchActive ? 'إيقاف البحث الصوتي' : 'البحث بالصوت'}
-                  aria-pressed={voiceSearchActive}
-                  title={voiceSearchActive ? 'إيقاف البحث الصوتي' : 'البحث بالصوت'}
-                  className={`inline-flex w-7 h-7 sm:w-8 sm:h-8 rounded-lg items-center justify-center shrink-0 cursor-pointer ${voiceSearchActive ? 'text-red-600 bg-red-50' : 'text-[#575046] hover:text-[#C8A24D] hover:bg-stone-100'}`}
+                  onClick={() =>
+                    openAuthPrompt(
+                      'save_search',
+                      searchQuery.trim()
+                        ? `حفظ البحث "${searchQuery.trim()}" وتفعيل التنبيهات`
+                        : 'تسجيل الدخول لتفعيل البحث الصوتي الذكي وحفظ التنبيهات'
+                    )
+                  }
+                  aria-label="بحث صوتي وحفظ التنبيه"
+                  title="بحث صوتي وحفظ التنبيه"
+                  className="hidden sm:inline-flex w-8 h-8 rounded-lg items-center justify-center text-[#575046] hover:text-[#C8A24D] hover:bg-stone-100 cursor-pointer"
                 >
-                  {voiceSearchActive ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                  <Mic className="w-4 h-4" />
                 </button>
               </div>
             </div>
@@ -1313,13 +1095,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             <span className="text-sm font-medium text-rose-800 dark:text-rose-200">{error}</span>
             <button
               type="button"
-              onClick={() => {
-                if (section === 'haraj' || section === 'real_estate') {
-                  void fetchCatalog(false, section);
-                } else if (section === 'storefront') {
-                  void fetchCatalog(false, 'storefront');
-                }
-              }}
+              onClick={() => void fetchCatalog()}
               className="min-h-[40px] px-4 rounded-xl bg-rose-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
             >
               إعادة المحاولة
@@ -1453,7 +1229,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                 </span>
               </button>
 
-              {categories.map((cat, index) => {
+              {categories.map((cat) => {
                 const active = selectedCategoryId === cat.id;
                 const formattedName = formatCategoryLabel(cat.name);
                 const liveImg =
@@ -1488,7 +1264,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                         alt=""
                         referrerPolicy="no-referrer"
                         className="w-full h-full rounded-full object-cover group-hover:scale-[1.05] transition-transform duration-300"
-                        loading={index < 2 ? 'eager' : 'lazy'}
+                        loading="eager"
                         onError={(e) => {
                           const target = e.currentTarget;
                           if (!target.dataset.fbApplied) {
@@ -2171,21 +1947,12 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
           }}
           onCheckoutWithProduct={(variant) => {
             const p = selectedProduct;
-            trackEngagementEvent('checkout_open', {
-              productId: p.id,
-              storeId: p.storeId,
-            });
+            setSelectedProduct(null);
             openAuthPrompt(
               'checkout',
-              variant ? `إتمام طلب "${p.title}" (${variant.label})` : `إتمام طلب "${p.title}"`,
-              {
-                entityType: 'product',
-                entityId: p.id,
-                payload: { storeId: p.storeId, variantId: variant?.id },
-              }
+              variant ? `إتمام طلب "${p.title}" (${variant.label})` : `إتمام طلب "${p.title}"`
             );
           }}
-          onShareProduct={() => void shareGuestProduct(selectedProduct)}
           onClose={() => setSelectedProduct(null)}
         />
       )}
@@ -2200,7 +1967,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
         onClose={() => setAuthSheetOpen(false)}
         onAuthSuccess={(user, updatedConfig, token) => {
           setAuthSheetOpen(false);
-            onAuthSuccess(user, updatedConfig, token, pendingAction);
+          onAuthSuccess(user, updatedConfig, token);
         }}
         AuthGatewayComponent={AuthGatewayComponent}
       />

@@ -66,7 +66,7 @@ test('VsCodroid pure helpers: GitHub URL allowlist, branch sanitization, path co
   assert.equal(detectSensitiveSyncText('export const title = "كنز اليمن";'), null);
 
   const cmd = buildVsCodroidQuickCommand(DEFAULT_VSCODROID_REPO, 'main');
-  assert.ok(cmd.includes('https://github.com/talinsamy2-oss/Kanz-20277.git'));
+  assert.ok(cmd.includes('https://github.com/talinsamy2-oss/Kanz-202.git'));
   assert.ok(cmd.includes('git push -u origin main'));
 
   const script = buildVsCodroidShellScript({
@@ -75,7 +75,7 @@ test('VsCodroid pure helpers: GitHub URL allowlist, branch sanitization, path co
     webhookUrl: 'https://kanz.example.com/api/vscodroid/webhook',
   });
   assert.ok(script.startsWith('#!/usr/bin/env bash'));
-  assert.ok(script.includes('REMOTE_URL="https://github.com/talinsamy2-oss/Kanz-20277.git"'));
+  assert.ok(script.includes('REMOTE_URL="https://github.com/talinsamy2-oss/Kanz-202.git"'));
   assert.ok(script.includes('https://kanz.example.com/api/vscodroid/webhook'));
 });
 
@@ -233,7 +233,7 @@ test('VsCodroid routes enforce Admin RBAC, SSRF rejection, script download, and 
     (scriptRes.headers.get('content-disposition') || '').includes('vscodroid-sync-kanz.sh')
   );
   const scriptText = await scriptRes.text();
-  assert.ok(scriptText.includes('https://github.com/talinsamy2-oss/Kanz-20277.git'));
+  assert.ok(scriptText.includes('https://github.com/talinsamy2-oss/Kanz-202.git'));
 
   // Webhook fails closed (503) when secret is unset
   const webhookNoSecret = await fetch(`${baseUrl}/api/vscodroid/webhook`, {

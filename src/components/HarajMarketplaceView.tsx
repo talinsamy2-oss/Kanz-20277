@@ -882,7 +882,7 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
               aria-label="تصفية حسب المحافظة"
               value={govFilter}
               onChange={(e) => setGovFilter(e.target.value)}
-              className="h-9 px-2 sm:px-2.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(255,255,255,0.12)] text-white border border-[rgba(253,230,138,0.30)] cursor-pointer max-w-[115px] sm:max-w-[160px]"
+              className="h-8 px-2 sm:px-2.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(255,255,255,0.12)] text-white border border-[rgba(253,230,138,0.30)] cursor-pointer max-w-[120px] sm:max-w-[150px]"
             >
               <option value="all" className="text-[#121619] bg-white">
                 كل المحافظات
@@ -893,18 +893,6 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              onClick={handleNearbyFilter}
-              disabled={nearbyBusy}
-              aria-label="تحديد الأقرب مني"
-              title="تحديد منطقتي الحالية وفرز الأقرب"
-              data-testid="haraj-top-nearby-btn"
-              className="h-9 px-2.5 rounded-lg bg-[rgba(255,255,255,0.12)] hover:bg-[rgba(255,255,255,0.2)] text-amber-200 border border-[rgba(253,230,138,0.35)] inline-flex items-center gap-1 text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-60"
-            >
-              <Navigation className={`w-3.5 h-3.5 ${nearbyBusy ? 'animate-pulse' : ''}`} />
-              <span className="hidden sm:inline">الأقرب</span>
-            </button>
           </div>
         }
         desktopExtraControls={

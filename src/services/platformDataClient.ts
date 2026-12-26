@@ -22,25 +22,6 @@ export type ClientStateScope =
 const STATIC_GEO_CACHE_KEY = 'kanz_static_geo_v1';
 const BOOTSTRAP_CACHE_PREFIX = 'kanz_boot_cache_v1_';
 
-export function normalizeGovernorateRecords(
-  records: YemenGovernorate[]
-): YemenGovernorate[] {
-  const unique = new Map<string, YemenGovernorate>();
-  for (const record of records || []) {
-    const key = String(record.id || record.code || record.name || '').trim();
-    if (!key) continue;
-    const existing = unique.get(key);
-    unique.set(key, {
-      ...existing,
-      ...record,
-      districts: Array.from(
-        new Set([...(existing?.districts || []), ...(record.districts || [])])
-      ),
-    });
-  }
-  return Array.from(unique.values());
-}
-
 export function resolveScopesForUiView(
   uiSection: AppSection,
   easyMode: boolean
@@ -115,10 +96,7 @@ export function readCachedStaticGeo(): {
       Array.isArray(parsed.governorates) &&
       parsed.governorates.length > 0
     ) {
-      return {
-        ...parsed,
-        governorates: normalizeGovernorateRecords(parsed.governorates),
-      };
+      return parsed;
     }
   } catch {
     // ignore corrupted cache
@@ -136,7 +114,7 @@ export function writeCachedStaticGeo(payload: {
     window.localStorage.setItem(
       STATIC_GEO_CACHE_KEY,
       JSON.stringify({
-        governorates: normalizeGovernorateRecords(payload.governorates),
+        governorates: payload.governorates,
         categories: payload.categories,
         savedAt: Date.now(),
       })
@@ -328,10 +306,7 @@ export function mergeScopedPlatformState<T extends Record<string, any>>(
       ? preserveRef(prev.config, incoming.config)
       : prev.config,
     governorates: Array.isArray(incoming.governorates)
-      ? preserveRef(
-          prev.governorates,
-          normalizeGovernorateRecords(incoming.governorates)
-        )
+      ? preserveRef(prev.governorates, incoming.governorates)
       : prev.governorates,
   };
 }

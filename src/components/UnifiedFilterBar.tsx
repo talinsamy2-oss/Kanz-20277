@@ -104,11 +104,11 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
         borderColor: marketPalette.borderColor,
       }}
     >
-      <div className="max-w-[1320px] mx-auto px-3 sm:px-6 space-y-2">
-        {/* Row 1: Search, Governorate / Primary dropdown, Quick toggles, Sort button, Count, Reset & Actions */}
-        <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 sm:gap-2">
+      <div className="max-w-[1400px] mx-auto px-2 sm:px-4 space-y-1.5">
+        {/* Single Row: Search, Primary controls, Quick toggles, Sort button, Count, Reset & Actions */}
+        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
           {/* Search box */}
-          <div className="relative flex-1 min-w-[115px] sm:min-w-[160px]">
+          <div className="relative flex-1 min-w-[120px] sm:min-w-[180px]">
             <Search
               className="w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none opacity-75"
               style={{ color: marketPalette.heroSubtext }}
@@ -122,7 +122,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
               value={searchValue}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder={searchPlaceholder}
-              className="w-full h-9 pr-8 pl-7 text-xs sm:text-[13px] rounded-lg border focus:outline-none transition-colors"
+              className="w-full h-8 pr-7 pl-6 text-xs rounded-lg border focus:outline-none transition-colors"
               style={{
                 backgroundColor: marketPalette.secondaryBtnBg,
                 color: marketPalette.heroText,
@@ -137,7 +137,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                 className="absolute left-2 top-1/2 -translate-y-1/2 opacity-75 hover:opacity-100 cursor-pointer"
                 style={{ color: marketPalette.heroSubtext }}
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-3 h-3" />
               </button>
             )}
           </div>
@@ -149,7 +149,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
             </div>
           )}
 
-          {/* Desktop inline extra controls & quick toggles */}
+          {/* Desktop/Inline extra controls & quick toggles */}
           {(desktopExtraControls || quickToggles.length > 0) && (
             <div className="hidden lg:flex items-center gap-1.5 shrink-0">
               {desktopExtraControls}
@@ -159,7 +159,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                   type="button"
                   data-testid={toggle.testId}
                   onClick={toggle.onClick}
-                  className="h-9 px-2.5 text-[11px] font-bold rounded-lg border whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  className="h-8 px-2 text-[11px] font-bold rounded-lg border whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                   style={
                     toggle.active
                       ? {
@@ -180,13 +180,13 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
             </div>
           )}
 
-          {/* Mobile/Tablet Collapsible Drawer Trigger Button (فرز) */}
+          {/* Mobile/Tablet Collapsible Drawer Trigger Button (فرز without redundant icons) */}
           {hasCollapsibleContent && (
             <button
               type="button"
               onClick={() => setMobileFiltersOpen((v) => !v)}
               aria-expanded={mobileFiltersOpen}
-              className="lg:hidden h-9 px-2.5 inline-flex items-center gap-1 text-[11px] font-bold rounded-lg border whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              className="lg:hidden h-8 px-2.5 inline-flex items-center gap-1 text-[11px] font-bold rounded-lg border whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               style={
                 mobileFiltersOpen || activeFilterCount > 0
                   ? {
@@ -201,10 +201,9 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                     }
               }
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
               <span>فرز</span>
               {activeFilterCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded bg-black/30 font-mono-num text-[11px] leading-none">
+                <span className="px-1 py-0.2 rounded bg-black/30 font-mono-num text-[10px] leading-none">
                   {activeFilterCount}
                 </span>
               )}
@@ -215,7 +214,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
           <div className="flex items-center gap-1 shrink-0 mr-auto sm:mr-0">
             <span
               data-testid={testId ? `${testId}-count` : undefined}
-              className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border text-[11px] whitespace-nowrap"
+              className="inline-flex items-center gap-1 h-8 px-2 rounded-lg border text-[11px] whitespace-nowrap"
               style={{
                 backgroundColor: marketPalette.secondaryBtnBg,
                 color: marketPalette.heroSubtext,
@@ -237,14 +236,14 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                 onClick={onResetFilters}
                 aria-label="إعادة ضبط الفلاتر"
                 title="إعادة ضبط الفلاتر"
-                className="inline-flex items-center justify-center gap-1 h-9 px-2 rounded-lg border text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors"
+                className="inline-flex items-center justify-center gap-1 h-8 px-2 rounded-lg border text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors"
                 style={{
                   backgroundColor: marketPalette.secondaryBtnBg,
                   color: marketPalette.heroSubtext,
                   borderColor: marketPalette.secondaryBtnBorder,
                 }}
               >
-                <RotateCcw className="w-3.5 h-3.5 shrink-0 text-amber-300" />
+                <RotateCcw className="w-3 h-3 shrink-0 text-amber-300" />
                 <span className="hidden md:inline text-amber-200">ضبط</span>
               </button>
             )}

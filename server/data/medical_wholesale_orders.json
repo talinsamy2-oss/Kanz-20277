@@ -1,53 +1,5 @@
 [
   {
-    "id": "mwo-my3m4l6q-c924be",
-    "orderCode": "MED-600373",
-    "supplierUserId": "usr-med-whole",
-    "supplierName": "مستودع أدوية معتمد",
-    "buyerUserId": "usr-hosp-active",
-    "buyerName": "مستشفى معتمد",
-    "buyerRole": "hospital",
-    "buyerGovernorate": "صنعاء",
-    "buyerPhone": "774333444",
-    "items": [
-      {
-        "name": "محلول ملحي",
-        "quantity": 1,
-        "unit": "عبوة",
-        "targetPriceYer": null
-      }
-    ],
-    "totalEstimateYer": 0,
-    "supplierQuoteYer": 14000,
-    "status": "delivered",
-    "createdAt": "2026-12-25T23:19:33.698Z",
-    "updatedAt": "2026-12-25T23:19:33.742Z"
-  },
-  {
-    "id": "mwo-my1z56nh-8d7245",
-    "orderCode": "MED-794314",
-    "supplierUserId": "usr-med-whole",
-    "supplierName": "مستودع أدوية معتمد",
-    "buyerUserId": "usr-hosp-active",
-    "buyerName": "مستشفى معتمد",
-    "buyerRole": "hospital",
-    "buyerGovernorate": "صنعاء",
-    "buyerPhone": "774333444",
-    "items": [
-      {
-        "name": "محلول ملحي",
-        "quantity": 1,
-        "unit": "عبوة",
-        "targetPriceYer": null
-      }
-    ],
-    "totalEstimateYer": 0,
-    "supplierQuoteYer": 14000,
-    "status": "delivered",
-    "createdAt": "2026-12-24T19:48:24.173Z",
-    "updatedAt": "2026-12-24T19:48:24.237Z"
-  },
-  {
     "id": "mwo-my1y8i1u-b7c9c2",
     "orderCode": "MED-481352",
     "supplierUserId": "usr-med-whole",
