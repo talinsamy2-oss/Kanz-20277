@@ -1621,7 +1621,7 @@ export function registerAiRoutes({
             },
             store: false,
           } as Parameters<typeof client.interactions.create>[0],
-          { timeout: 2_800 }
+          { timeout: 7_500 }
         );
         const wavData = (
           interaction as unknown as { output_audio?: { data?: string } }
@@ -1836,6 +1836,82 @@ export function registerAiRoutes({
       res.status(502).json({
         error:
           'تعذر توليد النطق العربي من محرك الصوت حالياً، يرجى إعادة المحاولة.',
+        details: err instanceof Error ? err.message : undefined,
+      });
+    }
+  });
+
+  // Public free Arabic TTS endpoint strictly for guest visitors (does NOT consume Gemini API quota)
+  app.post('/api/ai/tts/public', async (req, res) => {
+    if (!checkRateLimit(req, res, 'ai-tts-public', 12, 60_000)) {
+      return;
+    }
+    const body = (req.body || {}) as {
+      text?: string;
+      dialect?: string;
+      speechRate?: number;
+    };
+    const rawText = sanitizeAiPromptText(body.text, 240);
+    if (rawText.length < 2) {
+      res.status(400).json({ error: 'يرجى إدخال نص عربي واضح.' });
+      return;
+    }
+    const validDialects = new Set<YemeniDialectRegion>([
+      'sanaani',
+      'adeni',
+      'taizi',
+      'hadhrami',
+      'yemeni_balanced',
+    ]);
+    const resolvedDialect: YemeniDialectRegion =
+      typeof body.dialect === 'string' &&
+      validDialects.has(body.dialect as YemeniDialectRegion)
+        ? (body.dialect as YemeniDialectRegion)
+        : 'yemeni_balanced';
+    const resolvedRate =
+      typeof body.speechRate === 'number' && Number.isFinite(body.speechRate)
+        ? Math.min(1.3, Math.max(0.75, Number(body.speechRate.toFixed(2))))
+        : 1.0;
+
+    const ttsText =
+      formatReplyForVoiceSpeech(rawText, resolvedDialect, 240) || rawText;
+    const cloudCacheKey = `cloud_pub|${ttsText}`;
+    const cachedCloud = getCachedServerTts(cloudCacheKey);
+    if (cachedCloud) {
+      res.json({
+        audioBase64: cachedCloud.clips[0],
+        clips: cachedCloud.clips,
+        mimeType: cachedCloud.mimeType,
+        engine: 'arabic_cloud_tts',
+        dialect: resolvedDialect,
+        speechRate: resolvedRate,
+        cached: true,
+      });
+      return;
+    }
+
+    try {
+      const clips = await synthesizeArabicCloudSpeech(ttsText);
+      if (clips.length === 0) {
+        res.status(400).json({ error: 'النص المطلوب نطقه غير صالح.' });
+        return;
+      }
+      setCachedServerTts(cloudCacheKey, {
+        clips,
+        mimeType: 'audio/mpeg',
+        engine: 'arabic_cloud_tts',
+      });
+      res.json({
+        audioBase64: clips[0],
+        clips,
+        mimeType: 'audio/mpeg',
+        engine: 'arabic_cloud_tts',
+        dialect: resolvedDialect,
+        speechRate: resolvedRate,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: 'تعذر تشغيل النطق الصوتي حالياً.',
         details: err instanceof Error ? err.message : undefined,
       });
     }

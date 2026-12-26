@@ -33,6 +33,7 @@ export interface ArabicSpeechRequest {
   gender?: VoiceGender; // 'male' | 'female'
   speechEngine?: VoiceSpeechEngine; // 'lahgtna_omnivoice' | 'auto_hybrid' | 'native_neural' | 'dsp_acoustic'
   preferGeminiNeural?: boolean;
+  publicFallbackOnly?: boolean;
   signal?: AbortSignal;
   onStart?: (
     engine:
@@ -316,6 +317,23 @@ function getOrCreateAudioContext(): AudioContext | null {
   return sharedAudioCtx;
 }
 
+export function unlockArabicAudioPlayback(): void {
+  try {
+    const ctx = getOrCreateAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    const silentBuffer = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = silentBuffer;
+    src.connect(ctx.destination);
+    src.start(0);
+  } catch {
+    // ignore browser audio unlock errors
+  }
+}
+
 function base64ToArrayBuffer(base64: string): ArrayBuffer {
   const clean = base64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
   const binary = window.atob(clean);
@@ -369,6 +387,15 @@ async function playAudioClipsWithDsp(params: {
   const ctx = getOrCreateAudioContext();
   if (!ctx) {
     throw new Error('Web Audio API is not supported in this browser.');
+  }
+  if (ctx.state === 'suspended') {
+    await Promise.race([
+      ctx.resume().catch(() => undefined),
+      new Promise<void>((r) => window.setTimeout(r, 350)),
+    ]);
+  }
+  if (ctx.state !== 'running') {
+    throw new Error('AudioContext is suspended; falling back to HTML audio element.');
   }
 
   let totalDuration = 0;
@@ -758,21 +785,30 @@ export async function playArabicSpeech(
   if (token) headers.Authorization = `Bearer ${token}`;
 
   try {
-    const res = await fetch(resolvedEndpoint, {
-      method: 'POST',
-      credentials: 'include',
-      headers,
-      signal: req.signal,
-      body: JSON.stringify({
-        text: cleanedText,
-        personaId: req.personaId,
-        voiceName: req.voiceName,
-        dialect: req.dialect,
-        stylePrompt: req.stylePrompt,
-        ttsModel: req.ttsModel,
-        speechRate: timbre.speechRate,
-      }),
-    });
+    const requestTts = async (endpoint: string, maxChars?: number) =>
+      fetch(endpoint, {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        signal: req.signal,
+        body: JSON.stringify({
+          text: maxChars ? cleanedText.slice(0, maxChars) : cleanedText,
+          personaId: req.personaId,
+          voiceName: req.voiceName,
+          dialect: req.dialect,
+          stylePrompt: req.stylePrompt,
+          ttsModel: req.ttsModel,
+          speechRate: timbre.speechRate,
+        }),
+      });
+
+    let res = req.publicFallbackOnly
+      ? await requestTts('/api/ai/tts/public', 240)
+      : await requestTts(resolvedEndpoint);
+
+    if (!req.publicFallbackOnly && res.status === 401) {
+      res = await requestTts('/api/ai/tts/public', 240);
+    }
 
     const data = (await res.json().catch(() => ({}))) as {
       audioBase64?: string;

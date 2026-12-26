@@ -28,6 +28,24 @@ import type {
   YemenGovernorate,
 } from '../types/platform';
 import { LiveAssistantPanel } from './LiveAssistantPanel';
+import { KanzLiveProactivePulse } from './live/KanzLiveProactivePulse';
+import {
+  KanzLiveEngagementDrawer,
+  type KanzLiveEngagementTab,
+} from './live/KanzLiveEngagementDrawer';
+import {
+  DEFAULT_PROACTIVE_CONFIG,
+  claimMissionReward,
+  getCartDraftItemCount,
+  getMissionsForRole,
+  readProactiveUserState,
+  recordMissionProgress,
+  sanitizeProactiveConfig,
+  selectBestProactivePulse,
+  writeProactiveUserState,
+  type ProactivePulseCandidate,
+  type ProactiveUserState,
+} from '../utils/kanzLiveProactiveEngine';
 import {
   YEMENI_DIALECT_LABELS,
   resolveActiveAiPersona,
@@ -44,6 +62,7 @@ import {
   getStoredVoiceSpeed,
   playArabicSpeech,
   setStoredVoiceSpeed,
+  unlockArabicAudioPlayback,
 } from '../utils/arabicSpeechPlayer';
 import type { AppSection } from './TopNavbar';
 import {
@@ -297,6 +316,11 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
 }) => {
   const [expanded, setExpanded] = useState(false);
   const [liveOpen, setLiveOpen] = useState(false);
+  const [hubOpen, setHubOpen] = useState(false);
+  const [hubTab, setHubTab] = useState<KanzLiveEngagementTab>('campaigns');
+  const [activePulse, setActivePulse] = useState<ProactivePulseCandidate | null>(null);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [proactiveNotice, setProactiveNotice] = useState<string | null>(null);
   const [dockSide, setDockSide] = useState<'left' | 'right'>('left');
   const [mood, setMood] = useState<CompanionMood>('IDLE');
   const [prompt, setPrompt] = useState('');
@@ -464,6 +488,111 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
     return null;
   }, [currentUser, roleGroup, driverWallet, orders, customerTrustScore, onNavigateSection, onInspectOrder]);
 
+  const proactiveConfig = useMemo(
+    () => sanitizeProactiveConfig(activeSettings.proactiveConfig || DEFAULT_PROACTIVE_CONFIG),
+    [activeSettings.proactiveConfig]
+  );
+
+  const [proactiveState, setProactiveState] = useState<ProactiveUserState>(() =>
+    readProactiveUserState(currentUser?.id)
+  );
+
+  useEffect(() => {
+    setProactiveState(readProactiveUserState(currentUser?.id));
+  }, [currentUser?.id]);
+
+  const updateProactiveState = (
+    updater: (prev: ProactiveUserState) => ProactiveUserState
+  ) => {
+    setProactiveState((prev) => {
+      const next = updater(prev);
+      writeProactiveUserState(next, currentUser?.id);
+      return next;
+    });
+  };
+
+  // Track section visits and role actions for daily missions
+  useEffect(() => {
+    updateProactiveState((prev) => {
+      let next = recordMissionProgress(prev, proactiveConfig, 'visit_sections', roleGroup, {
+        section: activeScreen,
+      });
+      if (
+        (roleGroup === 'merchant' && (activeScreen === 'merchant' || activeScreen === 'business')) ||
+        (roleGroup === 'driver' && (activeScreen === 'driver' || activeScreen === 'transport'))
+      ) {
+        next = recordMissionProgress(next, proactiveConfig, 'role_action', roleGroup);
+      }
+      return next;
+    });
+  }, [activeScreen, roleGroup, proactiveConfig.missions.length]);
+
+  // Calm dwell scheduler for non-intrusive smart pulse (never pops immediately at frame 0)
+  useEffect(() => {
+    if (liveOpen || expanded || hubOpen || easyMode) {
+      setActivePulse(null);
+      return;
+    }
+    if (!proactiveConfig.enabled) {
+      setActivePulse(null);
+      return;
+    }
+    const nowMs = Date.now();
+    const delayMs =
+      proactiveState.lastPulseAtMs === 0
+        ? Math.max(4, proactiveConfig.initialDelaySeconds) * 1000
+        : Math.max(
+            6_000,
+            proactiveConfig.cooldownSeconds * 1000 - (nowMs - proactiveState.lastPulseAtMs)
+          );
+
+    const timer = window.setTimeout(() => {
+      const cartCount = getCartDraftItemCount(currentUser?.id);
+      const nextPulse = selectBestProactivePulse({
+        config: proactiveConfig,
+        userState: proactiveState,
+        roleGroup,
+        activeScreen,
+        governorate: currentUser?.governorate || undefined,
+        cartItemCount: cartCount,
+        driverCashCustody: driverWallet?.currentCashCustody,
+        driverCreditLimit: driverWallet?.creditLimit || 50000,
+        orders,
+        currentUserId: currentUser?.id,
+        nowMs: Date.now(),
+      });
+      if (nextPulse) {
+        setActivePulse(nextPulse);
+        updateProactiveState((prev) => ({
+          ...prev,
+          lastPulseAtMs: Date.now(),
+          dailyPulsesShown: prev.dailyPulsesShown + 1,
+          seenCampaignAtMs: nextPulse.campaignId
+            ? { ...prev.seenCampaignAtMs, [nextPulse.campaignId]: Date.now() }
+            : prev.seenCampaignAtMs,
+        }));
+      }
+    }, Math.min(delayMs, 90_000));
+
+    return () => window.clearTimeout(timer);
+  }, [
+    activeScreen,
+    roleGroup,
+    liveOpen,
+    expanded,
+    hubOpen,
+    easyMode,
+    proactiveConfig,
+    proactiveState.mutedUntilMs,
+    proactiveState.dailyPulsesShown,
+    proactiveState.lastPulseAtMs,
+    currentUser?.id,
+    currentUser?.governorate,
+    driverWallet?.currentCashCustody,
+    driverWallet?.creditLimit,
+    orders.length,
+  ]);
+
   const stopSpeaking = () => {
     if (ttsAbortRef.current) {
       ttsAbortRef.current.abort();
@@ -540,6 +669,7 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
         gender: activePersona.gender,
         speechEngine: activeSettings.speechEngine,
         preferGeminiNeural: activeSettings.useServerGeminiTts,
+        publicFallbackOnly: !currentUser,
         signal: controller.signal,
         onAudioElement: (el) => {
           audioRef.current = el;
@@ -807,7 +937,7 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
             ? 'أبشر!'
             : 'جاهز لمساعدتك';
 
-  const mobileBottomClass = easyMode ? 'bottom-3' : 'bottom-[66px]';
+  const mobileBottomClass = easyMode ? 'bottom-3' : 'bottom-[72px]';
   const desktopBottomClass = easyMode
     ? 'md:bottom-4'
     : appShellMode === 'floating_dock'
@@ -833,6 +963,12 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
     currencyConfig: DEFAULT_CURRENCY_CONFIG,
   };
 
+  const readyMissionCount = getMissionsForRole(proactiveConfig, roleGroup).filter(
+    (m) =>
+      (proactiveState.missionProgress[m.id] || 0) >= m.targetCount &&
+      !proactiveState.claimedMissionIds.includes(m.id)
+  ).length;
+
   if (liveOpen) {
     return (
       <LiveAssistantPanel
@@ -855,7 +991,155 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
         onNavigateAdminTab={(tabId) => {
           onNavigateAdminTab?.(tabId);
         }}
+        readyMissionCount={readyMissionCount}
+        onOpenEngagementHub={() => {
+          setLiveOpen(false);
+          const targetTab = readyMissionCount > 0 ? 'missions' : 'campaigns';
+          setHubTab(targetTab);
+          setHubOpen(true);
+          if (targetTab === 'campaigns') {
+            updateProactiveState((prev) =>
+              recordMissionProgress(prev, proactiveConfig, 'view_campaigns', roleGroup)
+            );
+          }
+        }}
         onCloseDrawer={() => setLiveOpen(false)}
+      />
+    );
+  }
+
+  const handleToggleSpeakItem = (id: string, text: string) => {
+    if (speakingId === id) {
+      stopSpeaking();
+      setSpeakingId(null);
+      return;
+    }
+    unlockArabicAudioPlayback();
+    setSpeakingId(id);
+    void speakArabic(text, true).finally(() => {
+      setSpeakingId((curr) => (curr === id ? null : curr));
+    });
+  };
+
+  const handleCopyCoupon = (code: string) => {
+    try {
+      void navigator.clipboard?.writeText(code);
+    } catch {
+      // ignore clipboard errors
+    }
+    setProactiveNotice(`تم نسخ الكود ${code} — استخدمه عند إتمام الطلب.`);
+    window.setTimeout(() => setProactiveNotice(null), 2400);
+  };
+
+  const handlePulseAction = () => {
+    if (!activePulse) return;
+    if (activePulse.couponCode) {
+      handleCopyCoupon(activePulse.couponCode);
+    }
+    if (activePulse.orderId && onInspectOrder) {
+      onInspectOrder(activePulse.orderId);
+    } else if (activePulse.openDrawerTab) {
+      setHubTab(activePulse.openDrawerTab);
+      setHubOpen(true);
+      if (activePulse.openDrawerTab === 'campaigns') {
+        updateProactiveState((prev) =>
+          recordMissionProgress(prev, proactiveConfig, 'view_campaigns', roleGroup)
+        );
+      }
+    } else if (activePulse.targetSection && onNavigateSection) {
+      onNavigateSection(activePulse.targetSection);
+    }
+    const idToClose = activePulse.id;
+    setActivePulse(null);
+    updateProactiveState((prev) => ({
+      ...prev,
+      dismissedIds: { ...prev.dismissedIds, [idToClose]: Date.now() },
+    }));
+  };
+
+  const handleDismissPulse = () => {
+    if (!activePulse) return;
+    const idToClose = activePulse.id;
+    stopSpeaking();
+    setSpeakingId(null);
+    setActivePulse(null);
+    updateProactiveState((prev) => ({
+      ...prev,
+      lastPulseAtMs: Date.now(),
+      dismissedIds: { ...prev.dismissedIds, [idToClose]: Date.now() },
+    }));
+  };
+
+  const isMutedThisSession = proactiveState.mutedUntilMs > Date.now();
+
+  if (hubOpen) {
+    return (
+      <KanzLiveEngagementDrawer
+        open={hubOpen}
+        activeTab={hubTab}
+        onChangeTab={setHubTab}
+        onClose={() => {
+          stopSpeaking();
+          setSpeakingId(null);
+          setHubOpen(false);
+        }}
+        onOpenVoiceLive={() => {
+          stopSpeaking();
+          setSpeakingId(null);
+          setHubOpen(false);
+          setLiveOpen(true);
+        }}
+        proactiveConfig={proactiveConfig}
+        userState={proactiveState}
+        roleGroup={roleGroup}
+        governorate={currentUser?.governorate || undefined}
+        isMutedThisSession={isMutedThisSession}
+        onToggleMuteSession={() => {
+          updateProactiveState((prev) => ({
+            ...prev,
+            mutedUntilMs: prev.mutedUntilMs > Date.now() ? 0 : Date.now() + 2 * 60 * 60 * 1000,
+          }));
+        }}
+        speakingId={speakingId}
+        onSpeakText={handleToggleSpeakItem}
+        onCopyCoupon={handleCopyCoupon}
+        onShareCampaign={(camp) => {
+          const shareText = `${camp.title}\n${camp.yemeniMessage}${camp.couponCode ? `\nكود الخصم: ${camp.couponCode}` : ''}`;
+          if (typeof navigator !== 'undefined' && navigator.share) {
+            void navigator.share({ title: camp.title, text: shareText }).catch(() => {});
+          } else {
+            try {
+              void navigator.clipboard?.writeText(shareText);
+            } catch {
+              // ignore
+            }
+            setProactiveNotice('تم نسخ العرض للمشاركة في واتساب.');
+            window.setTimeout(() => setProactiveNotice(null), 2200);
+          }
+          updateProactiveState((prev) =>
+            recordMissionProgress(prev, proactiveConfig, 'share_offer', roleGroup)
+          );
+        }}
+        onNavigateSection={(sec) => {
+          onNavigateSection?.(sec);
+        }}
+        onClaimMission={(missionId) => {
+          updateProactiveState((prev) => claimMissionReward(prev, proactiveConfig, missionId).state);
+        }}
+        onCompleteTour={() => {
+          updateProactiveState((prev) => {
+            const withTour = prev.completedTourRoles.includes(roleGroup)
+              ? prev
+              : { ...prev, completedTourRoles: [...prev.completedTourRoles, roleGroup] };
+            return recordMissionProgress(withTour, proactiveConfig, 'complete_tour', roleGroup);
+          });
+        }}
+        onRecordCampaignView={() => {
+          updateProactiveState((prev) =>
+            recordMissionProgress(prev, proactiveConfig, 'view_campaigns', roleGroup)
+          );
+        }}
+        dockClass={dockPosClass}
       />
     );
   }
@@ -866,25 +1150,67 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
         dir="rtl"
         data-testid="kanz-ai-companion-pill"
         data-mood={mood}
-        className={`kanz-ai-launcher-anchor fixed ${mobileBottomClass} ${desktopBottomClass} ${dockPosClass} z-[45] flex items-center gap-1.5`}
+        className={`kanz-ai-launcher-anchor fixed ${mobileBottomClass} ${desktopBottomClass} ${dockPosClass} z-[45] flex flex-col items-end gap-2 pointer-events-none`}
       >
-        <button
-          type="button"
-          data-testid="kanz-live-launcher-btn"
-          onClick={() => {
-            stopSpeaking();
-            setExpanded(false);
-            setLiveOpen(true);
-          }}
-          aria-label="فتح المساعد لايف والرفيق الذكي"
-          className="group flex items-center gap-2 px-3.5 h-11 bg-gradient-to-l from-[#0E7C5B] to-[#044732] hover:from-[#0B6449] hover:to-[#033726] text-white border border-emerald-300/40 rounded-full sm:rounded-2xl shadow-2xl text-xs font-bold cursor-pointer transition-all hover:scale-105 backdrop-blur-md"
-        >
-          <Radio className="w-4 h-4 animate-pulse text-amber-300 shrink-0" />
-          <span className="font-black whitespace-nowrap">كنز لايف</span>
-          <span className="hidden sm:inline text-[11px] text-emerald-100 font-medium whitespace-nowrap">
-            · {activePersona.name}
-          </span>
-        </button>
+        {proactiveNotice && (
+          <div
+            role="status"
+            className="pointer-events-auto px-3 py-1.5 rounded-xl bg-[#121619] text-white text-[11px] font-bold shadow-lg"
+          >
+            {proactiveNotice}
+          </div>
+        )}
+
+        {activePulse && !easyMode && (
+          <KanzLiveProactivePulse
+            pulse={activePulse}
+            speaking={speakingId === activePulse.id}
+            onSpeak={() => handleToggleSpeakItem(activePulse.id, activePulse.spokenText)}
+            onAction={handlePulseAction}
+            onDismiss={handleDismissPulse}
+            onExpandHub={() => {
+              const targetTab = activePulse.openDrawerTab || 'campaigns';
+              setActivePulse(null);
+              setHubTab(targetTab);
+              setHubOpen(true);
+              if (targetTab === 'campaigns') {
+                updateProactiveState((prev) =>
+                  recordMissionProgress(prev, proactiveConfig, 'view_campaigns', roleGroup)
+                );
+              }
+            }}
+          />
+        )}
+
+        <div className="flex items-center pointer-events-auto">
+          <button
+            type="button"
+            data-testid="kanz-live-launcher-btn"
+            onClick={() => {
+              unlockArabicAudioPlayback();
+              stopSpeaking();
+              setActivePulse(null);
+              setExpanded(false);
+              setLiveOpen(true);
+            }}
+            aria-label="فتح كنز لايف والعروض والتحديات"
+            className="group relative flex items-center gap-2 px-3.5 h-11 bg-gradient-to-l from-[#0E7C5B] to-[#044732] hover:from-[#0B6449] hover:to-[#033726] text-white border border-emerald-300/40 rounded-full sm:rounded-2xl shadow-2xl text-xs font-bold cursor-pointer transition-all hover:scale-105 backdrop-blur-md"
+          >
+            <Radio className="w-4 h-4 text-amber-300 shrink-0" />
+            <span className="font-black whitespace-nowrap">كنز لايف</span>
+            <span className="hidden sm:inline text-[11px] text-emerald-100 font-medium whitespace-nowrap">
+              · {activePersona.name}
+            </span>
+            {readyMissionCount > 0 && (
+              <span
+                data-testid="kanz-live-ready-badge"
+                className="min-w-[20px] h-5 px-1.5 rounded-full bg-amber-400 text-[#121619] text-[10px] font-black inline-flex items-center justify-center tabular-nums shadow-xs"
+              >
+                {readyMissionCount}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
     );
   }

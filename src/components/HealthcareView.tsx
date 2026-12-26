@@ -749,15 +749,15 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
           <button
             type="button"
             data-testid="healthcare-open-nearby-map"
             onClick={() => setNearbyMapOpen(true)}
-            className="min-h-[46px] px-4 rounded-xl bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            className="min-h-[44px] px-3 sm:px-4 rounded-xl bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
-            <MapPin className="w-4 h-4" />
-            <span>الخريطة والقريب مني</span>
+            <MapPin className="w-4 h-4 shrink-0" />
+            <span className="truncate">الخريطة والقريب</span>
           </button>
 
           <button
@@ -769,10 +769,10 @@ export const HealthcareView: React.FC<HealthcareViewProps> = ({
               }
               setAddModalOpen(true);
             }}
-            className="min-h-[46px] px-5 rounded-xl bg-white text-[#0E7C5B] hover:bg-emerald-50 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+            className="min-h-[44px] px-3 sm:px-5 rounded-xl bg-white text-[#0E7C5B] hover:bg-emerald-50 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
-            <Plus className="w-4 h-4" />
-            <span>إضافة مستشفى / عيادة</span>
+            <Plus className="w-4 h-4 shrink-0" />
+            <span className="truncate">إضافة منشأة</span>
           </button>
         </div>
       </div>

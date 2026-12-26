@@ -1,11 +1,15 @@
 import type {
+  FlashOfferBannerConfig,
   InterfacePromoBanner,
+  PlatformCouponCode,
   PromoBannerPlacement,
   PromoBannerTargetSection,
   PromoBannerTone,
+  PromoVideoReel,
   SiteContentConfig,
   SiteShowcaseSlide,
   SiteTrustStat,
+  StorefrontHeroSlide,
   TodayPickConfig,
 } from '../types/platform';
 import { sanitizeStorefrontPresentationSettings } from './storefrontLayoutEngine';
@@ -156,6 +160,87 @@ export const DEFAULT_SITE_CONTENT: SiteContentConfig = {
     customImage: '',
     ctaLabel: 'استعرض العرض',
   },
+  heroAutoplaySeconds: 6,
+  heroSlides: [
+    {
+      id: 'slide-main',
+      title: 'بوابتك الشاملة للتجارة والخدمات في اليمن، بضمان مالي وتتبع حي حتى بابك',
+      subtitle:
+        'اطلب من متاجر البن والعسل والتموين أو احجز أمهر الفنيين والحرفيين في مديريتك. نحفظ حقك عبر نظام الضمان المالي والمحافظ الإلكترونية وبوابات الدفع المعتمدة حتى تأكيد الاستلام.',
+      ctaLabel: 'تصفح المتاجر والمهن',
+      imageUrl: '/src/assets/images/hero_yemen_commerce_1794956798825.jpg',
+      targetSection: 'storefront',
+      active: true,
+      sortOrder: 1,
+    },
+    {
+      id: 'slide-honey',
+      title: 'عسل سدر وبن يمني أصيل',
+      subtitle: 'منتجات طبيعية مختارة مباشرة من المزارع والمناحل الموثّقة.',
+      ctaLabel: 'استكشف المختارات',
+      imageUrl: '/src/assets/images/store_sidr_honey_1794956799738.jpg',
+      targetSection: 'storefront',
+      searchQuery: 'عسل',
+      active: true,
+      sortOrder: 2,
+    },
+    {
+      id: 'slide-mocha',
+      title: 'محاصيل البن والمشروبات',
+      subtitle: 'تحميص طازج من أجود مزارع اليمن مع توصيل سريع لجميع المحافظات.',
+      ctaLabel: 'تسوّق البن',
+      imageUrl: '/src/assets/images/store_mocha_coffee_1794956799801.jpg',
+      targetSection: 'storefront',
+      searchQuery: 'بن',
+      active: true,
+      sortOrder: 3,
+    },
+    {
+      id: 'slide-offers',
+      title: 'عروض حصرية وخصومات يومية',
+      subtitle: 'تابع القصص الحية وعروض الفلاش من المتاجر المعتمدة.',
+      ctaLabel: 'شاهد العروض',
+      imageUrl: '/src/assets/images/cat_yemen_perfume_1797884523899.jpg',
+      targetSection: 'storefront',
+      active: true,
+      sortOrder: 4,
+    },
+  ],
+  coupons: [
+    {
+      id: 'coupon-kanz10',
+      code: 'KANZ10',
+      title: 'خصم ترحيبي 10% على طلبات المتاجر',
+      discountType: 'percent',
+      discountValue: 10,
+      minOrderAmount: 2000,
+      maxDiscountAmount: 5000,
+      audience: 'all',
+      active: true,
+    },
+    {
+      id: 'coupon-friday',
+      code: 'JUMAH15',
+      title: 'عرض الجمعة 15% على الطلبات المختارة',
+      discountType: 'percent',
+      discountValue: 15,
+      minOrderAmount: 5000,
+      maxDiscountAmount: 7500,
+      audience: 'customer',
+      active: false,
+    },
+  ],
+  promoVideos: [],
+  flashOfferBanner: {
+    enabled: false,
+    badgeText: 'عرض فلاش',
+    title: 'خصم خاص لفترة محدودة على المتاجر الموثقة',
+    subtitle: 'استخدم كود الخصم قبل انتهاء العداد واستمتع بضمان فحص الصندوق 24 ساعة.',
+    couponCode: 'KANZ10',
+    ctaLabel: 'تسوّق العرض',
+    targetSection: 'storefront',
+    tone: 'amber',
+  },
 };
 
 const VALID_TARGET_SECTIONS: PromoBannerTargetSection[] = [
@@ -208,6 +293,35 @@ export function sanitizeSafeLinkUrl(url: unknown): string {
     return trimmed.slice(0, 500);
   }
   return '';
+}
+
+export function sanitizeSafeVideoUrl(url: unknown): string {
+  return sanitizeSafeLinkUrl(url);
+}
+
+export function extractYouTubeEmbedUrl(rawUrl: string): string | null {
+  const safe = sanitizeSafeVideoUrl(rawUrl);
+  if (!safe) return null;
+  try {
+    const u = new URL(safe, 'https://kanz-ye.com');
+    const host = u.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'youtu.be') {
+      const id = u.pathname.replace(/^\/+/, '').split('/')[0];
+      return id ? `https://www.youtube.com/embed/${encodeURIComponent(id)}?autoplay=1&rel=0` : null;
+    }
+    if (host.includes('youtube.com')) {
+      const v = u.searchParams.get('v');
+      if (v) return `https://www.youtube.com/embed/${encodeURIComponent(v)}?autoplay=1&rel=0`;
+      const parts = u.pathname.split('/').filter(Boolean);
+      const idx = parts.findIndex((p) => p === 'embed' || p === 'shorts');
+      if (idx >= 0 && parts[idx + 1]) {
+        return `https://www.youtube.com/embed/${encodeURIComponent(parts[idx + 1])}?autoplay=1&rel=0`;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 function cleanText(val: unknown, fallback: string, maxLen = 400): string {
@@ -509,6 +623,169 @@ export function mergeSiteContent(
         40
       ),
     },
+    heroAutoplaySeconds: Math.max(
+      3,
+      Math.min(
+        15,
+        Math.round(
+          typeof partial.heroAutoplaySeconds === 'number' && Number.isFinite(partial.heroAutoplaySeconds)
+            ? partial.heroAutoplaySeconds
+            : base.heroAutoplaySeconds ?? 6
+        )
+      )
+    ),
+    heroSlides: Array.isArray(partial.heroSlides)
+      ? partial.heroSlides
+          .map((s, idx): StorefrontHeroSlide | null => {
+            const title = cleanText(s?.title, '', 160);
+            const imageUrl = sanitizeSafeMediaUrl(s?.imageUrl, '');
+            if (!title || !imageUrl) return null;
+            const searchQuery = cleanOptionalText(s?.searchQuery, '', 60);
+            const externalUrl = sanitizeSafeLinkUrl(s?.externalUrl);
+            return {
+              id: cleanText(s?.id, `hero-slide-${idx + 1}`, 80),
+              title,
+              subtitle: cleanOptionalText(s?.subtitle, '', 320),
+              ctaLabel: cleanText(s?.ctaLabel, 'تصفح الآن', 40),
+              imageUrl,
+              targetSection: VALID_TARGET_SECTIONS.includes(s?.targetSection as PromoBannerTargetSection)
+                ? (s.targetSection as PromoBannerTargetSection)
+                : 'storefront',
+              ...(searchQuery ? { searchQuery } : {}),
+              ...(externalUrl ? { externalUrl } : {}),
+              active: s?.active !== false,
+              sortOrder:
+                typeof s?.sortOrder === 'number' && Number.isFinite(s.sortOrder)
+                  ? Math.round(s.sortOrder)
+                  : idx + 1,
+            };
+          })
+          .filter((x): x is StorefrontHeroSlide => x !== null)
+          .slice(0, 12)
+      : structuredClone(base.heroSlides || []),
+    coupons: Array.isArray(partial.coupons)
+      ? partial.coupons
+          .map((c, idx): PlatformCouponCode | null => {
+            const code = cleanOptionalText(c?.code, '', 32)
+              .replace(/\s+/g, '')
+              .toUpperCase();
+            if (!code) return null;
+            const discountType: 'percent' | 'fixed' =
+              c?.discountType === 'fixed' ? 'fixed' : 'percent';
+            const rawVal = Number(c?.discountValue);
+            const discountValue = Number.isFinite(rawVal)
+              ? discountType === 'percent'
+                ? Math.max(1, Math.min(90, Math.round(rawVal)))
+                : Math.max(50, Math.min(500_000, Math.round(rawVal)))
+              : discountType === 'percent'
+                ? 10
+                : 500;
+            const minOrderAmount =
+              typeof c?.minOrderAmount === 'number' && c.minOrderAmount > 0
+                ? Math.round(c.minOrderAmount)
+                : undefined;
+            const maxDiscountAmount =
+              typeof c?.maxDiscountAmount === 'number' && c.maxDiscountAmount > 0
+                ? Math.round(c.maxDiscountAmount)
+                : undefined;
+            const maxUses =
+              typeof c?.maxUses === 'number' && c.maxUses > 0
+                ? Math.round(c.maxUses)
+                : undefined;
+            const usedCount =
+              typeof c?.usedCount === 'number' && c.usedCount >= 0
+                ? Math.round(c.usedCount)
+                : undefined;
+            const expiresAt = cleanOptionalText(c?.expiresAt, '', 40) || undefined;
+            const audience: 'all' | 'customer' | 'merchant' =
+              c?.audience === 'customer' || c?.audience === 'merchant' ? c.audience : 'all';
+            return {
+              id: cleanText(c?.id, `coupon-${idx + 1}`, 80),
+              code,
+              title: cleanText(c?.title, `خصم ${code}`, 120),
+              discountType,
+              discountValue,
+              ...(minOrderAmount !== undefined ? { minOrderAmount } : {}),
+              ...(maxDiscountAmount !== undefined ? { maxDiscountAmount } : {}),
+              ...(maxUses !== undefined ? { maxUses } : {}),
+              ...(usedCount !== undefined ? { usedCount } : {}),
+              ...(expiresAt ? { expiresAt } : {}),
+              audience,
+              active: c?.active !== false,
+            };
+          })
+          .filter((x): x is PlatformCouponCode => x !== null)
+          .slice(0, 40)
+      : structuredClone(base.coupons || []),
+    promoVideos: Array.isArray(partial.promoVideos)
+      ? partial.promoVideos
+          .map((v, idx): PromoVideoReel | null => {
+            const title = cleanText(v?.title, '', 120);
+            const videoUrl = sanitizeSafeVideoUrl(v?.videoUrl);
+            if (!title || !videoUrl) return null;
+            const description = cleanOptionalText(v?.description, '', 260) || undefined;
+            const thumbnailUrl = sanitizeSafeMediaUrl(v?.thumbnailUrl, '') || undefined;
+            const badgeText = cleanOptionalText(v?.badgeText, '', 40) || undefined;
+            return {
+              id: cleanText(v?.id, `video-${idx + 1}`, 80),
+              title,
+              ...(description ? { description } : {}),
+              videoUrl,
+              ...(thumbnailUrl ? { thumbnailUrl } : {}),
+              ...(badgeText ? { badgeText } : {}),
+              targetSection: VALID_TARGET_SECTIONS.includes(v?.targetSection as PromoBannerTargetSection)
+                ? (v.targetSection as PromoBannerTargetSection)
+                : 'storefront',
+              active: v?.active !== false,
+              sortOrder:
+                typeof v?.sortOrder === 'number' && Number.isFinite(v.sortOrder)
+                  ? Math.round(v.sortOrder)
+                  : idx + 1,
+            };
+          })
+          .filter((x): x is PromoVideoReel => x !== null)
+          .slice(0, 20)
+      : structuredClone(base.promoVideos || []),
+    flashOfferBanner: {
+      enabled:
+        typeof partial.flashOfferBanner?.enabled === 'boolean'
+          ? partial.flashOfferBanner.enabled
+          : base.flashOfferBanner?.enabled ?? false,
+      badgeText: cleanText(
+        partial.flashOfferBanner?.badgeText,
+        base.flashOfferBanner?.badgeText || 'عرض فلاش',
+        40
+      ),
+      title: cleanText(
+        partial.flashOfferBanner?.title,
+        base.flashOfferBanner?.title || 'خصم خاص لفترة محدودة',
+        140
+      ),
+      subtitle: cleanOptionalText(
+        partial.flashOfferBanner?.subtitle,
+        base.flashOfferBanner?.subtitle || '',
+        260
+      ),
+      couponCode: cleanOptionalText(
+        partial.flashOfferBanner?.couponCode,
+        base.flashOfferBanner?.couponCode || '',
+        32
+      ).toUpperCase(),
+      expiresAt: cleanOptionalText(partial.flashOfferBanner?.expiresAt, '', 40) || undefined,
+      ctaLabel: cleanText(
+        partial.flashOfferBanner?.ctaLabel,
+        base.flashOfferBanner?.ctaLabel || 'تسوّق العرض',
+        40
+      ),
+      targetSection: VALID_TARGET_SECTIONS.includes(
+        partial.flashOfferBanner?.targetSection as PromoBannerTargetSection
+      )
+        ? (partial.flashOfferBanner?.targetSection as PromoBannerTargetSection)
+        : 'storefront',
+      tone: VALID_TONES.includes(partial.flashOfferBanner?.tone as PromoBannerTone)
+        ? (partial.flashOfferBanner?.tone as PromoBannerTone)
+        : 'amber',
+    },
   };
 }
 
@@ -555,4 +832,79 @@ export function getActiveShowcaseSlides(
   return active.length > 0
     ? active
     : structuredClone(DEFAULT_SITE_CONTENT.authShowcaseSlides);
+}
+
+export function getActiveHeroSlides(
+  content: SiteContentConfig
+): StorefrontHeroSlide[] {
+  const list = Array.isArray(content.heroSlides)
+    ? content.heroSlides
+    : DEFAULT_SITE_CONTENT.heroSlides || [];
+  return [...list]
+    .filter((s) => s.active && Boolean(sanitizeSafeMediaUrl(s.imageUrl, '')))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+export function getActivePromoVideos(
+  content: SiteContentConfig
+): PromoVideoReel[] {
+  return [...(content.promoVideos || [])]
+    .filter((v) => v.active && Boolean(sanitizeSafeVideoUrl(v.videoUrl)))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+export interface CouponEvaluationResult {
+  valid: boolean;
+  coupon?: PlatformCouponCode;
+  discountAmount: number;
+  reasonAr?: string;
+}
+
+export function evaluateCouponCode(
+  coupons: PlatformCouponCode[] | undefined,
+  rawCode: string,
+  orderSubtotal: number,
+  nowMs = Date.now()
+): CouponEvaluationResult {
+  const normalized = (rawCode || '').trim().replace(/\s+/g, '').toUpperCase();
+  if (!normalized) {
+    return { valid: false, discountAmount: 0, reasonAr: 'أدخل كود الخصم أولاً.' };
+  }
+  const coupon = (coupons || []).find((c) => c.code.toUpperCase() === normalized);
+  if (!coupon) {
+    return { valid: false, discountAmount: 0, reasonAr: 'كود الخصم غير موجود.' };
+  }
+  if (!coupon.active) {
+    return { valid: false, discountAmount: 0, reasonAr: 'هذا الكود متوقف حالياً.' };
+  }
+  if (coupon.expiresAt) {
+    const exp = new Date(coupon.expiresAt).getTime();
+    if (Number.isFinite(exp) && exp < nowMs) {
+      return { valid: false, discountAmount: 0, reasonAr: 'انتهت صلاحية كود الخصم.' };
+    }
+  }
+  if (
+    typeof coupon.maxUses === 'number' &&
+    coupon.maxUses > 0 &&
+    (coupon.usedCount || 0) >= coupon.maxUses
+  ) {
+    return { valid: false, discountAmount: 0, reasonAr: 'بلغ الكود الحد الأقصى للاستخدام.' };
+  }
+  const subtotal = Math.max(0, Number(orderSubtotal) || 0);
+  if (coupon.minOrderAmount && subtotal < coupon.minOrderAmount) {
+    return {
+      valid: false,
+      discountAmount: 0,
+      reasonAr: `الحد الأدنى لتفعيل الكود هو ${coupon.minOrderAmount.toLocaleString('en-US')} ر.ي.`,
+    };
+  }
+  let discountAmount =
+    coupon.discountType === 'percent'
+      ? Math.round((subtotal * coupon.discountValue) / 100)
+      : Math.round(coupon.discountValue);
+  if (coupon.maxDiscountAmount && discountAmount > coupon.maxDiscountAmount) {
+    discountAmount = coupon.maxDiscountAmount;
+  }
+  discountAmount = Math.max(0, Math.min(subtotal, discountAmount));
+  return { valid: true, coupon, discountAmount };
 }

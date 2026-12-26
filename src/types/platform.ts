@@ -1002,6 +1002,63 @@ export interface SiteContentConfig {
   realEstateBannerImage: string;
   promotionalBanners: InterfacePromoBanner[];
   todayPick?: TodayPickConfig;
+  heroSlides?: StorefrontHeroSlide[];
+  heroAutoplaySeconds?: number;
+  coupons?: PlatformCouponCode[];
+  promoVideos?: PromoVideoReel[];
+  flashOfferBanner?: FlashOfferBannerConfig;
+}
+
+export interface StorefrontHeroSlide {
+  id: string;
+  title: string;
+  subtitle: string;
+  ctaLabel: string;
+  imageUrl: string;
+  targetSection?: PromoBannerTargetSection;
+  searchQuery?: string;
+  externalUrl?: string;
+  active: boolean;
+  sortOrder: number;
+}
+
+export interface PlatformCouponCode {
+  id: string;
+  code: string;
+  title: string;
+  discountType: 'percent' | 'fixed';
+  discountValue: number;
+  minOrderAmount?: number;
+  maxDiscountAmount?: number;
+  maxUses?: number;
+  usedCount?: number;
+  expiresAt?: string;
+  audience: 'all' | 'customer' | 'merchant';
+  active: boolean;
+}
+
+export interface PromoVideoReel {
+  id: string;
+  title: string;
+  description?: string;
+  videoUrl: string;
+  thumbnailUrl?: string;
+  badgeText?: string;
+  targetSection?: PromoBannerTargetSection;
+  active: boolean;
+  sortOrder: number;
+}
+
+export interface FlashOfferBannerConfig {
+  enabled: boolean;
+  badgeText: string;
+  title: string;
+  subtitle: string;
+  couponCode?: string;
+  expiresAt?: string;
+  ctaLabel: string;
+  targetSection: PromoBannerTargetSection;
+  tone: PromoBannerTone;
 }
 
 export interface TodayPickConfig {
@@ -1051,6 +1108,55 @@ export interface AiPersonaPreset {
   isBuiltIn?: boolean;
 }
 
+export type KanzLiveProactiveAudience = 'all' | 'customer' | 'merchant' | 'driver';
+
+export type KanzLiveMissionTrackKind =
+  | 'visit_sections'
+  | 'share_offer'
+  | 'view_campaigns'
+  | 'cart_action'
+  | 'complete_tour'
+  | 'role_action';
+
+export interface KanzLiveCampaign {
+  id: string;
+  title: string;
+  yemeniMessage: string;
+  audience: KanzLiveProactiveAudience;
+  targetSection: PlatformSectionId | 'all';
+  governorate: string; // 'all' or exact Yemen governorate name
+  couponCode?: string;
+  actionLabel: string;
+  priority: number; // 1 (low) to 10 (highest)
+  active: boolean;
+  expiresAt?: string;
+}
+
+export interface KanzLiveDailyMission {
+  id: string;
+  audience: KanzLiveProactiveAudience;
+  title: string;
+  yemeniTip: string;
+  trackKind: KanzLiveMissionTrackKind;
+  targetCount: number;
+  rewardPoints: number;
+  active: boolean;
+}
+
+export interface KanzLiveProactiveConfig {
+  enabled: boolean;
+  cooldownSeconds: number;
+  initialDelaySeconds: number;
+  maxDailyPulses: number;
+  enableCartNudge: boolean;
+  enableDealRadar: boolean;
+  enableRoleCoaching: boolean;
+  enableDailyMissions: boolean;
+  enableGuidedTour: boolean;
+  campaigns: KanzLiveCampaign[];
+  missions: KanzLiveDailyMission[];
+}
+
 export interface AiAssistantSettings {
   enabled: boolean;
   activePersonaId: string;
@@ -1064,6 +1170,7 @@ export interface AiAssistantSettings {
   speechEngine?: VoiceSpeechEngine;
   defaultPitch?: number;
   defaultRate?: number;
+  proactiveConfig?: KanzLiveProactiveConfig;
 }
 
 export interface VsCodroidSyncConfig {

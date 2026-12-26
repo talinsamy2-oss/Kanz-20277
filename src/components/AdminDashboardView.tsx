@@ -46,6 +46,7 @@ import {
   BarChart3,
   ShieldAlert,
   Stethoscope,
+  Megaphone,
 } from 'lucide-react';
 import { AssortmentMediaControls } from './media/AssortmentMediaControls';
 import { ProductVariantsEditor } from './media/ProductVariantsEditor';
@@ -189,6 +190,11 @@ const LazySiteContentManagerPanel = lazy(() =>
     default: m.SiteContentManagerPanel,
   }))
 );
+const LazyStorefrontMarketingStudio = lazy(() =>
+  import('./admin/StorefrontMarketingStudio').then((m) => ({
+    default: m.StorefrontMarketingStudio,
+  }))
+);
 const LazyLiveOperationsPanel = lazy(() =>
   import('./admin/LiveOperationsPanel').then((m) => ({
     default: m.LiveOperationsPanel,
@@ -261,6 +267,7 @@ type AdminTab =
   | 'vscodroid_sync'
   | 'marketplace_styles'
   | 'content'
+  | 'marketing_studio'
   | 'ai_voice'
   | 'ai_libraries'
   | 'commissions'
@@ -655,6 +662,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         label: 'الواجهات والإعلانات',
         group: 'design',
         icon: <LayoutTemplate className="w-4 h-4 shrink-0" />,
+        allowed: canManageSiteContent || hasPermission(currentUser, 'manage_ai_settings'),
+      },
+      {
+        id: 'marketing_studio',
+        label: 'السلايدر والكوبونات والفيديو',
+        group: 'design',
+        icon: <Megaphone className="w-4 h-4 shrink-0" />,
         allowed: canManageSiteContent || hasPermission(currentUser, 'manage_ai_settings'),
       },
       {
@@ -1389,6 +1403,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       vscodroid_sync: 'vscodroid github git مزامنة سحب تحديثات رابط سكربت',
       marketplace_styles: 'ثيم الوان واجهة شريط سفلي تكبير عرض',
       content: 'شعار بنرات نصوص محتوى ترويجي',
+      marketing_studio: 'سلايدر صور كوبون خصم مهام تحديات اعلانات بنرات فيديو فلاش شريط',
       ai_voice: 'ذكاء اصطناعي صوت محادثة gemini',
       commissions: 'عمولة ضريبة vat محفظة توصيل رسوم',
       categories: 'تصنيف اقسام رئيسي فرعي',
@@ -8336,6 +8351,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           />
         </Suspense>
       )}
+
+      {/* TAB: Hero Slider, Coupons, Daily Missions, Ads, Video Reels & Flash Banner Studio */}
+      {tab === 'marketing_studio' &&
+        (canManageSiteContent || hasPermission(currentUser, 'manage_ai_settings')) && (
+          <Suspense fallback={<AdminPanelFallback />}>
+            <LazyStorefrontMarketingStudio
+              config={config}
+              onSaveConfig={onSaveConfig}
+              onPreviewStorefront={onPreviewStorefront}
+            />
+          </Suspense>
+        )}
 
       {/* TAB: AI Yemeni Voice & Persona Control */}
       {tab === 'ai_voice' && (

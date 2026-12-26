@@ -3266,9 +3266,10 @@ export default function App() {
       <AppAutoUpdateWatcher />
       <OfflineIndicator />
 
-      <Suspense fallback={null}>
-        <LazyKanzAICompanion
-          currentUser={currentUser}
+      {currentUser && (
+        <Suspense fallback={null}>
+          <LazyKanzAICompanion
+            currentUser={currentUser}
             activeScreen={activeSection}
             aiSettings={state.config.aiAssistantSettings}
             driverWallet={state.driverWallet}
@@ -3318,6 +3319,7 @@ export default function App() {
             }}
           />
         </Suspense>
+      )}
 
       {aiDrawerOpen && (
         <Suspense fallback={null}>

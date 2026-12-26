@@ -45,7 +45,12 @@ import {
   matchesCategorySelection,
   resolveCategoryLiveImage,
 } from '../../utils/categoryEngine';
-import { mergeSiteContent, sanitizeSafeMediaUrl } from '../../utils/siteContentEngine';
+import {
+  getActiveHeroSlides,
+  getActivePromoVideos,
+  mergeSiteContent,
+  sanitizeSafeMediaUrl,
+} from '../../utils/siteContentEngine';
 import {
   resolveAppShellMode,
   resolvePlatformCardStyle,
@@ -63,6 +68,7 @@ import { GlobalAnnouncementBar, InterfacePromoBanners } from '../SiteChromeBanne
 import { BentoEngagementHub } from './BentoEngagementHub';
 import { GuestAuthSheet } from './GuestAuthModal';
 import { AppManualUpdateControl, AppUpdateButton } from '../PWAInstallButton';
+import { getCartDraftItemCount } from '../../utils/kanzLiveProactiveEngine';
 import type { NearbyPlaceItem } from '../maps/NearbyDiscoveryMapModal';
 import { ProductDetailModal } from '../storefront/ProductDetailModal';
 import {
@@ -72,6 +78,10 @@ import {
   StorefrontTrustStrip,
   type LuxuryHeroSlide,
 } from '../storefront/KanzLuxuryChrome';
+import {
+  FlashOfferCountdownStrip,
+  PromoVideosStrip,
+} from '../storefront/PromoVideosStrip';
 import {
   formatVariantCountLabel,
   getProductDisplayPriceRange,
@@ -622,6 +632,11 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
     trackEngagementEvent('search_submit', { searchQuery: q, resultCount: count, categoryId: section });
   };
 
+  const activePromoVideos = useMemo(
+    () => getActivePromoVideos(resolvedSiteContent),
+    [resolvedSiteContent]
+  );
+
   const heroSlides = useMemo<LuxuryHeroSlide[]>(() => {
     const scrollToCatalog = () => {
       document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
@@ -630,67 +645,53 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
       setHubTabRequest({ tab: 'deals', seq: Date.now() });
       document.getElementById('guest-engagement-hub')?.scrollIntoView({ behavior: 'smooth' });
     };
-    const baseSlides: LuxuryHeroSlide[] = [
-      {
-        id: 'slide-main',
-        title: resolvedSiteContent.storefrontHeadline || 'كنز اليمن الإلكتروني',
-        subtitle:
-          resolvedSiteContent.storefrontDescription ||
-          'أصالة التراث، جودة الحاضر — تسوّق بثقة مع ضمان كامل.',
-        ctaLabel: resolvedSiteContent.storefrontPrimaryCta || 'تصفح الآن',
-        image:
-          sanitizeSafeMediaUrl(resolvedSiteContent.storefrontHeroImage, LUXURY_HERO_BANNER_IMG) ||
-          LUXURY_HERO_BANNER_IMG,
-        imagePosition: 'object-left',
-        onAction: scrollToCatalog,
-      },
-      {
-        id: 'slide-honey',
-        title: 'عسل سدر وبن يمني أصيل',
-        subtitle: 'منتجات طبيعية مختارة مباشرة من المزارع والمناحل الموثّقة.',
-        ctaLabel: 'استكشف المختارات',
-        image: '/src/assets/images/store_sidr_honey_1794956799738.jpg',
-        imagePosition: 'object-center',
-        onAction: () => {
+    const configured = getActiveHeroSlides(resolvedSiteContent);
+    if (configured.length === 0) return [];
+    return configured.map((slide, idx) => ({
+      id: slide.id,
+      title: slide.title,
+      subtitle: slide.subtitle,
+      ctaLabel: slide.ctaLabel || 'تصفح الآن',
+      image:
+        sanitizeSafeMediaUrl(slide.imageUrl, LUXURY_HERO_BANNER_IMG) ||
+        LUXURY_HERO_BANNER_IMG,
+      imagePosition: idx === 0 ? 'object-left' : 'object-center',
+      onAction: () => {
+        if (slide.externalUrl) {
+          const safeUrl = sanitizeSafeMediaUrl(slide.externalUrl, '');
+          if (safeUrl) {
+            const anchor = document.createElement('a');
+            anchor.href = safeUrl;
+            anchor.target = '_blank';
+            anchor.rel = 'noopener noreferrer';
+            anchor.click();
+          }
+          return;
+        }
+        if (slide.searchQuery) {
           setSelectedCategoryId('all');
           setSelectedSubCategoryId('all');
           setSelectedStoreId(null);
-          setSearchQuery('عسل');
+          setSearchQuery(slide.searchQuery);
           scrollToCatalog();
-        },
+          return;
+        }
+        if (slide.id === 'slide-offers') {
+          scrollToOffers();
+          return;
+        }
+        if (slide.targetSection === 'haraj' || slide.targetSection === 'real_estate') {
+          navigateToSection(slide.targetSection);
+          return;
+        }
+        if (slide.targetSection === 'transport' || slide.targetSection === 'tracking') {
+          openAuthPrompt();
+          return;
+        }
+        scrollToCatalog();
       },
-      {
-        id: 'slide-mocha',
-        title: 'محاصيل البن والمشروبات',
-        subtitle: 'تحميص طازج من أجود مزارع اليمن مع توصيل سريع لجميع المحافظات.',
-        ctaLabel: 'تسوّق البن',
-        image: '/src/assets/images/store_mocha_coffee_1794956799801.jpg',
-        imagePosition: 'object-center',
-        onAction: () => {
-          setSelectedCategoryId('all');
-          setSelectedSubCategoryId('all');
-          setSelectedStoreId(null);
-          setSearchQuery('بن');
-          scrollToCatalog();
-        },
-      },
-      {
-        id: 'slide-offers',
-        title: 'عروض حصرية وخصومات يومية',
-        subtitle: 'تابع القصص الحية وعروض الفلاش من المتاجر المعتمدة.',
-        ctaLabel: 'شاهد العروض',
-        image: '/src/assets/images/cat_yemen_perfume_1797884523899.jpg',
-        imagePosition: 'object-center',
-        onAction: scrollToOffers,
-      },
-    ];
-    return baseSlides;
-  }, [
-    resolvedSiteContent.storefrontHeadline,
-    resolvedSiteContent.storefrontDescription,
-    resolvedSiteContent.storefrontPrimaryCta,
-    resolvedSiteContent.storefrontHeroImage,
-  ]);
+    }));
+  }, [resolvedSiteContent]);
 
   const getProductEditorialTag = (product: ProductItem, store?: StoreVendor): { label: string; tone: 'gold' | 'emerald' } | null => {
     const hasVariants = Boolean(product.variants && product.variants.length > 0);
@@ -754,7 +755,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
               setSelectedStoreId(null);
               setSearchQuery('');
             }}
-            className="inline-flex items-center gap-2.5 text-right whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[38px] inline-flex items-center gap-2.5 text-right whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#D4AF5A] rounded-lg"
           >
             <KanzGoldEmblem className="w-7 h-7 shrink-0" />
             <span className="flex flex-col leading-none">
@@ -891,7 +892,9 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                           : 'ابحث عن وظيفة أو جهة...'
                 }
                 aria-label="بحث في السوق"
-                className="kanz-light-input w-full min-h-[42px] sm:min-h-[44px] rounded-xl bg-transparent pr-8 sm:pr-9 pl-[34px] sm:pl-[78px] text-xs sm:text-sm text-[#1C1917] placeholder:text-[#8C8478] focus:outline-none truncate"
+                className={`kanz-light-input w-full min-h-[40px] sm:min-h-[44px] rounded-xl bg-transparent pr-8 sm:pr-9 ${
+                  searchQuery ? 'pl-[34px]' : 'pl-2.5'
+                } sm:pl-[78px] text-xs sm:text-sm text-[#1C1917] placeholder:text-[#8C8478] focus:outline-none truncate`}
               />
               <div className="absolute left-1 sm:left-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
                 {searchQuery && (
@@ -956,17 +959,17 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
           </form>
 
           {/* Integrated Governorate Filter Select + Nearby GPS Locate beside Search & Sort */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <div className="relative flex items-center shrink-0">
-              <MapPin className="w-3.5 h-3.5 text-[#D4AF5A] absolute right-2 sm:right-2.5 pointer-events-none" />
+              <MapPin className="w-3.5 h-3.5 text-[#D4AF5A] absolute right-1.5 sm:right-2.5 pointer-events-none" />
               <select
                 data-testid="guest-top-gov-select"
                 aria-label="فرز حسب المحافظة"
                 value={selectedGov}
                 onChange={(e) => setSelectedGov(e.target.value)}
-                className="min-h-[42px] sm:min-h-[44px] max-w-[92px] sm:max-w-[160px] rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-6 sm:pr-7 pl-1.5 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
+                className="min-h-[40px] sm:min-h-[44px] max-w-[78px] sm:max-w-[160px] rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-5 sm:pr-7 pl-1 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
               >
-                <option value="all" className="text-[#121619] bg-white">كل المحافظات</option>
+                <option value="all" className="text-[#121619] bg-white">المحافظات</option>
                 {resolvedActiveGovs.map((g) => (
                   <option key={g.id} value={g.name} className="text-[#121619] bg-white">
                     {g.name}
@@ -981,7 +984,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
               disabled={nearbyBusy}
               aria-label="تحديد الأقرب مني"
               title="تحديد منطقتي الحالية (الأقرب مني)"
-              className="min-h-[42px] sm:min-h-[44px] w-[38px] sm:w-auto sm:px-3 rounded-xl border border-[#C8A24D]/45 bg-[#25211A] hover:bg-[#312B22] text-[#E5C97B] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
+              className="min-h-[40px] sm:min-h-[44px] w-[36px] sm:w-auto sm:px-3 rounded-xl border border-[#C8A24D]/45 bg-[#25211A] hover:bg-[#312B22] text-[#E5C97B] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
             >
               <LocateFixed className={`w-3.5 h-3.5 shrink-0 ${nearbyBusy ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline whitespace-nowrap">الأقرب</span>
@@ -990,7 +993,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
 
           {/* Integrated Single-Row Sort Select */}
           <div className="relative flex items-center shrink-0">
-            <ArrowUpDown className="w-3.5 h-3.5 text-[#D4AF5A] absolute right-2 sm:right-3 pointer-events-none" />
+            <ArrowUpDown className="w-3.5 h-3.5 text-[#D4AF5A] absolute right-1.5 sm:right-3 pointer-events-none" />
             <select
               data-testid="guest-top-sort-select"
               aria-label="ترتيب وفرز النتائج"
@@ -1002,7 +1005,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                   void handleLocateNearbyRegion();
                 }
               }}
-              className="min-h-[42px] sm:min-h-[44px] max-w-[84px] sm:max-w-none rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-6 sm:pr-8 pl-1.5 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
+              className="min-h-[40px] sm:min-h-[44px] max-w-[70px] sm:max-w-none rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-5 sm:pr-8 pl-1 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
             >
               {section === 'storefront' && (
                 <>
@@ -1111,8 +1114,23 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
 
               if (secId === 'hero') {
                 return (
-                  <div key={secId} data-section-id="hero" className="scroll-mt-20">
-                    <LuxuryHeroCarousel slides={heroSlides} />
+                  <div key={secId} data-section-id="hero" className="scroll-mt-20 space-y-3">
+                    <LuxuryHeroCarousel
+                      slides={heroSlides}
+                      intervalMs={(resolvedSiteContent.heroAutoplaySeconds ?? 6) * 1000}
+                    />
+                    <FlashOfferCountdownStrip
+                      banner={resolvedSiteContent.flashOfferBanner}
+                      onAction={(target) => {
+                        if (target === 'haraj' || target === 'real_estate') {
+                          navigateToSection(target);
+                        } else if (target === 'transport' || target === 'tracking') {
+                          openAuthPrompt();
+                        } else {
+                          document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
+                        }
+                      }}
+                    />
                   </div>
                 );
               }
@@ -1376,7 +1394,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                         setShowAllProducts((prev) => !prev);
                       }
                     }}
-                    className="inline-flex items-center gap-0.5 text-xs sm:text-sm font-bold text-[#B38E3A] hover:text-[#8C6D22] dark:text-[#D4AF5A] cursor-pointer whitespace-nowrap"
+                    className="min-h-[32px] px-2 rounded-lg inline-flex items-center gap-0.5 text-xs sm:text-sm font-bold text-[#9A782B] hover:text-[#785C1B] hover:bg-[#FAF6EE] dark:text-[#D4AF5A] cursor-pointer whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-[#C8A24D]"
                   >
                     <span>
                       {showAllProducts && !hasActiveGuestFilter ? 'عرض أقل' : 'عرض الكل'}
@@ -1553,7 +1571,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
 
               if (secId === 'promo_banners') {
                 return (
-                  <div key={secId} data-section-id="promo_banners">
+                  <div key={secId} data-section-id="promo_banners" className="space-y-4">
                     <InterfacePromoBanners
                       config={resolvedConfig}
                       placement="storefront"
@@ -1565,6 +1583,16 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                         }
                       }}
                       compact
+                    />
+                    <PromoVideosStrip
+                      videos={activePromoVideos}
+                      onNavigateSection={(target) => {
+                        if (target === 'storefront' || target === 'haraj' || target === 'real_estate') {
+                          navigateToSection(target);
+                        } else {
+                          openAuthPrompt();
+                        }
+                      }}
                     />
                   </div>
                 );
@@ -2033,6 +2061,23 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
           />
         </Suspense>
       )}
+
+      {/* Floating Cart Button */}
+      <div className="kanz-floating-cart-anchor fixed bottom-[72px] md:bottom-5 right-3 sm:right-5 z-[45] flex items-center">
+        <button
+          type="button"
+          onClick={() => openAuthPrompt('checkout', 'فتح سلة المشتريات وإتمام الطلب')}
+          aria-label="سلة الطلبات العائمة"
+          data-testid="floating-cart-btn"
+          className="group relative inline-flex items-center gap-2 px-3.5 sm:px-4 h-11 bg-gradient-to-l from-[#0E7C5B] to-[#044732] hover:from-[#0B6449] hover:to-[#033726] text-white rounded-full sm:rounded-2xl shadow-2xl border border-emerald-300/40 text-xs font-bold transition-all hover:scale-105 active:scale-[0.98] cursor-pointer backdrop-blur-md"
+        >
+          <ShoppingBag className="w-4 h-4 shrink-0 text-amber-300" />
+          <span className="font-black whitespace-nowrap">السلة</span>
+          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-amber-400 text-[#121619] text-[11px] font-black font-mono-num flex items-center justify-center shadow-xs tabular-nums">
+            {getCartDraftItemCount(undefined)}
+          </span>
+        </button>
+      </div>
     </div>
   );
 };

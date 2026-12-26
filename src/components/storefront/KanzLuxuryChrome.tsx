@@ -46,11 +46,13 @@ export interface LuxuryHeroSlide {
 interface LuxuryHeroCarouselProps {
   slides: LuxuryHeroSlide[];
   className?: string;
+  intervalMs?: number;
 }
 
 export const LuxuryHeroCarousel: React.FC<LuxuryHeroCarouselProps> = ({
   slides,
   className = '',
+  intervalMs = 6000,
 }) => {
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -58,6 +60,7 @@ export const LuxuryHeroCarousel: React.FC<LuxuryHeroCarouselProps> = ({
   const safeSlides = slides.length > 0 ? slides : [];
   const currentIndex = safeSlides.length > 0 ? activeIndex % safeSlides.length : 0;
   const activeSlide = safeSlides[currentIndex];
+  const safeIntervalMs = Math.max(3000, Math.min(30000, intervalMs || 6000));
 
   useEffect(() => {
     if (paused || safeSlides.length <= 1) return;
@@ -69,9 +72,9 @@ export const LuxuryHeroCarousel: React.FC<LuxuryHeroCarouselProps> = ({
     }
     const id = window.setInterval(() => {
       setActiveIndex((prev) => (prev + 1) % safeSlides.length);
-    }, 6000);
+    }, safeIntervalMs);
     return () => window.clearInterval(id);
-  }, [paused, safeSlides.length]);
+  }, [paused, safeSlides.length, safeIntervalMs]);
 
   if (!activeSlide) return null;
 
@@ -104,18 +107,18 @@ export const LuxuryHeroCarousel: React.FC<LuxuryHeroCarouselProps> = ({
         />
 
         {/* Editorial copy on the right side (RTL start) */}
-        <div className="relative z-10 w-full max-w-[66%] sm:max-w-[54%] px-4 sm:px-8 lg:px-10 py-5 sm:py-7 space-y-2 sm:space-y-3 text-right">
-          <h1 className="text-lg sm:text-2xl lg:text-[30px] font-extrabold text-[#1C1917] leading-snug text-balance">
+        <div className="relative z-10 w-full max-w-[74%] sm:max-w-[54%] px-4 sm:px-8 lg:px-10 py-4 sm:py-7 space-y-1.5 sm:space-y-3 text-right">
+          <h1 className="text-[15px] sm:text-2xl lg:text-[30px] font-extrabold text-[#1C1917] leading-snug text-balance line-clamp-3 sm:line-clamp-none">
             {activeSlide.title}
           </h1>
-          <p className="text-xs sm:text-sm lg:text-[15px] font-medium text-[#575046] leading-relaxed line-clamp-2">
+          <p className="text-[11px] sm:text-sm lg:text-[15px] font-medium text-[#4A433A] leading-relaxed line-clamp-2">
             {activeSlide.subtitle}
           </p>
           <div className="pt-1">
             <button
               type="button"
               onClick={activeSlide.onAction}
-              className="min-h-[38px] sm:min-h-[42px] px-5 sm:px-6 rounded-xl bg-[#C8A24D] hover:bg-[#B89038] text-[#171614] text-xs sm:text-sm font-extrabold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[38px] sm:min-h-[42px] px-4 sm:px-6 rounded-xl bg-[#C8A24D] hover:bg-[#B89038] text-[#171614] text-xs sm:text-sm font-extrabold shadow-xs transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C1917]"
             >
               {activeSlide.ctaLabel}
             </button>
@@ -123,10 +126,10 @@ export const LuxuryHeroCarousel: React.FC<LuxuryHeroCarouselProps> = ({
         </div>
       </div>
 
-      {/* Pagination indicator dots matching editorial banner */}
+      {/* Pagination indicator dots with generous touch target */}
       {safeSlides.length > 1 && (
         <div
-          className="flex items-center justify-center gap-1.5"
+          className="flex items-center justify-center gap-0.5"
           role="tablist"
           aria-label="شرائح العرض الرئيسي"
         >
@@ -140,12 +143,17 @@ export const LuxuryHeroCarousel: React.FC<LuxuryHeroCarouselProps> = ({
                 aria-selected={isActive}
                 aria-label={`عرض الشريحة ${idx + 1}: ${slide.title}`}
                 onClick={() => setActiveIndex(idx)}
-                className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                  isActive
-                    ? 'w-5 bg-[#1C1917]'
-                    : 'w-1.5 bg-[#D5C9B4] hover:bg-[#A6977D]'
-                }`}
-              />
+                className="min-w-[26px] min-h-[30px] flex items-center justify-center cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-[#C8A24D]"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`block h-1.5 rounded-full transition-all ${
+                    isActive
+                      ? 'w-5 bg-[#1C1917]'
+                      : 'w-1.5 bg-[#D5C9B4] hover:bg-[#A6977D]'
+                  }`}
+                />
+              </button>
             );
           })}
         </div>

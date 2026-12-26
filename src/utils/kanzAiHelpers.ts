@@ -8,6 +8,7 @@ import type {
   StoreVendor,
   YemeniDialectRegion,
 } from '../types/platform';
+import { sanitizeProactiveConfig } from './kanzLiveProactiveEngine';
 
 export type AiAssistantMode =
   | 'semantic_search'
@@ -903,6 +904,7 @@ export function mergeAiAssistantSettings(
       typeof raw?.defaultRate === 'number' && Number.isFinite(raw.defaultRate)
         ? Math.min(1.35, Math.max(0.7, Number(raw.defaultRate.toFixed(2))))
         : activePersona.speechRate ?? 1.0,
+    proactiveConfig: sanitizeProactiveConfig(raw?.proactiveConfig),
   };
 }
 

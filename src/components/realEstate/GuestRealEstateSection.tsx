@@ -304,13 +304,16 @@ export const GuestRealEstateSection: React.FC<GuestRealEstateSectionProps> = ({
           <p className="text-xs text-emerald-50/90 leading-relaxed max-w-2xl">
             {siteContent.realEstateSubtitle || 'استعرض عروض البيع والإيجار مع المساحة والغرف والموقع الجغرافي والتواصل المباشر مع الملاك والمكاتب العقارية.'}
           </p>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 text-[11px] sm:text-xs font-semibold text-[#FDE68A] font-mono-num tabular-nums">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-[11px] sm:text-xs font-semibold text-[#FDE68A] font-mono-num tabular-nums">
             <span>{filtered.length} عقار معروض</span>
+            <span aria-hidden="true" className="opacity-60">·</span>
             <span>أول إعلان مجاني فقط</span>
+            <span aria-hidden="true" className="opacity-60">·</span>
             <span>
-              ثم {subCfg.monthlyFeeYer.toLocaleString('en-US')} ر.ي لكل إعلان أو تجديد ({subCfg.durationDays} يوماً ويُحذف تلقائياً إن لم يُجدّد)
+              ثم {subCfg.monthlyFeeYer.toLocaleString('en-US')} ر.ي ({subCfg.durationDays} يوماً)
             </span>
-            <span>تغطية {activeGovs.length || 22} محافظة</span>
+            <span aria-hidden="true" className="opacity-60">·</span>
+            <span>{activeGovs.length || 22} محافظة</span>
           </div>
         </div>
         <button
@@ -318,7 +321,7 @@ export const GuestRealEstateSection: React.FC<GuestRealEstateSectionProps> = ({
           onClick={() =>
             onOpenAuthPrompt('post_real_estate', 'إضافة إعلان عقاري')
           }
-          className="min-h-[42px] px-4 sm:px-5 rounded-xl bg-[#D4A459] hover:bg-[#E0B56E] text-[#121619] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer whitespace-nowrap transition-colors"
+          className="w-full md:w-auto min-h-[44px] px-4 sm:px-5 rounded-xl bg-[#D4A459] hover:bg-[#E0B56E] text-[#121619] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           <Plus className="w-4 h-4" />
           <span>أضف إعلان عقار</span>

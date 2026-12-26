@@ -49,6 +49,10 @@ import {
   StorefrontTrustStrip,
   type LuxuryHeroSlide,
 } from './storefront/KanzLuxuryChrome';
+import {
+  FlashOfferCountdownStrip,
+  PromoVideosStrip,
+} from './storefront/PromoVideosStrip';
 import { formatCategoryLabel, formatStoreName } from '../utils/arabicTextHelper';
 import { sortStorefrontProducts } from '../utils/merchantStorefrontHelpers';
 import {
@@ -175,7 +179,12 @@ import {
   type PdfDocumentSpec,
 } from '../utils/pdfExport';
 import { evaluateOfferEffectiveStatus } from '../utils/businessEngine';
-import { mergeSiteContent, sanitizeSafeMediaUrl } from '../utils/siteContentEngine';
+import {
+  getActiveHeroSlides,
+  getActivePromoVideos,
+  mergeSiteContent,
+  sanitizeSafeMediaUrl,
+} from '../utils/siteContentEngine';
 import { resolveStoreTheme, resolveStoreType } from '../utils/storeThemeEngine';
 import {
   resolveStorefrontColorPalette,
@@ -2431,75 +2440,82 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         <div className="bg-white border-b border-[#EAE2D3]">
           <div className="max-w-[1520px] mx-auto px-3 sm:px-6 pt-3 sm:pt-4 pb-3 sm:pb-4 space-y-4">
             {showHeroSection && !activeSelectedStore && (
-              <LuxuryHeroCarousel
-                slides={[
-                  {
-                    id: 'sf-main',
-                    title: siteContent.storefrontHeadline || 'كنز اليمن الإلكتروني',
-                    subtitle:
-                      siteContent.storefrontDescription ||
-                      'أصالة التراث، جودة الحاضر — تسوّق بثقة مع حماية الضمان.',
-                    ctaLabel: siteContent.storefrontPrimaryCta || 'تصفح الآن',
+              <>
+                <LuxuryHeroCarousel
+                  intervalMs={(siteContent.heroAutoplaySeconds ?? 6) * 1000}
+                  slides={getActiveHeroSlides(siteContent).map((slide, idx) => ({
+                    id: slide.id,
+                    title: slide.title,
+                    subtitle: slide.subtitle,
+                    ctaLabel: slide.ctaLabel || 'تصفح الآن',
                     image:
-                      sanitizeSafeMediaUrl(siteContent.storefrontHeroImage, LUXURY_HERO_BANNER_IMG) ||
+                      sanitizeSafeMediaUrl(slide.imageUrl, LUXURY_HERO_BANNER_IMG) ||
                       LUXURY_HERO_BANNER_IMG,
-                    imagePosition: 'object-left',
-                    onAction: () =>
-                      (
-                        document.getElementById('storefront-curated-products') ||
-                        document.getElementById('catalog-section')
-                      )?.scrollIntoView({ behavior: 'smooth' }),
-                  },
-                  {
-                    id: 'sf-honey',
-                    title: 'عسل سدر وبن يمني أصيل',
-                    subtitle: 'منتجات مختارة مباشرة من المتاجر والمناحل المعتمدة.',
-                    ctaLabel: 'استكشف العسل والبن',
-                    image: '/src/assets/images/store_sidr_honey_1794956799738.jpg',
-                    imagePosition: 'object-center',
+                    imagePosition: idx === 0 ? 'object-left' : 'object-center',
                     onAction: () => {
-                      setSelectedMainCategoryId('all');
-                      setSelectedSubCategoryId('all');
-                      setSearchQuery('عسل');
+                      if (slide.externalUrl) {
+                        const safeUrl = sanitizeSafeMediaUrl(slide.externalUrl, '');
+                        if (safeUrl) {
+                          const anchor = document.createElement('a');
+                          anchor.href = safeUrl;
+                          anchor.target = '_blank';
+                          anchor.rel = 'noopener noreferrer';
+                          anchor.click();
+                        }
+                        return;
+                      }
+                      if (slide.searchQuery) {
+                        setSelectedMainCategoryId('all');
+                        setSelectedSubCategoryId('all');
+                        setSearchQuery(slide.searchQuery);
+                        (
+                          document.getElementById('storefront-curated-products') ||
+                          document.getElementById('catalog-section')
+                        )?.scrollIntoView({ behavior: 'smooth' });
+                        return;
+                      }
+                      if (slide.id === 'slide-offers') {
+                        setHubTabRequest({ tab: 'deals', seq: Date.now() });
+                        document
+                          .getElementById('storefront-engagement-hub')
+                          ?.scrollIntoView({ behavior: 'smooth' });
+                        return;
+                      }
+                      if (
+                        slide.targetSection === 'haraj' ||
+                        slide.targetSection === 'real_estate' ||
+                        slide.targetSection === 'transport' ||
+                        slide.targetSection === 'tracking'
+                      ) {
+                        onNavigateSection?.(slide.targetSection);
+                        return;
+                      }
                       (
                         document.getElementById('storefront-curated-products') ||
                         document.getElementById('catalog-section')
                       )?.scrollIntoView({ behavior: 'smooth' });
                     },
-                  },
-                  {
-                    id: 'sf-coffee',
-                    title: 'محاصيل البن والمشروبات اليمنية',
-                    subtitle: 'جودة تحميص فاخرة مع شحن موثوق لجميع المحافظات.',
-                    ctaLabel: 'تسوّق الآن',
-                    image: '/src/assets/images/store_mocha_coffee_1794956799801.jpg',
-                    imagePosition: 'object-center',
-                    onAction: () => {
-                      setSelectedMainCategoryId('all');
-                      setSelectedSubCategoryId('all');
-                      setSearchQuery('بن');
+                  })) satisfies LuxuryHeroSlide[]}
+                />
+                <FlashOfferCountdownStrip
+                  banner={siteContent.flashOfferBanner}
+                  onAction={(target) => {
+                    if (
+                      target === 'haraj' ||
+                      target === 'real_estate' ||
+                      target === 'transport' ||
+                      target === 'tracking'
+                    ) {
+                      onNavigateSection?.(target);
+                    } else {
                       (
                         document.getElementById('storefront-curated-products') ||
                         document.getElementById('catalog-section')
                       )?.scrollIntoView({ behavior: 'smooth' });
-                    },
-                  },
-                  {
-                    id: 'sf-offers',
-                    title: 'عروض الفلاش والخصومات الحصرية',
-                    subtitle: 'تابع القصص الحية واغتنم عروض اليوم قبل انتهاء الوقت.',
-                    ctaLabel: 'شاهد العروض',
-                    image: '/src/assets/images/cat_yemen_perfume_1797884523899.jpg',
-                    imagePosition: 'object-center',
-                    onAction: () => {
-                      setHubTabRequest({ tab: 'deals', seq: Date.now() });
-                      document
-                        .getElementById('storefront-engagement-hub')
-                        ?.scrollIntoView({ behavior: 'smooth' });
-                    },
-                  },
-                ] satisfies LuxuryHeroSlide[]}
-              />
+                    }
+                  }}
+                />
+              </>
             )}
             {showCategoriesSection && categoriesCarouselBanner}
           </div>
@@ -2943,12 +2959,25 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
                 if (secId === 'promo_banners') {
                   return (
-                    <div key={secId} data-section-id="promo_banners">
+                    <div key={secId} data-section-id="promo_banners" className="space-y-4">
                       <InterfacePromoBanners
                         config={config}
                         placement="storefront"
                         onNavigateSection={onNavigateSection}
                         compact
+                      />
+                      <PromoVideosStrip
+                        videos={getActivePromoVideos(siteContent)}
+                        onNavigateSection={(target) => {
+                          if (
+                            target === 'haraj' ||
+                            target === 'real_estate' ||
+                            target === 'transport' ||
+                            target === 'tracking'
+                          ) {
+                            onNavigateSection?.(target);
+                          }
+                        }}
                       />
                     </div>
                   );
@@ -5551,7 +5580,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       )}
 
       {/* Floating Cart Button symmetrically aligned across from the Live Assistant launcher */}
-      <div className="kanz-floating-cart-anchor fixed bottom-[66px] md:bottom-5 right-3 sm:right-5 z-[45] flex items-center">
+      <div className="kanz-floating-cart-anchor fixed bottom-[72px] md:bottom-5 right-3 sm:right-5 z-[45] flex items-center">
         <button
           type="button"
           onClick={() => setCartOpen(true)}

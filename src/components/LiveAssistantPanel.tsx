@@ -50,7 +50,11 @@ import {
   convertFromBaseYer,
   formatCurrencyAmount,
 } from '../utils/currencyEngine';
-import { getStoredVoiceSpeed, playArabicSpeech } from '../utils/arabicSpeechPlayer';
+import {
+  getStoredVoiceSpeed,
+  playArabicSpeech,
+  unlockArabicAudioPlayback,
+} from '../utils/arabicSpeechPlayer';
 import { formatReplyForVoiceSpeech } from '../lib/ai/lahgtnaOmniVoiceCore';
 import { resolveActiveAiPersona, type AiMatchedItem } from '../utils/kanzAiHelpers';
 import {
@@ -112,6 +116,8 @@ interface LiveAssistantPanelProps {
   onSelectMatch?: (item: AiMatchedItem) => void;
   onNavigateSection?: (section: AppSection) => void;
   onNavigateAdminTab?: (tabId: string) => void;
+  readyMissionCount?: number;
+  onOpenEngagementHub?: () => void;
   onCloseDrawer?: () => void;
 }
 
@@ -163,10 +169,13 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
   onSelectMatch,
   onNavigateSection,
   onNavigateAdminTab,
+  readyMissionCount = 0,
+  onOpenEngagementHub,
   onCloseDrawer,
 }) => {
   const currencyConfig = config.currencyConfig || DEFAULT_CURRENCY_CONFIG;
-  const firstName = currentUser.name.split(' ')[0] || 'عزيزي';
+  const isGuestVisitor = !currentUser.id || currentUser.id === 'guest-visitor';
+  const firstName = isGuestVisitor ? 'ضيفنا العزيز' : currentUser.name.split(' ')[0] || 'عزيزي';
   const welcomeMessage = `أهلاً بك يا ${firstName}! بماذا أساعدك اليوم؟`;
 
   const [selectedPersonaId, setSelectedPersonaId] = useState<string>('');
@@ -491,6 +500,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
           gender: activePersona.gender,
           speechEngine: activeAiSettings.speechEngine,
           preferGeminiNeural: activeAiSettings.useServerGeminiTts,
+          publicFallbackOnly: isGuestVisitor,
           signal: controller.signal,
           onAudioElement: (el) => {
             ttsAudioRef.current = el;
@@ -523,7 +533,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
         }
       }
     },
-    [activeAiSettings, activeDialect, activePersona, stopFallbackSpeech, updateSpeakingState]
+    [activeAiSettings, activeDialect, activePersona, isGuestVisitor, stopFallbackSpeech, updateSpeakingState]
   );
 
   useEffect(() => {
@@ -813,6 +823,18 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
   ]);
 
   const startLiveVoiceSession = useCallback(async () => {
+    if (isGuestVisitor) {
+      cloudLiveReadyRef.current = false;
+      setCloudLiveReady(false);
+      setEngineBadge('sovereign_continuous');
+      setConnState('idle');
+      setVoiceHint('الوضع الصوتي المجاني للضيوف — تكلّم أو اكتب طلبك');
+      if (!hasGreetedRef.current) {
+        hasGreetedRef.current = true;
+        void speakFallbackArabicRef.current(welcomeMessageRef.current);
+      }
+      return;
+    }
     if (
       wsRef.current &&
       (wsRef.current.readyState === WebSocket.OPEN ||
@@ -987,7 +1009,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
       setConnState('idle');
       setVoiceHint('الوضع السيادي المستمر (مجاني) — تحدث أو اكتب طلبك');
     }
-  }, [attachMicrophoneToLiveWs]);
+  }, [attachMicrophoneToLiveWs, isGuestVisitor]);
 
   // Auto-open live voice and greet once on mount without tearing down on parent polls
   useEffect(() => {
@@ -2027,7 +2049,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
 
       {/* Minimal Top Bar + Driving Mode + Free Uninterrupted Indicator */}
       <header className="relative z-10 px-4 sm:px-6 pt-3 pb-2 flex flex-col gap-2.5 shrink-0 border-b border-white/10">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <span
               className={`w-2.5 h-2.5 rounded-full shrink-0 ${
@@ -2069,7 +2091,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto shrink-0">
             {engineBadge !== 'gemini_live' && connState !== 'connecting' && (
               <button
                 type="button"
@@ -2077,7 +2099,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
                 onClick={() => void startLiveVoiceSession()}
                 title="إعادة محاولة الاتصال بالصوت المباشر"
                 aria-label="إعادة الاتصال بالصوت المباشر"
-                className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-emerald-200 cursor-pointer transition-colors shrink-0"
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-emerald-200 cursor-pointer transition-colors shrink-0"
               >
                 <RefreshCw className="w-4 h-4" />
               </button>
@@ -2089,7 +2111,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
               aria-pressed={showTranscriptLog}
               title="سجل المحادثة"
               aria-label="عرض سجل المحادثة"
-              className={`h-10 px-2.5 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+              className={`h-9 w-9 sm:h-10 sm:w-auto sm:px-2.5 rounded-full border text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                 showTranscriptLog
                   ? 'bg-[#0E7C5B] border-emerald-300/60 text-white'
                   : 'bg-white/10 hover:bg-white/15 border-white/15 text-emerald-100'
@@ -2097,7 +2119,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
             >
               <MessageSquareText className="w-4 h-4 shrink-0" />
               {transcriptLog.length > 0 && (
-                <span className="font-mono-num text-[10px]">{transcriptLog.length}</span>
+                <span className="hidden sm:inline font-mono-num text-[10px]">{transcriptLog.length}</span>
               )}
             </button>
             <button
@@ -2105,7 +2127,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
               data-testid="live-dock-toggle-btn"
               onClick={() => setLiveDisplayMode('minimized')}
               title="تصغير كنز لايف إلى الأيقونة ومواصلة التصفح والتنقل"
-              className="h-10 px-3 rounded-full border border-emerald-400/40 bg-[#0E7C5B]/25 hover:bg-[#0E7C5B] text-[11px] font-bold flex items-center gap-1.5 text-emerald-100 hover:text-white cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              className="h-9 w-9 sm:h-10 sm:w-auto sm:px-3 rounded-full border border-emerald-400/40 bg-[#0E7C5B]/25 hover:bg-[#0E7C5B] text-[11px] font-bold flex items-center justify-center gap-1.5 text-emerald-100 hover:text-white cursor-pointer transition-colors whitespace-nowrap shrink-0"
             >
               <Minimize2 className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">تصغير للأيقونة</span>
@@ -2116,7 +2138,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
               onClick={() => setDrivingMode((v) => !v)}
               aria-pressed={drivingMode}
               title="تفعيل الاستماع المستمر أثناء القيادة"
-              className={`h-10 px-3 rounded-full border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+              className={`h-9 w-9 sm:h-10 sm:w-auto sm:px-3 rounded-full border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                 drivingMode
                   ? 'bg-[#0E7C5B] border-emerald-300/60 text-white shadow-md'
                   : 'bg-white/10 hover:bg-white/15 border-white/15 text-emerald-100'
@@ -2125,12 +2147,35 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
               <Car className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">وضع القيادة</span>
             </button>
+            {onOpenEngagementHub && (
+              <button
+                type="button"
+                data-testid="live-open-engagement-hub-btn"
+                onClick={() => {
+                  onCloseDrawer?.();
+                  onOpenEngagementHub();
+                }}
+                title="العروض والحملات والتحديات اليومية"
+                className="h-9 sm:h-10 px-2.5 sm:px-3 rounded-full border border-amber-300/45 bg-amber-500/20 hover:bg-amber-500/35 text-[11px] font-bold flex items-center gap-1 text-amber-100 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              >
+                <span className="sm:hidden">العروض</span>
+                <span className="hidden sm:inline">العروض والتحديات</span>
+                {readyMissionCount > 0 && (
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-[#121619] text-[10px] font-black inline-flex items-center justify-center tabular-nums">
+                    {readyMissionCount}
+                  </span>
+                )}
+              </button>
+            )}
 
             <button
               type="button"
-              onClick={() => setSpeakerMuted((s) => !s)}
+              onClick={() => {
+                unlockArabicAudioPlayback();
+                setSpeakerMuted((s) => !s);
+              }}
               aria-label={speakerMuted ? 'تشغيل صوت المساعد' : 'كتم صوت المساعد'}
-              className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center text-white cursor-pointer transition-colors shrink-0"
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center text-white cursor-pointer transition-colors shrink-0"
             >
               {speakerMuted ? (
                 <VolumeX className="w-4 h-4 text-amber-300" />
@@ -2143,7 +2188,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
               data-testid="live-close-btn"
               onClick={handleCloseLive}
               aria-label="إغلاق وضع المساعد لايف"
-              className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer transition-colors shrink-0"
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer transition-colors shrink-0"
             >
               <X className="w-4 h-4" />
             </button>

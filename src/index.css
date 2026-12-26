@@ -312,6 +312,19 @@ html.kanz-lite-mode .kanz-lite-hide-media {
   );
 }
 
+@media (max-width: 639px) {
+  .kanz-hero-fade {
+    background-image: linear-gradient(
+      to left,
+      #f3ece1 0%,
+      #f3ece1 52%,
+      rgba(243, 236, 225, 0.92) 66%,
+      rgba(243, 236, 225, 0.45) 82%,
+      rgba(243, 236, 225, 0) 100%
+    );
+  }
+}
+
 [data-platform-theme="obsidian_dark"] .kanz-hero-banner {
   background-color: #111722;
   border-color: #253041;

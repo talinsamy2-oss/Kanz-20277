@@ -42,6 +42,8 @@ import {
   type VoiceLibraryDiagnosticReport,
 } from '../../utils/arabicSpeechPlayer';
 import { LAHGTNA_OMNIVOICE_PRESETS } from '../../lib/ai/lahgtnaOmniVoiceCore';
+import { KanzLiveProactiveAdminTab } from './KanzLiveProactiveAdminTab';
+import { sanitizeProactiveConfig } from '../../utils/kanzLiveProactiveEngine';
 
 interface AiVoiceControlPanelProps {
   settings?: AiAssistantSettings;
@@ -71,6 +73,7 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
   const [runningDiagnostics, setRunningDiagnostics] = useState(false);
   const [diagnostics, setDiagnostics] = useState<VoiceLibraryDiagnosticReport | null>(null);
   const [presetGenderFilter, setPresetGenderFilter] = useState<'all' | 'male' | 'female'>('all');
+  const [studioTab, setStudioTab] = useState<'voice' | 'proactive'>('voice');
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -216,7 +219,10 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
   const handleResetDefaults = () => {
     stopPreviewAudio();
     const defaults = mergeAiAssistantSettings(DEFAULT_AI_ASSISTANT_SETTINGS);
-    setDraft(defaults);
+    setDraft((prev) => ({
+      ...defaults,
+      proactiveConfig: prev.proactiveConfig ?? defaults.proactiveConfig,
+    }));
     setEditingPersonaId(defaults.activePersonaId);
     setSamplePhrase(defaults.customGreeting);
     setStatusMsg('تمت استعادة الشخصيات اليمنية الافتراضية (8 شخصيات) مع ضبط النغمات الطبيعية.');
@@ -507,7 +513,45 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
           </div>
         )}
 
+        {/* Segmented Studio Switcher */}
+        <div
+          className="inline-flex w-full sm:w-auto p-1 bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl gap-1"
+          role="tablist"
+          aria-label="أقسام استوديو كنز لايف"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={studioTab === 'voice'}
+            data-testid="studio-tab-voice"
+            onClick={() => setStudioTab('voice')}
+            className={`flex-1 sm:flex-none px-4 min-h-[40px] rounded-lg text-xs font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+              studioTab === 'voice'
+                ? 'bg-[#0E7C5B] text-white shadow-sm'
+                : 'text-[#121619] hover:bg-white'
+            }`}
+          >
+            استوديو الأصوات والشخصيات
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={studioTab === 'proactive'}
+            data-testid="studio-tab-proactive"
+            onClick={() => setStudioTab('proactive')}
+            className={`flex-1 sm:flex-none px-4 min-h-[40px] rounded-lg text-xs font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+              studioTab === 'proactive'
+                ? 'bg-[#0E7C5B] text-white shadow-sm'
+                : 'text-[#121619] hover:bg-white'
+            }`}
+          >
+            النبضات والحملات والتحديات
+          </button>
+        </div>
+
         {/* Global Settings Grid */}
+        {studioTab === 'voice' && (
+        <>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-[#ECE9E1]">
           <div className="p-3 bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl space-y-1">
             <div className="text-xs font-bold text-[#121619] flex items-center justify-between">
@@ -714,8 +758,35 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
             })}
           </div>
         </div>
+        </>
+        )}
       </div>
 
+      {studioTab === 'proactive' ? (
+        <KanzLiveProactiveAdminTab
+          config={sanitizeProactiveConfig(draft.proactiveConfig)}
+          onChange={(nextProactive) =>
+            setDraft((prev) => ({
+              ...prev,
+              proactiveConfig: sanitizeProactiveConfig(nextProactive),
+            }))
+          }
+          onPreviewVoice={(text) =>
+            void handlePreviewVoice({
+              text,
+              voiceName: editingPersona?.voiceName || draft.voiceName,
+              dialect: editingPersona?.dialect || draft.dialect,
+              stylePrompt: editingPersona?.ttsStylePrompt || '',
+              personaId: editingPersona?.id || draft.activePersonaId,
+              speechRate: editingPersona?.speechRate ?? 1.0,
+              pitch:
+                editingPersona?.pitch ?? (editingPersona?.gender === 'female' ? 1.14 : 0.76),
+              gender: editingPersona?.gender ?? 'male',
+            })
+          }
+        />
+      ) : (
+      <>
       {/* Personas Carousel & Grid */}
       <div className="bg-white border border-[#E2DFD7] rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1294,6 +1365,8 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );
