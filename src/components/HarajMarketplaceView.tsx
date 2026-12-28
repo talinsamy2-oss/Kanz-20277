@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
 import {
   Plus,
   MapPin,
@@ -58,6 +59,8 @@ import {
   getActivePaymentMethods,
   validateRealTransferReference,
 } from '../utils/paymentMethodsEngine';
+import { SimilarOffersSection } from './ui/SimilarOffersSection';
+import { rankSimilarOffers } from '../utils/similarOffers';
 import { compressImageToDataUrl } from '../utils/imageHelpers';
 import { resolveHarajImageSrc } from '../utils/harajMedia';
 import { mergeSiteContent, sanitizeSafeMediaUrl } from '../utils/siteContentEngine';
@@ -575,6 +578,26 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
     () => listings.find((l) => l.id === selectedListingId) || null,
     [listings, selectedListingId]
   );
+  const detailScrollRef = useRef<HTMLDivElement>(null);
+
+  const similarListings = useMemo(() => {
+    if (!selectedListing) return [];
+    const activePool = listings.filter((l) => l.status === 'active' || l.status === 'reserved');
+    return rankSimilarOffers({
+      currentId: selectedListing.id,
+      items: activePool,
+      getId: (item) => item.id,
+      getTitle: (item) => item.title,
+      getCategory: (item) => item.category,
+      getGovernorate: (item) => item.governorate,
+      getPrice: (item) => item.price,
+      currentCategory: selectedListing.category,
+      currentGovernorate: selectedListing.governorate,
+      currentTitle: selectedListing.title,
+      currentPrice: selectedListing.price,
+      limit: 9,
+    });
+  }, [selectedListing, listings]);
 
   const selectedMessages = useMemo(
     () =>
@@ -839,6 +862,7 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
 
   return (
     <div className="space-y-4">
+      <CharacterDialogueBanner section="haraj" className="mx-3.5 sm:mx-6 mt-3" />
       {/* Unified Compact Sticky Top Control Bar right at the top */}
       <UnifiedFilterBar
         testId="haraj-unified-filter-bar"
@@ -2125,7 +2149,7 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
             </div>
 
             {/* Body */}
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-6">
+            <div ref={detailScrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-6">
               {errorMsg && (
                 <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-xs flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
@@ -2840,6 +2864,27 @@ export const HarajMarketplaceView: React.FC<HarajMarketplaceViewProps> = ({
                   </button>
                 </form>
               </div>
+
+              <SimilarOffersSection
+                scope="haraj"
+                heading="إعلانات مشابهة"
+                categoryKey={selectedListing.category}
+                categoryLabel={HARAJ_CATEGORY_LABELS[selectedListing.category]}
+                governorate={selectedListing.governorate}
+                items={similarListings.map((item) => ({
+                  id: item.id,
+                  title: item.title,
+                  image: item.images?.[0],
+                  category: item.category,
+                  governorate: item.governorate,
+                  price: item.price,
+                }))}
+                onSelectItem={(id) => {
+                  setActiveImageIdx(0);
+                  setSelectedListingId(id);
+                  detailScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+              />
             </div>
           </div>
         </div>

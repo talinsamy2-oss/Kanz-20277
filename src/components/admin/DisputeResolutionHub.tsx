@@ -7,7 +7,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type { ChatMessage, PlatformOrder } from '../../types/platform';
-import { ORDER_STATUS_LABELS, formatYER } from '../../utils/commissionEngine';
+import { formatYER, getOrderStatusLabel, isStorePickupOrder } from '../../utils/commissionEngine';
 
 interface DisputeResolutionHubProps {
   orders: PlatformOrder[];
@@ -217,8 +217,10 @@ export const DisputeResolutionHub: React.FC<DisputeResolutionHubProps> = ({
                     {activeDispute.customerName} ← {activeDispute.storeName}
                   </h4>
                   <p className="text-xs text-[#4B5563]">
-                    حالة التوصيل: {ORDER_STATUS_LABELS[activeDispute.status]} · السائق:{' '}
-                    {activeDispute.driverName || 'لم يعين'}
+                    حالة الطلب: {getOrderStatusLabel(activeDispute)} ·{' '}
+                    {isStorePickupOrder(activeDispute)
+                      ? 'استلام مباشر من المتجر'
+                      : `السائق: ${activeDispute.driverName || 'لم يعين'}`}
                   </p>
                 </div>
                 {onOpenTracking && (

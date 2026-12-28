@@ -6,6 +6,7 @@ import {
   extractSizeTokenFromTitle,
   findSiblingSizeProducts,
   formatVariantCountLabel,
+  getCardVariantChips,
   getProductDisplayPriceRange,
   isVariantAvailable,
   normalizeProductVariants,
@@ -144,4 +145,25 @@ test('findSiblingSizeProducts finds same-store products differing by size or wei
   assert.equal(siblings.length, 1);
   assert.equal(siblings[0].product.id, 'r10');
   assert.equal(siblings[0].sizeLabel, '10 كجم');
+});
+
+test('getCardVariantChips caps displayed sizes cleanly and computes availability and extraCount', () => {
+  const variants = [
+    { id: 'v1', label: '250 جم', price: 4800, inStock: true, stockQty: 10 },
+    { id: 'v2', label: '500 جم', price: 9250, inStock: false, stockQty: 0 },
+    { id: 'v3', label: '1 كجم', price: 17500, inStock: true, stockQty: 5 },
+    { id: 'v4', label: '2 كجم', price: 33500, inStock: true, stockQty: 2 },
+  ];
+
+  const capped = getCardVariantChips(variants, true, 3);
+  assert.equal(capped.chips.length, 3);
+  assert.equal(capped.extraCount, 1);
+  assert.equal(capped.chips[0].available, true);
+  assert.equal(capped.chips[1].available, false);
+
+  const parentOut = getCardVariantChips(variants, false, 3);
+  assert.equal(parentOut.chips.every((c) => c.available === false), true);
+
+  const empty = getCardVariantChips(undefined, true, 3);
+  assert.deepEqual(empty, { chips: [], extraCount: 0 });
 });

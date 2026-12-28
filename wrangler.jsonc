@@ -1,0 +1,20 @@
+{
+  "name": "kanz",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "kanz-db",
+      "database_id": "ae0ebddd-addc-4391-87b6-91816238e28f"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

@@ -13,6 +13,7 @@ import type {
   TodayPickConfig,
 } from '../types/platform';
 import { sanitizeStorefrontPresentationSettings } from './storefrontLayoutEngine';
+import { DEFAULT_FLOATING_BUTTONS } from './floatingButtonsConfig';
 
 export const DEFAULT_SITE_CONTENT: SiteContentConfig = {
   siteName: 'كنز اليمن',
@@ -105,6 +106,7 @@ export const DEFAULT_SITE_CONTENT: SiteContentConfig = {
     showQuickAction: true,
     showVerifiedBadge: true,
   },
+  floatingButtons: DEFAULT_FLOATING_BUTTONS,
   transportKicker: 'خدمة النقل المباشر والشحن الذكي في كنز اليمن',
   transportTitle: 'اطلب سائق توصيل أو وسيلة شحن داخل المدينة وبين المحافظات',
   transportSubtitle:

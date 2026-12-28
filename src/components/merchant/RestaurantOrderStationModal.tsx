@@ -40,6 +40,7 @@ import type {
 import {
   ESCROW_STAGE_LABELS,
   formatYER,
+  isStorePickupOrder,
 } from '../../utils/commissionEngine';
 import { resolveOrderEscrowStage } from '../../utils/accountingEngine';
 import { buildPlatformOrderPdfSpec, type PdfDocumentSpec } from '../../utils/pdfExport';
@@ -49,6 +50,7 @@ import {
   resolveOrderStationStage,
   resolveStoreOrderPlan,
   getStationStageMeta,
+  getOrderStationStageLabels,
   calculateOrderAgeMinutes,
   formatOrderAgeAr,
   buildWhatsAppCustomerMessage,
@@ -233,6 +235,9 @@ export const RestaurantOrderStationModal: React.FC<
   const [actionError, setActionError] = useState<string>('');
   const [confirmCancelOrder, setConfirmCancelOrder] =
     useState<PlatformOrder | null>(null);
+  const [customerPinInputs, setCustomerPinInputs] = useState<
+    Record<string, string>
+  >({});
   const [previewImageItem, setPreviewImageItem] = useState<{
     src: string;
     title: string;
@@ -684,6 +689,12 @@ export const RestaurantOrderStationModal: React.FC<
               {filteredOrders.map((order) => {
                 const stage = resolveOrderStationStage(order);
                 const meta = getStationStageMeta(stage, displayedPlan.storeType);
+                const stageLabels = getOrderStationStageLabels(
+                  order,
+                  stage,
+                  displayedPlan.storeType
+                );
+                const isPickupOrder = stageLabels.isPickup;
                 const age = calculateOrderAgeMinutes(order.createdAt);
                 const ageInfo = formatOrderAgeAr(age);
                 const isBusy = actionInProgressId === order.id;
@@ -720,7 +731,7 @@ export const RestaurantOrderStationModal: React.FC<
                         className={`text-xs font-extrabold flex items-center gap-1 shrink-0 ${meta.textColor}`}
                       >
                         {getStationStageIcon(stage, displayedPlan.iconKey)}
-                        <span>{meta.badgeLabel}</span>
+                        <span>{stageLabels.badgeLabel}</span>
                       </div>
                     </div>
 
@@ -747,8 +758,11 @@ export const RestaurantOrderStationModal: React.FC<
                         </a>
                       </div>
                       <div className="text-[#4B5563] text-[11px] leading-relaxed">
-                        {order.dropoffGovernorate} · {order.dropoffDistrict}
-                        {order.dropoffAddress ? ` · ${order.dropoffAddress}` : ''}
+                        {isPickupOrder
+                          ? `استلام مباشر من مقر المتجر (بدون توصيل / بدون سائق) — ${store.governorate} · ${store.district}`
+                          : `${order.dropoffGovernorate} · ${order.dropoffDistrict}${
+                              order.dropoffAddress ? ` · ${order.dropoffAddress}` : ''
+                            }`}
                       </div>
                     </div>
 
@@ -812,8 +826,21 @@ export const RestaurantOrderStationModal: React.FC<
                       </div>
                     </div>
 
-                    {/* Pickup PIN & Driver Info */}
-                    {order.pickupPin &&
+                    {/* Pickup PIN & Driver Info (Only for delivery orders) OR Direct Pickup Banner */}
+                    {isPickupOrder ? (
+                      stage !== 'delivered' &&
+                      stage !== 'disputed_or_cancelled' && (
+                        <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2 text-xs text-[#065F46]">
+                          <div className="flex items-center gap-2 font-bold">
+                            <Store className="w-4 h-4 shrink-0 text-[#0E7C5B]" />
+                            <span>
+                              استلام مباشر من المتجر — يحضر العميل بنفسه (بدون سائق)
+                            </span>
+                          </div>
+                        </div>
+                      )
+                    ) : (
+                      order.pickupPin &&
                       stage !== 'delivered' &&
                       stage !== 'disputed_or_cancelled' && (
                         <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between gap-2">
@@ -837,7 +864,8 @@ export const RestaurantOrderStationModal: React.FC<
                             size={44}
                           />
                         </div>
-                      )}
+                      )
+                    )}
 
                     {/* Financial Summary */}
                     <div className="flex items-center justify-between text-xs pt-1 border-t border-[#F2EFE9]">
@@ -893,12 +921,68 @@ export const RestaurantOrderStationModal: React.FC<
                           className="w-full py-2.5 px-4 bg-blue-600 text-white text-xs font-bold rounded-xl hover:bg-blue-700 disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5 shadow-xs"
                         >
                           <PackageCheck className="w-4 h-4" />
-                          <span>{displayedPlan.actionLabels.markReadyAr}</span>
+                          <span>
+                            {isPickupOrder
+                              ? 'جاهز للاستلام من المتجر'
+                              : displayedPlan.actionLabels.markReadyAr}
+                          </span>
                         </button>
                       )}
 
                       {stage === 'ready_for_pickup' &&
-                        (order.status === 'driver_assigned' ? (
+                        (isPickupOrder ? (
+                          <div className="space-y-2">
+                            <div className="py-2 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-[#065F46] flex items-center gap-1.5">
+                              <Store className="w-3.5 h-3.5 shrink-0 text-[#0E7C5B]" />
+                              <span>
+                                جاهز بالمتجر — بانتظار حضور العميل للاستلام
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={6}
+                                value={customerPinInputs[order.id] || ''}
+                                onChange={(e) =>
+                                  setCustomerPinInputs((prev) => ({
+                                    ...prev,
+                                    [order.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="رمز العميل (اختياري)"
+                                aria-label={`رمز استلام العميل للطلب ${order.trackingCode}`}
+                                className="w-36 px-2.5 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl font-mono-num focus:outline-none focus:ring-1 focus:ring-[#0E7C5B]"
+                              />
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  const pin = (
+                                    customerPinInputs[order.id] || ''
+                                  ).trim();
+                                  handleAdvanceStatus(
+                                    order,
+                                    'delivered',
+                                    pin ? { deliveryPin: pin } : undefined
+                                  );
+                                }}
+                                className="flex-1 py-2.5 px-3 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5 shadow-xs"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                                <span>تأكيد تسليم الطلب للعميل</span>
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setConfirmCancelOrder(order)}
+                              className="w-full py-2 px-2 bg-red-50 border border-red-200 text-red-700 text-[11px] font-bold rounded-xl hover:bg-red-100 disabled:opacity-50 cursor-pointer"
+                            >
+                              {displayedPlan.actionLabels.rejectOrCancelAr}
+                            </button>
+                          </div>
+                        ) : order.status === 'driver_assigned' ? (
                           <button
                             type="button"
                             disabled={isBusy}
@@ -996,6 +1080,12 @@ export const RestaurantOrderStationModal: React.FC<
               {filteredOrders.map((order) => {
                 const stage = resolveOrderStationStage(order);
                 const meta = getStationStageMeta(stage, displayedPlan.storeType);
+                const stageLabels = getOrderStationStageLabels(
+                  order,
+                  stage,
+                  displayedPlan.storeType
+                );
+                const isPickupOrder = stageLabels.isPickup;
                 const age = calculateOrderAgeMinutes(order.createdAt);
                 const ageInfo = formatOrderAgeAr(age);
                 const isBusy = actionInProgressId === order.id;
@@ -1018,7 +1108,7 @@ export const RestaurantOrderStationModal: React.FC<
                             className={`font-bold flex items-center gap-1 ${meta.textColor}`}
                           >
                             {getStationStageIcon(stage, displayedPlan.iconKey)}
-                            <span>{meta.labelAr}</span>
+                            <span>{stageLabels.labelAr}</span>
                           </span>
                           <span aria-hidden="true" className="text-[#9CA3AF]">
                             ·
@@ -1029,8 +1119,9 @@ export const RestaurantOrderStationModal: React.FC<
                           </span>
                         </div>
                         <div className="text-sm font-bold text-[#121619]">
-                          {order.customerName} — {order.dropoffGovernorate} (
-                          {order.dropoffDistrict})
+                          {isPickupOrder
+                            ? `${order.customerName} — استلام مباشر من المتجر (بدون توصيل)`
+                            : `${order.customerName} — ${order.dropoffGovernorate} (${order.dropoffDistrict})`}
                         </div>
 
                         {/* Horizontal Visual Item Thumbnails Strip */}
@@ -1119,12 +1210,25 @@ export const RestaurantOrderStationModal: React.FC<
                             }
                             className="px-4 py-1.5 bg-blue-600 text-white text-xs font-bold rounded-xl hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
                           >
-                            {displayedPlan.actionLabels.markReadyShortAr}
+                            {isPickupOrder
+                              ? 'جاهز للاستلام'
+                              : displayedPlan.actionLabels.markReadyShortAr}
                           </button>
                         )}
 
                         {stage === 'ready_for_pickup' &&
-                          (order.status === 'driver_assigned' ? (
+                          (isPickupOrder ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                handleAdvanceStatus(order, 'delivered')
+                              }
+                              className="px-4 py-1.5 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer"
+                            >
+                              تأكيد تسليم العميل
+                            </button>
+                          ) : order.status === 'driver_assigned' ? (
                             <button
                               type="button"
                               disabled={isBusy}

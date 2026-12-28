@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
 import {
   Building2,
   Home,
@@ -58,6 +59,8 @@ import {
   formatRealEstateSpecsSummary,
   isRealEstateAdExpired,
 } from '../utils/realEstateEngine';
+import { SimilarOffersSection } from './ui/SimilarOffersSection';
+import { rankSimilarOffers } from '../utils/similarOffers';
 import {
   WALLET_LABELS,
   formatYER,
@@ -290,6 +293,28 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
   const [subError, setSubError] = useState('');
   const [selectedAdForDetail, setSelectedAdForDetail] =
     useState<RealEstateAd | null>(null);
+  const detailScrollRef = useRef<HTMLDivElement>(null);
+
+  const similarAds = useMemo(() => {
+    if (!selectedAdForDetail) return [];
+    const activePool = ads.filter(
+      (a) => a.status === 'active' && !isRealEstateAdExpired(a)
+    );
+    return rankSimilarOffers({
+      currentId: selectedAdForDetail.id,
+      items: activePool,
+      getId: (a) => a.id,
+      getTitle: (a) => a.title,
+      getCategory: (a) => a.category,
+      getGovernorate: (a) => a.governorate,
+      getPrice: (a) => a.price,
+      currentCategory: selectedAdForDetail.category,
+      currentGovernorate: selectedAdForDetail.governorate,
+      currentTitle: selectedAdForDetail.title,
+      currentPrice: selectedAdForDetail.price,
+      limit: 9,
+    });
+  }, [selectedAdForDetail, ads]);
   const [renewingAd, setRenewingAd] = useState<RealEstateAd | null>(null);
   const [reportingAd, setReportingAd] = useState<RealEstateAd | null>(null);
 
@@ -870,6 +895,9 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
 
   return (
     <div className="min-h-screen kanz-theme-root pb-24">
+      <div className="max-w-[1440px] mx-auto px-3.5 sm:px-6 pt-3 pb-2">
+        <CharacterDialogueBanner section="real_estate" />
+      </div>
       {/* Unified Compact Sticky Top Control Bar right at top of window */}
       <UnifiedFilterBar
         testId="realestate-unified-filter-bar"
@@ -2039,7 +2067,10 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
           }}
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
         >
-          <div className="bg-white rounded-3xl max-w-3xl w-full max-h-[92dvh] overflow-y-auto overscroll-contain shadow-2xl border border-slate-100 my-4">
+          <div
+            ref={detailScrollRef}
+            className="bg-white rounded-3xl max-w-3xl w-full max-h-[92dvh] overflow-y-auto overscroll-contain shadow-2xl border border-slate-100 my-4"
+          >
             {/* Modal Header */}
             <div className="sticky top-0 bg-white/95 backdrop-blur-md px-6 py-4 border-b border-slate-100 flex items-center justify-between z-10">
               <div className="flex items-center gap-2">
@@ -2425,6 +2456,31 @@ export const RealEstateView: React.FC<RealEstateViewProps> = ({
                   )}
                 </div>
               </div>
+
+              <SimilarOffersSection
+                scope="real_estate"
+                heading="عقارات مشابهة"
+                categoryKey={selectedAdForDetail.category}
+                categoryLabel={REAL_ESTATE_CATEGORY_LABELS[selectedAdForDetail.category]}
+                governorate={selectedAdForDetail.governorate}
+                items={similarAds.map((item) => ({
+                  id: item.id,
+                  title: item.title,
+                  image: item.images?.[0],
+                  category: item.category,
+                  governorate: item.governorate,
+                  price: item.price,
+                }))}
+                onSelectItem={(id) => {
+                  const next = ads.find((a) => a.id === id);
+                  if (next) {
+                    setActiveDetailPhotoIndex(0);
+                    setShowDetailVideo(false);
+                    setSelectedAdForDetail(next);
+                    detailScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                }}
+              />
             </div>
           </div>
         </div>

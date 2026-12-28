@@ -42,6 +42,33 @@ export function isCompactMediaReference(
   return true;
 }
 
+/**
+ * Resolves a stored media filename to either the local Express media endpoint
+ * or an optional HTTPS external CDN / object storage base URL (such as Cloudflare R2).
+ * Rejects non-HTTPS schemes and invalid filenames to keep media URLs safe.
+ */
+export function resolveGeneratedMediaUrl(
+  filename: string,
+  publicBaseUrl: string | undefined = process.env.MEDIA_CDN_PUBLIC_BASE_URL
+): string {
+  const cleanName = String(filename || '').trim();
+  if (!isValidGeneratedMediaFilename(cleanName)) {
+    return DEFAULT_FALLBACK_IMAGE;
+  }
+  const rawBase = String(publicBaseUrl || '').trim().replace(/\/+$/, '');
+  if (rawBase) {
+    try {
+      const parsed = new URL(rawBase);
+      if (parsed.protocol === 'https:' && parsed.hostname) {
+        return `${rawBase}/${cleanName}`;
+      }
+    } catch {
+      // Ignore invalid URL and fall back to local endpoint
+    }
+  }
+  return `/api/media/generated/${cleanName}`;
+}
+
 export function persistDataUriToGeneratedMedia(
   dataUri: string,
   mediaDir: string
@@ -92,7 +119,7 @@ export function persistDataUriToGeneratedMedia(
   }
 
   return {
-    url: `/api/media/generated/${filename}`,
+    url: resolveGeneratedMediaUrl(filename),
     filename,
     sizeBytes: buf.length,
     deduplicated,

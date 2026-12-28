@@ -569,6 +569,7 @@ export interface ProductItem {
   subCategoryId?: string;
   image: string;
   videoUrl?: string;
+  model3dUrl?: string;
   inStock: boolean;
   isService?: boolean;
   estimatedDurationMinutes?: number;
@@ -637,6 +638,7 @@ export interface PlatformOrder {
   storeName: string;
   vendorType: 'store' | 'craftsman';
   sourceKind?: 'store' | 'craftsman' | 'direct_transport' | 'haraj';
+  fulfillmentMode?: 'delivery' | 'pickup';
   sellerUserId?: string;
   linkedTransportId?: string;
   linkedHarajId?: string;
@@ -936,6 +938,24 @@ export interface CardElementFlags {
   showVerifiedBadge?: boolean;
 }
 
+export type FloatingButtonSide = 'left' | 'right';
+
+export interface FloatingButtonConfig {
+  enabled: boolean;
+  label: string;
+  side: FloatingButtonSide;
+  offsetBottomPx: number;
+  showOnMobile: boolean;
+  showOnDesktop: boolean;
+  bgColor?: string;
+  textColor?: string;
+}
+
+export interface FloatingButtonsSettings {
+  cart: FloatingButtonConfig;
+  kanzLive: FloatingButtonConfig;
+}
+
 export interface SiteContentConfig {
   siteName: string;
   siteTagline: string;
@@ -988,6 +1008,7 @@ export interface SiteContentConfig {
   uiDensity?: UiDensityMode;
   gridColumns?: 2 | 3 | 4;
   cardElements?: CardElementFlags;
+  floatingButtons?: FloatingButtonsSettings;
   transportKicker: string;
   transportTitle: string;
   transportSubtitle: string;
@@ -1171,6 +1192,7 @@ export interface AiAssistantSettings {
   defaultPitch?: number;
   defaultRate?: number;
   proactiveConfig?: KanzLiveProactiveConfig;
+  helperCharactersConfig?: import('../utils/helperCharactersConfig').HelperCharactersAdminConfig;
 }
 
 export interface VsCodroidSyncConfig {

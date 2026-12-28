@@ -28,6 +28,8 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { ExpressiveMascot } from './common/ExpressiveMascot';
+import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
 import type {
   ChatMessage,
   CommissionConfig,
@@ -38,8 +40,9 @@ import type {
 } from '../types/platform';
 import {
   DISPUTE_STATUS_LABELS,
-  ORDER_STATUS_LABELS,
   WALLET_LABELS,
+  getOrderStatusLabel,
+  isStorePickupOrder,
 } from '../utils/commissionEngine';
 import { createCurrencyFormatter } from '../utils/currencyEngine';
 import {
@@ -53,6 +56,7 @@ import {
   type PdfDocumentSpec,
 } from '../utils/pdfExport';
 import {
+  PICKUP_PROGRESS_STEPS,
   SIMPLIFIED_PROGRESS_STEPS,
   buildRoleOrderFinancialView,
   computeOrderCounts,
@@ -499,6 +503,7 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
   ];
 
   // Derived flags strictly for the selected order
+  const isPickupOrder = activeOrder ? isStorePickupOrder(activeOrder) : false;
   const isCustomerOwner = activeRelation === 'customer';
   const showDeliveryPin = Boolean(
     activeOrder &&
@@ -516,7 +521,8 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
       isCustomerOwner &&
       onCancelOrder &&
       (activeOrder.status === 'pending_review' ||
-        activeOrder.status === 'awaiting_driver')
+        activeOrder.status === 'awaiting_driver' ||
+        (isPickupOrder && activeOrder.status === 'merchant_confirmed'))
   );
 
   const canConfirmReceipt = Boolean(
@@ -526,7 +532,10 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
       activeOrder.disputeStatus !== 'open' &&
       (activeOrder.status === 'picked_up' ||
         activeOrder.status === 'in_transit' ||
-        activeOrder.status === 'delivered')
+        activeOrder.status === 'delivered' ||
+        (isPickupOrder &&
+          (activeOrder.status === 'merchant_confirmed' ||
+            activeOrder.status === 'awaiting_driver')))
   );
 
   const openBoxDeadlineMs = activeOrder?.openBoxDisputeAllowedUntil
@@ -559,25 +568,30 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
   );
 
   const hasAssignedDriver = Boolean(
-    activeOrder?.driverId && activeOrder?.driverName
+    !isPickupOrder && activeOrder?.driverId && activeOrder?.driverName
   );
 
   const stepIndex = activeOrder
-    ? getSimplifiedProgressIndex(activeOrder.status)
+    ? getSimplifiedProgressIndex(activeOrder.status, isPickupOrder)
     : -1;
+  const progressSteps = isPickupOrder
+    ? PICKUP_PROGRESS_STEPS
+    : SIMPLIFIED_PROGRESS_STEPS;
 
   const mapsDirectionsUrl = activeOrder
-    ? `https://www.google.com/maps/dir/?api=1&origin=${
-        routeMetrics.hasLiveGps
-          ? activeOrder.coordinates.driverLat
-          : activeOrder.coordinates.pickupLat
-      },${
-        routeMetrics.hasLiveGps
-          ? activeOrder.coordinates.driverLng
-          : activeOrder.coordinates.pickupLng
-      }&destination=${activeOrder.coordinates.dropoffLat},${
-        activeOrder.coordinates.dropoffLng
-      }`
+    ? isPickupOrder
+      ? `https://www.google.com/maps/search/?api=1&query=${activeOrder.coordinates.pickupLat},${activeOrder.coordinates.pickupLng}`
+      : `https://www.google.com/maps/dir/?api=1&origin=${
+          routeMetrics.hasLiveGps
+            ? activeOrder.coordinates.driverLat
+            : activeOrder.coordinates.pickupLat
+        },${
+          routeMetrics.hasLiveGps
+            ? activeOrder.coordinates.driverLng
+            : activeOrder.coordinates.pickupLng
+        }&destination=${activeOrder.coordinates.dropoffLat},${
+          activeOrder.coordinates.dropoffLng
+        }`
     : '';
 
   const showCleanDriverWhatsapp =
@@ -591,17 +605,20 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
 
   return (
     <div dir="rtl" className="max-w-[1280px] mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-24 sm:pb-20 space-y-6">
+      <CharacterDialogueBanner section="tracking" />
       {/* Page Header — single clean row */}
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#E2DFD7]">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#121619] text-balance">
-            طلباتي
-          </h1>
-          <p className="text-sm text-[#4B5563] mt-1">
-            {scopedOrders.length > 0
-              ? `متابعة ${scopedOrders.length === 1 ? 'طلب واحد' : `${scopedOrders.length} طلبات`} مرتبطة بحسابك`
-              : 'لا توجد طلبات مرتبطة بحسابك حالياً'}
-          </p>
+        <div className="flex items-center gap-3">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-[#121619] text-balance">
+              طلباتي
+            </h1>
+            <p className="text-sm text-[#4B5563] mt-1">
+              {scopedOrders.length > 0
+                ? `متابعة ${scopedOrders.length === 1 ? 'طلب واحد' : `${scopedOrders.length} طلبات`} مرتبطة بحسابك`
+                : 'لا توجد طلبات مرتبطة بحسابك حالياً'}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -656,8 +673,8 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
 
       {/* Empty State when account has no orders at all */}
       {scopedOrders.length === 0 ? (
-        <section className="bg-white border border-[#E2DFD7] rounded-2xl py-16 px-6 text-center space-y-3">
-          <Package className="w-10 h-10 text-[#9CA3AF] mx-auto" strokeWidth={1.5} />
+        <section className="bg-white border border-[#E2DFD7] rounded-2xl py-12 px-6 text-center flex flex-col items-center gap-3">
+          <ExpressiveMascot id="tracking_package" size="xl" motion="float" showGroundShadow />
           <h2 className="text-lg font-bold text-[#121619]">
             لا توجد طلبات مسجلة في حسابك بعد
           </h2>
@@ -881,7 +898,7 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                           </span>
                           <span aria-hidden="true">·</span>
                           <span className="truncate">
-                            {ORDER_STATUS_LABELS[ord.status]}
+                            {getOrderStatusLabel(ord)}
                           </span>
                         </div>
                         <div
@@ -934,7 +951,7 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                               ord.status
                             )}`}
                           >
-                            {ORDER_STATUS_LABELS[ord.status]}
+                            {getOrderStatusLabel(ord)}
                           </span>
                         </div>
 
@@ -1014,7 +1031,7 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                               activeOrder.status
                             )}`}
                           >
-                            {ORDER_STATUS_LABELS[activeOrder.status]}
+                            {getOrderStatusLabel(activeOrder)}
                           </span>
                         </div>
 
@@ -1068,7 +1085,7 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                       {(
                         [
                           { id: 'details', label: 'التفاصيل والمتابعة' },
-                          { id: 'map', label: 'مسار التوصيل' },
+                          { id: 'map', label: isPickupOrder ? 'موقع المتجر' : 'مسار التوصيل' },
                           {
                             id: 'chat',
                             label:
@@ -1116,7 +1133,7 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                       ) : (
                         <div className="space-y-4">
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                            {SIMPLIFIED_PROGRESS_STEPS.map((step, idx) => {
+                            {progressSteps.map((step, idx) => {
                               const completed = idx <= stepIndex;
                               const isCurrent = idx === stepIndex;
                               return (
@@ -1145,25 +1162,34 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#4B5563]">
-                            <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                              <Navigation className="w-3.5 h-3.5 text-[#0E7C5B]" />
-                              {routeMetrics.hasLiveGps &&
-                              activeOrder.status !== 'delivered'
-                                ? `متبقي ${Number(routeMetrics.remainingKm).toFixed(1)} كم`
-                                : `المسافة ${Number(routeMetrics.km).toFixed(1)} كم`}
-                            </span>
-                            {activeOrder.status !== 'delivered' && (
-                              <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                                <Clock className="w-3.5 h-3.5 text-[#4B5563]" />
-                                الوقت المتوقع {routeMetrics.eta} دقيقة
+                            {isPickupOrder ? (
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap font-semibold text-[#0E7C5B]">
+                                <Store className="w-3.5 h-3.5" />
+                                استلام مباشر من مقر المتجر (بدون توصيل / بدون سائق)
                               </span>
+                            ) : (
+                              <>
+                                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                  <Navigation className="w-3.5 h-3.5 text-[#0E7C5B]" />
+                                  {routeMetrics.hasLiveGps &&
+                                  activeOrder.status !== 'delivered'
+                                    ? `متبقي ${Number(routeMetrics.remainingKm).toFixed(1)} كم`
+                                    : `المسافة ${Number(routeMetrics.km).toFixed(1)} كم`}
+                                </span>
+                                {activeOrder.status !== 'delivered' && (
+                                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                    <Clock className="w-3.5 h-3.5 text-[#4B5563]" />
+                                    الوقت المتوقع {routeMetrics.eta} دقيقة
+                                  </span>
+                                )}
+                              </>
                             )}
                             <button
                               type="button"
                               onClick={() => setDetailTab('map')}
                               className="text-[#0E7C5B] font-semibold hover:underline cursor-pointer whitespace-nowrap"
                             >
-                              عرض المسار على الخريطة
+                              {isPickupOrder ? 'عرض موقع المتجر على الخريطة' : 'عرض المسار على الخريطة'}
                             </button>
                           </div>
                         </div>
@@ -1206,7 +1232,9 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                                 <span>رمز استلام الطلب</span>
                               </div>
                               <p className="text-xs text-[#4B5563] leading-relaxed max-w-md">
-                                احتفظ بهذا الرمز ولا تسلمه للكابتن إلا بعد استلام طلبك وفحصه.
+                                {isPickupOrder
+                                  ? 'احتفظ بهذا الرمز لتسليمه لموظف المتجر عند استلام طلبك وفحصه.'
+                                  : 'احتفظ بهذا الرمز ولا تسلمه للكابتن إلا بعد استلام طلبك وفحصه.'}
                               </p>
                             </div>
 
@@ -1330,11 +1358,12 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                         <div className="space-y-1.5">
                           <div className="text-xs font-semibold text-[#6B7280] flex items-center gap-1.5">
                             <MapPin className="w-3.5 h-3.5 text-[#0E7C5B]" />
-                            <span>عنوان التوصيل</span>
+                            <span>{isPickupOrder ? 'عنوان المتجر للاستلام' : 'عنوان التوصيل'}</span>
                           </div>
                           <div className="text-sm font-semibold text-[#121619]">
-                            {activeOrder.dropoffGovernorate} —{' '}
-                            {activeOrder.dropoffDistrict}
+                            {isPickupOrder
+                              ? `${activeOrder.pickupGovernorate} — ${activeOrder.pickupDistrict}`
+                              : `${activeOrder.dropoffGovernorate} — ${activeOrder.dropoffDistrict}`}
                           </div>
                           <p className="text-xs text-[#4B5563] leading-relaxed">
                             {activeOrder.dropoffAddress}
@@ -1351,7 +1380,28 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                         </div>
 
                         <div className="space-y-1.5">
-                          {hasAssignedDriver && activeRelation !== 'driver' ? (
+                          {isPickupOrder ? (
+                            <>
+                              <div className="text-xs font-semibold text-[#6B7280] flex items-center gap-1.5">
+                                <Store className="w-3.5 h-3.5 text-[#0E7C5B]" />
+                                <span>طريقة الاستلام</span>
+                              </div>
+                              <div className="text-sm font-semibold text-[#0E7C5B]">
+                                استلام مباشر من مقر المتجر (بدون توصيل / بدون سائق)
+                              </div>
+                              <p className="text-xs text-[#4B5563] leading-relaxed">
+                                {activeOrder.status === 'cancelled'
+                                  ? 'تم إلغاء هذا الطلب.'
+                                  : activeOrder.status === 'delivered'
+                                    ? 'تم تسليم الطلب لك في مقر المتجر بنجاح.'
+                                    : activeOrder.status === 'awaiting_driver'
+                                      ? 'طلبك جاهز في المتجر الآن! يمكنك الحضور للاستلام وتزويد البائع برمز الاستلام.'
+                                      : activeOrder.status === 'pending_review'
+                                        ? 'الطلب قيد مراجعة الدفع قبل البدء بتجهيزه في المتجر.'
+                                        : 'يتم تجهيز طلبك حالياً في مقر المتجر، وسيظهر لك فور جاهزيته للاستلام.'}
+                              </p>
+                            </>
+                          ) : hasAssignedDriver && activeRelation !== 'driver' ? (
                             <>
                               <div className="text-xs font-semibold text-[#6B7280] flex items-center gap-1.5">
                                 <Truck className="w-3.5 h-3.5 text-[#0E7C5B]" />
@@ -1706,32 +1756,48 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                     <div className="px-5 sm:px-6 pb-6 space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#4B5563]">
                         <div>
-                          <span className="font-semibold text-[#121619]">
-                            {activeOrder.pickupDistrict}
-                          </span>
-                          <span className="mx-1.5" aria-hidden="true">
-                            ←
-                          </span>
-                          <span className="font-semibold text-[#121619]">
-                            {activeOrder.dropoffDistrict}
-                          </span>
-                          <span className="mx-1.5" aria-hidden="true">
-                            ·
-                          </span>
-                          <span className="font-mono-num">
-                            {Number(routeMetrics.km).toFixed(1)} كم
-                          </span>
-                          {activeOrder.status !== 'delivered' &&
-                            activeOrder.status !== 'cancelled' && (
-                              <>
-                                <span className="mx-1.5" aria-hidden="true">
-                                  ·
-                                </span>
-                                <span>
-                                  الوصول المتوقع {routeMetrics.eta} دقيقة
-                                </span>
-                              </>
-                            )}
+                          {isPickupOrder ? (
+                            <>
+                              <span className="font-semibold text-[#121619]">
+                                مقر المتجر: {activeOrder.storeName}
+                              </span>
+                              <span className="mx-1.5" aria-hidden="true">
+                                ·
+                              </span>
+                              <span>
+                                {activeOrder.pickupGovernorate} — {activeOrder.pickupDistrict}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="font-semibold text-[#121619]">
+                                {activeOrder.pickupDistrict}
+                              </span>
+                              <span className="mx-1.5" aria-hidden="true">
+                                ←
+                              </span>
+                              <span className="font-semibold text-[#121619]">
+                                {activeOrder.dropoffDistrict}
+                              </span>
+                              <span className="mx-1.5" aria-hidden="true">
+                                ·
+                              </span>
+                              <span className="font-mono-num">
+                                {Number(routeMetrics.km).toFixed(1)} كم
+                              </span>
+                              {activeOrder.status !== 'delivered' &&
+                                activeOrder.status !== 'cancelled' && (
+                                  <>
+                                    <span className="mx-1.5" aria-hidden="true">
+                                      ·
+                                    </span>
+                                    <span>
+                                      الوصول المتوقع {routeMetrics.eta} دقيقة
+                                    </span>
+                                  </>
+                                )}
+                            </>
+                          )}
                         </div>
                         <a
                           href={mapsDirectionsUrl}
@@ -1748,7 +1814,10 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
 
                       <div className="text-xs text-[#4B5563] flex flex-wrap items-center gap-2 pt-1">
                         <MapPin className="w-3.5 h-3.5 text-[#0E7C5B] shrink-0" />
-                        <span>عنوان التسليم: {activeOrder.dropoffAddress}</span>
+                        <span>
+                          {isPickupOrder ? 'موقع الاستلام من المتجر:' : 'عنوان التسليم:'}{' '}
+                          {activeOrder.dropoffAddress}
+                        </span>
                       </div>
                     </div>
                   )}
@@ -1758,7 +1827,9 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                     <div className="px-5 sm:px-6 pb-6 flex flex-col gap-4">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#4B5563]">
                         <span>
-                          محادثة الطلب {activeOrder.trackingCode} مع المتجر والكابتن
+                          {isPickupOrder
+                            ? `محادثة الطلب ${activeOrder.trackingCode} مع المتجر`
+                            : `محادثة الطلب ${activeOrder.trackingCode} مع المتجر والكابتن`}
                         </span>
                         <a
                           href={`https://wa.me/${supportNumber}?text=${encodeURIComponent(

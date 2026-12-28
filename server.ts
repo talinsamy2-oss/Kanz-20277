@@ -1,9 +1,8 @@
-import 'dotenv/config';
+import './server/loadEnv';
 import express from 'express';
 import http from 'http';
 import path from 'path';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { createServer as createViteServer } from 'vite';
 import { createPlatformApp, type RealtimeBroadcastEvent } from './server/app';
 import { parseCookies, SESSION_COOKIE_NAME } from './server/security';
 import {
@@ -11,6 +10,7 @@ import {
   createStaticCompressionMiddleware,
 } from './server/staticCompression';
 import { isSqlConfigured } from './src/db/index';
+import { warmupLocalPiperWorker } from './server/localNeuralTts';
 
 import type { UserRole } from './src/types/platform';
 
@@ -170,6 +170,7 @@ async function startServer() {
       next();
     });
 
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -212,6 +213,7 @@ async function startServer() {
   const PORT = 3000;
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Kanz Al-Yemen server running on http://0.0.0.0:${PORT}`);
+    setTimeout(() => warmupLocalPiperWorker(), 150).unref?.();
   });
 }
 

@@ -222,6 +222,39 @@ export function formatVariantCountLabel(variants: ProductVariant[] | undefined):
   return `${variants.length} ${noun}`;
 }
 
+export interface CardVariantChip {
+  id: string;
+  label: string;
+  price: number;
+  available: boolean;
+}
+
+/**
+ * Returns up to `maxChips` compact size/dimension chips for product cards plus any remaining count,
+ * so multi-size products stay immediately scannable without wrapping cards onto too many lines.
+ */
+export function getCardVariantChips(
+  variants: ProductVariant[] | undefined,
+  parentInStock = true,
+  maxChips = 3
+): { chips: CardVariantChip[]; extraCount: number } {
+  if (!Array.isArray(variants) || variants.length === 0) {
+    return { chips: [], extraCount: 0 };
+  }
+  const safeMax = Math.max(1, Math.min(6, Math.round(maxChips)));
+  const valid = variants.filter((v) => v && v.label && v.price > 0);
+  const chips = valid.slice(0, safeMax).map((v) => ({
+    id: v.id,
+    label: v.label,
+    price: v.price,
+    available: isVariantAvailable(v, parentInStock),
+  }));
+  return {
+    chips,
+    extraCount: Math.max(0, valid.length - chips.length),
+  };
+}
+
 /**
  * Appends preset labels that are not already present on the product,
  * defaulting each new variant's price to fallbackPrice.

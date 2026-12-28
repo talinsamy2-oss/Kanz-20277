@@ -1243,7 +1243,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
     ) : null;
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="kanz-app-viewport flex flex-col">
       {announcementBar}
       {topBarHeader}
       {floatingDockHeader}

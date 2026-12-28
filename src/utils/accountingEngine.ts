@@ -1,4 +1,5 @@
 import { GOVERNORATE_COORDS } from '../data/yemenLocations';
+import { isStorePickupOrder } from './commissionEngine';
 import { validateRealTransferReference } from './paymentMethodsEngine';
 import type {
   CustomerTrustScore,
@@ -1007,10 +1008,15 @@ export function verifyIncomingEscrowPayment(params: {
     if (order.status === 'pending_review') {
       const hasAssignedTransportDriver =
         Boolean(order.driverId) && order.sourceKind === 'direct_transport';
-      order.status = hasAssignedTransportDriver
-        ? 'driver_assigned'
-        : 'awaiting_driver';
-      order.coordinates.driverProgress = hasAssignedTransportDriver ? 35 : 20;
+      if (isStorePickupOrder(order) && !hasAssignedTransportDriver) {
+        order.status = 'merchant_confirmed';
+        order.coordinates.driverProgress = 20;
+      } else {
+        order.status = hasAssignedTransportDriver
+          ? 'driver_assigned'
+          : 'awaiting_driver';
+        order.coordinates.driverProgress = hasAssignedTransportDriver ? 35 : 20;
+      }
     }
     order.updatedAt = now;
     if (incomingTx) {

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
 import {
   Wrench,
   Clock,
@@ -37,9 +38,10 @@ import type {
 } from '../types/platform';
 import {
   ESCROW_STAGE_LABELS,
-  ORDER_STATUS_LABELS,
   WALLET_LABELS,
   formatYER,
+  getOrderStatusLabel,
+  isStorePickupOrder,
 } from '../utils/commissionEngine';
 import {
   getMainCategories,
@@ -691,6 +693,7 @@ export const CraftsmanPortalView: React.FC<CraftsmanPortalViewProps> = ({
 
   return (
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <CharacterDialogueBanner section="craftsman" />
       {/* Header & Instant Status Bar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#E2DFD7] pb-6">
         <div className="space-y-1.5">
@@ -1746,7 +1749,7 @@ export const CraftsmanPortalView: React.FC<CraftsmanPortalViewProps> = ({
                             #{ord.trackingCode}
                           </span>
                           <span className="px-2 py-0.5 rounded bg-[#E6F4EF] text-[#0E7C5B] font-semibold">
-                            {ORDER_STATUS_LABELS[ord.status]}
+                            {getOrderStatusLabel(ord)}
                           </span>
                           {ord.scheduledDate && (
                             <span className="font-mono-num text-[#C88A2E] font-semibold">
@@ -1766,7 +1769,7 @@ export const CraftsmanPortalView: React.FC<CraftsmanPortalViewProps> = ({
                           صافي مستحقك: {formatYER(ord.financials.merchantNetPayout)}
                         </span>
                         {ord.status === 'pending_review' ||
-                        ord.status === 'awaiting_driver' ? (
+                        (!isStorePickupOrder(ord) && ord.status === 'awaiting_driver') ? (
                           <button
                             type="button"
                             onClick={() =>
@@ -1775,6 +1778,18 @@ export const CraftsmanPortalView: React.FC<CraftsmanPortalViewProps> = ({
                             className="px-3 py-1.5 text-xs font-semibold bg-[#0E7C5B] text-white rounded-lg cursor-pointer"
                           >
                             تأكيد الاستعداد للخدمة
+                          </button>
+                        ) : null}
+                        {isStorePickupOrder(ord) &&
+                        (ord.status === 'merchant_confirmed' || ord.status === 'awaiting_driver') ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateOrderStatus(ord.id, 'delivered')
+                            }
+                            className="px-3 py-1.5 text-xs font-semibold bg-[#0E7C5B] text-white rounded-lg cursor-pointer"
+                          >
+                            تأكيد تسليم الخدمة/الطلب للعميل
                           </button>
                         ) : null}
                         <button

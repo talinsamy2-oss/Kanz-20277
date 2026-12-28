@@ -3,7 +3,10 @@ import {
   Activity,
   Bot,
   Check,
+  Eye,
+  EyeOff,
   Headphones,
+  KeyRound,
   Mic,
   Play,
   Plus,
@@ -42,8 +45,15 @@ import {
   type VoiceLibraryDiagnosticReport,
 } from '../../utils/arabicSpeechPlayer';
 import { LAHGTNA_OMNIVOICE_PRESETS } from '../../lib/ai/lahgtnaOmniVoiceCore';
-import { KanzLiveProactiveAdminTab } from './KanzLiveProactiveAdminTab';
-import { sanitizeProactiveConfig } from '../../utils/kanzLiveProactiveEngine';
+import { HelperCharactersAdminTab } from './HelperCharactersAdminTab';
+import { sanitizeHelperCharactersConfig } from '../../utils/helperCharactersConfig';
+import { getAuthSessionToken } from '../../services/localAppStorage';
+
+interface GeminiApiKeyStatus {
+  configured: boolean;
+  source: 'saved' | 'environment' | 'none';
+  maskedKeyHint?: string;
+}
 
 interface AiVoiceControlPanelProps {
   settings?: AiAssistantSettings;
@@ -76,6 +86,11 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
   const [studioTab, setStudioTab] = useState<'voice' | 'proactive'>('voice');
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [showGeminiApiKey, setShowGeminiApiKey] = useState(false);
+  const [savingGeminiApiKey, setSavingGeminiApiKey] = useState(false);
+  const [geminiApiKeyStatus, setGeminiApiKeyStatus] =
+    useState<GeminiApiKeyStatus | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -87,6 +102,28 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
       setEditingPersonaId(merged.activePersonaId);
     }
   }, [settings]);
+
+  useEffect(() => {
+    let active = true;
+    const token = getAuthSessionToken();
+    void fetch('/api/ai/gemini-key', {
+      credentials: 'include',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error('تعذر قراءة حالة مفتاح Gemini.');
+        return (await res.json()) as GeminiApiKeyStatus;
+      })
+      .then((status) => {
+        if (active) setGeminiApiKeyStatus(status);
+      })
+      .catch(() => {
+        if (active) setGeminiApiKeyStatus({ configured: false, source: 'none' });
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -222,6 +259,8 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
     setDraft((prev) => ({
       ...defaults,
       proactiveConfig: prev.proactiveConfig ?? defaults.proactiveConfig,
+      helperCharactersConfig:
+        prev.helperCharactersConfig ?? defaults.helperCharactersConfig,
     }));
     setEditingPersonaId(defaults.activePersonaId);
     setSamplePhrase(defaults.customGreeting);
@@ -314,11 +353,17 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
           setPlayingAudio(true);
           const genderBadge = payload.gender === 'female' ? 'صوت فتاة' : 'صوت رجل';
           const engineLabel =
-            engine === 'dsp_acoustic'
-              ? `المعالج الصوتي DSP (${genderBadge} · نغمة ${payload.pitch?.toFixed(2)}x)`
-              : engine === 'browser_speech'
-                ? `محرك النطق العصبي للمتصفح (${genderBadge})`
-                : 'محرك النطق الصوتي العربي';
+            engine === 'gemini_neural'
+              ? `محرك Gemini Neural WAV (${genderBadge})`
+              : engine === 'piper_neural_local'
+                ? `المكتبة المحلية المجانية Piper Neural WAV (${genderBadge})`
+                : engine === 'arabic_cloud_tts'
+                  ? `الصوت العربي السحابي (${genderBadge})`
+                : engine === 'dsp_acoustic'
+                  ? `المعالج الصوتي DSP (${genderBadge} · نغمة ${payload.pitch?.toFixed(2)}x)`
+                  : engine === 'browser_speech'
+                    ? `محرك النطق العصبي للمتصفح (${genderBadge})`
+                    : `لهجتنا أومني فويس + المعالج الصوتي (${genderBadge})`;
           setStatusMsg(
             `جاري نطق العينة الآن عبر ${engineLabel} · ${YEMENI_DIALECT_LABELS[payload.dialect].labelAr}`
           );
@@ -330,7 +375,7 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
       if (!controller.signal.aborted) {
         const genderBadge = payload.gender === 'female' ? 'صوت فتاة' : 'صوت رجل';
         setStatusMsg(
-          `تم تشغيل العينة بنجاح (${genderBadge} · نغمة ${payload.pitch?.toFixed(2)}x · سرعة ${payload.speechRate?.toFixed(2)}x) · ${YEMENI_DIALECT_LABELS[payload.dialect].labelAr}`
+          `تم تشغيل العينة بنجاح (${genderBadge} · سرعة ${payload.speechRate?.toFixed(2)}x) · ${YEMENI_DIALECT_LABELS[payload.dialect].labelAr}`
         );
       }
     } catch (err) {
@@ -361,6 +406,79 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const updateGeminiApiKey = async (payload: {
+    apiKey?: string;
+    clearApiKey?: boolean;
+  }): Promise<GeminiApiKeyStatus> => {
+    const token = getAuthSessionToken();
+    const res = await fetch('/api/ai/gemini-key', {
+      method: 'PUT',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as
+      | GeminiApiKeyStatus
+      | { error?: string };
+    if (!res.ok) {
+      throw new Error('error' in data ? data.error || 'تعذر تحديث المفتاح.' : 'تعذر تحديث المفتاح.');
+    }
+    return data as GeminiApiKeyStatus;
+  };
+
+  const handleSaveGeminiApiKey = async () => {
+    const key = geminiApiKey.trim();
+    if (key.length < 20) {
+      setErrorMsg('أدخل مفتاح Google Gemini كاملًا قبل الحفظ.');
+      return;
+    }
+    setSavingGeminiApiKey(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const keyStatus = await updateGeminiApiKey({ apiKey: key });
+      setGeminiApiKeyStatus(keyStatus);
+      setGeminiApiKey('');
+      setShowGeminiApiKey(false);
+      const nextSettings = { ...draft, useServerGeminiTts: true };
+      setDraft(nextSettings);
+      await onSaveSettings(nextSettings);
+      setStatusMsg('تم حفظ مفتاح Google Gemini على الخادم وتفعيل النطق العصبي.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر حفظ مفتاح Google Gemini.');
+    } finally {
+      setSavingGeminiApiKey(false);
+    }
+  };
+
+  const handleClearGeminiApiKey = async () => {
+    setSavingGeminiApiKey(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const keyStatus = await updateGeminiApiKey({ clearApiKey: true });
+      setGeminiApiKeyStatus(keyStatus);
+      const nextSettings = {
+        ...draft,
+        useServerGeminiTts: keyStatus.configured,
+      };
+      setDraft(nextSettings);
+      await onSaveSettings(nextSettings);
+      setStatusMsg(
+        keyStatus.configured
+          ? 'تم حذف المفتاح المحفوظ؛ ما زال مفتاح الخادم مفعّلًا من البيئة.'
+          : 'تم حذف مفتاح Gemini وإيقاف محركه.'
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر حذف مفتاح Gemini.');
+    } finally {
+      setSavingGeminiApiKey(false);
     }
   };
 
@@ -478,23 +596,36 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
 
             <div className="p-2.5 bg-white border border-[#E2DFD7] rounded-lg space-y-1">
               <div className="font-extrabold text-[#121619] flex items-center justify-between">
-                <span>محرك الخادم & Gemini TTS</span>
-                <span className={diagnostics.server.geminiTtsAvailable ? 'text-[#0E7C5B]' : 'text-[#3730A3]'}>
-                  {diagnostics.server.geminiTtsAvailable ? 'Neural WAV مفعّل' : 'التبديل السحابي/المحلي نشط'}
+                <span>محرك الخادم &amp; المكتبة المحلية</span>
+                <span className="text-[#0E7C5B]">
+                  {diagnostics.server.localNeuralTtsAvailable
+                    ? 'Piper Neural WAV (مجاني دائماً)'
+                    : diagnostics.server.geminiTtsAvailable
+                      ? 'Neural WAV مفعّل'
+                      : 'التبديل السحابي/المحلي نشط'}
                 </span>
               </div>
               <div className="text-[11px] text-[#4B5563]">
                 النموذج: {diagnostics.server.ttsModel}
+                {diagnostics.server.localNeuralTtsAvailable && diagnostics.server.localNeuralTtsModel
+                  ? ` + ${diagnostics.server.localNeuralTtsModel}`
+                  : ''}
               </div>
             </div>
 
             <div className="p-2.5 bg-white border border-[#E2DFD7] rounded-lg space-y-1">
               <div className="font-extrabold text-[#121619] flex items-center justify-between">
                 <span>أصوات المتصفح والميكروفون</span>
-                <ShieldCheck className="w-4 h-4 text-[#0E7C5B]" />
+                <span className="text-[#0E7C5B] inline-flex items-center gap-1">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>{diagnostics.browser.arabicVoicesCount > 0 ? 'متكامل' : 'خادم نشط'}</span>
+                </span>
               </div>
               <div className="text-[11px] text-[#4B5563]">
-                أصوات عربية: {diagnostics.browser.arabicVoicesCount} · الميكروفون التفاعلي: {diagnostics.browser.speechRecognitionSupported ? 'مدعوم' : 'كتابي+خادم'}
+                {diagnostics.browser.arabicVoicesCount > 0
+                  ? `أصوات عربية بالمتصفح: ${diagnostics.browser.arabicVoicesCount}`
+                  : 'يعتمد على مكتبة الخادم العربية (لا حاجة لأصوات النظام)'}
+                {' · '}الميكروفون: {diagnostics.browser.speechRecognitionSupported ? 'مدعوم' : 'كتابي+خادم'}
               </div>
             </div>
           </div>
@@ -517,7 +648,7 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
         <div
           className="inline-flex w-full sm:w-auto p-1 bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl gap-1"
           role="tablist"
-          aria-label="أقسام استوديو كنز لايف"
+          aria-label="أقسام استوديو شخصيات المساعدة"
         >
           <button
             type="button"
@@ -545,7 +676,7 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
                 : 'text-[#121619] hover:bg-white'
             }`}
           >
-            النبضات والحملات والتحديات
+            شخصيات المساعدة الصوتية 3D
           </button>
         </div>
 
@@ -637,12 +768,12 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
             />
           </div>
 
-          <div className="p-3 bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl space-y-1">
+          <div className="p-3 bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl space-y-1.5">
             <div className="text-xs font-bold text-[#121619]">
               محرك النطق الصوتي المفضل
             </div>
             <select
-              value={draft.speechEngine || 'lahgtna_omnivoice'}
+              value={draft.speechEngine || 'auto_hybrid'}
               onChange={(e) =>
                 setDraft((prev) => ({
                   ...prev,
@@ -651,11 +782,11 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
               }
               className="w-full mt-1 px-2.5 min-h-[36px] bg-white border border-[#D1CEC5] rounded-lg text-xs font-bold text-[#121619]"
             >
+              <option value="auto_hybrid">
+                المحرك الهجين الذكي (Gemini Neural + DSP)
+              </option>
               <option value="lahgtna_omnivoice">
                 لهجتنا أومني فويس (Lahgtna-OmniVoice)
-              </option>
-              <option value="auto_hybrid">
-                المحرك الهجين الذكي
               </option>
               <option value="dsp_acoustic">
                 معالج النبرات الصوتية DSP
@@ -664,6 +795,110 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
                 نطق المتصفح العصبي المباشر
               </option>
             </select>
+          </div>
+
+          <div className="p-3 bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl space-y-1.5 sm:col-span-2 lg:col-span-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="flex items-center gap-2 text-xs font-extrabold text-[#121619] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.useServerGeminiTts !== false}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      useServerGeminiTts: e.target.checked,
+                    }))
+                  }
+                  className="w-4 h-4 accent-[#0E7C5B]"
+                />
+                <span>تفعيل محرك الخادم &amp; Gemini TTS (Neural WAV) للجميع</span>
+              </label>
+
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold text-[#4B5563]">نموذج النطق:</span>
+                <select
+                  aria-label="نموذج Gemini TTS"
+                  value={draft.ttsModel || 'gemini-3.8-flash-tts'}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      ttsModel: e.target.value as 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts',
+                    }))
+                  }
+                  className="px-2.5 min-h-[34px] bg-white border border-[#D1CEC5] rounded-lg text-xs font-bold text-[#121619]"
+                >
+                  <option value="gemini-3.8-flash-tts">
+                    gemini-3.8-flash-tts (الافتراضي · Neural WAV عالي الدقة)
+                  </option>
+                  <option value="gemini-3.8-flash-lite-tts">
+                    gemini-3.8-flash-lite-tts (خفيف وسريع)
+                  </option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="p-3 bg-[#F7F6F2] border border-[#E2DFD7] rounded-xl space-y-2 sm:col-span-2 lg:col-span-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="gemini-api-key" className="text-xs font-extrabold text-[#121619]">
+              مفتاح Google Gemini API
+            </label>
+            <span className="text-[11px] font-bold text-[#0E7C5B]">
+              {geminiApiKeyStatus?.configured
+                ? `${geminiApiKeyStatus.source === 'saved' ? 'محفوظ على الخادم' : 'مضبوط من البيئة'} ${geminiApiKeyStatus.maskedKeyHint || ''}`
+                : geminiApiKeyStatus
+                  ? 'غير مضبوط'
+                  : 'جارٍ التحقق من حالة المفتاح...'}
+            </span>
+          </div>
+          <p className="text-[11px] text-[#4B5563]">
+            يُحفظ في ملف خاص على الخادم ولا يُعاد إظهار قيمته. الحفظ يفعّل Gemini TTS تلقائيًا.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1">
+              <input
+                id="gemini-api-key"
+                type={showGeminiApiKey ? 'text' : 'password'}
+                value={geminiApiKey}
+                onChange={(event) => setGeminiApiKey(event.target.value)}
+                placeholder={geminiApiKeyStatus?.configured ? 'أدخل مفتاحًا جديدًا للاستبدال' : 'أدخل مفتاح Google AI Studio'}
+                autoComplete="new-password"
+                spellCheck={false}
+                dir="ltr"
+                className="w-full min-h-[40px] px-3 pe-11 bg-white border border-[#D1CEC5] rounded-lg text-sm font-mono text-[#121619]"
+              />
+              <button
+                type="button"
+                aria-label={showGeminiApiKey ? 'إخفاء المفتاح' : 'إظهار المفتاح مؤقتًا'}
+                title={showGeminiApiKey ? 'إخفاء المفتاح' : 'إظهار المفتاح مؤقتًا'}
+                onClick={() => setShowGeminiApiKey((shown) => !shown)}
+                className="absolute inset-y-0 end-1.5 px-2 text-[#4B5563] hover:text-[#0E7C5B]"
+              >
+                {showGeminiApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleSaveGeminiApiKey()}
+              disabled={savingGeminiApiKey || geminiApiKey.trim().length < 20}
+              className="inline-flex items-center justify-center gap-2 px-4 min-h-[40px] bg-[#0E7C5B] hover:bg-[#0B6449] disabled:opacity-50 text-white text-xs font-bold rounded-lg"
+            >
+              <KeyRound className="w-4 h-4" />
+              <span>{savingGeminiApiKey ? 'جارٍ الحفظ...' : 'حفظ وتفعيل Gemini'}</span>
+            </button>
+            {geminiApiKeyStatus?.source === 'saved' && (
+              <button
+                type="button"
+                onClick={() => void handleClearGeminiApiKey()}
+                disabled={savingGeminiApiKey}
+                aria-label="حذف مفتاح Gemini المحفوظ"
+                title="حذف المفتاح المحفوظ"
+                className="inline-flex items-center justify-center px-3 min-h-[40px] bg-white border border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-50 rounded-lg"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -763,12 +998,12 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
       </div>
 
       {studioTab === 'proactive' ? (
-        <KanzLiveProactiveAdminTab
-          config={sanitizeProactiveConfig(draft.proactiveConfig)}
-          onChange={(nextProactive) =>
+        <HelperCharactersAdminTab
+          config={sanitizeHelperCharactersConfig(draft.helperCharactersConfig)}
+          onChange={(nextHelperCfg) =>
             setDraft((prev) => ({
               ...prev,
-              proactiveConfig: sanitizeProactiveConfig(nextProactive),
+              helperCharactersConfig: sanitizeHelperCharactersConfig(nextHelperCfg),
             }))
           }
           onPreviewVoice={(text) =>

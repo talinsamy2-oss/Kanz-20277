@@ -5,6 +5,7 @@ import {
   ChevronUp,
   ClipboardCheck,
   Download,
+  MessageCircle,
   Pencil,
   Plus,
   Printer,
@@ -21,6 +22,7 @@ import type {
 } from '../../types/platform';
 import { generateOperationId } from '../../utils/businessEngine';
 import { WALLET_LABELS, formatYER } from '../../utils/commissionEngine';
+import { buildWhatsAppDebtReminderUrl } from '../../utils/merchantActionHelpers';
 import {
   buildContactStatementPdfSpec,
   buildStocktakePdfSpec,
@@ -718,6 +720,28 @@ export const ContactsPanel: React.FC<ContactsPanelProps> = ({
                       <span>تسوية / سداد</span>
                     </button>
                   )}
+                  {(() => {
+                    const waUrl = buildWhatsAppDebtReminderUrl({
+                      phone: c.phone,
+                      storeName: store.name,
+                      contactName: c.name,
+                      balanceYer:
+                        c.receivableBalance > 0 ? c.receivableBalance : c.payableBalance,
+                      direction: c.receivableBalance > 0 ? 'receivable' : 'payable',
+                    });
+                    if (!waUrl) return null;
+                    return (
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1.5 bg-[#F0FDF4] border border-[#86EFAC] text-[#15803D] rounded-lg text-xs font-semibold flex items-center gap-1"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>تذكير واتساب</span>
+                      </a>
+                    );
+                  })()}
                   <button
                     type="button"
                     onClick={() => openEditModal(c)}
@@ -803,6 +827,28 @@ export const ContactsPanel: React.FC<ContactsPanelProps> = ({
                             <span>تسوية / سداد</span>
                           </button>
                         )}
+                        {(() => {
+                          const waUrl = buildWhatsAppDebtReminderUrl({
+                            phone: c.phone,
+                            storeName: store.name,
+                            contactName: c.name,
+                            balanceYer:
+                              c.receivableBalance > 0 ? c.receivableBalance : c.payableBalance,
+                            direction: c.receivableBalance > 0 ? 'receivable' : 'payable',
+                          });
+                          if (!waUrl) return null;
+                          return (
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1.5 bg-[#F0FDF4] border border-[#86EFAC] text-[#15803D] rounded-lg text-xs font-semibold flex items-center gap-1"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>تذكير واتساب</span>
+                            </a>
+                          );
+                        })()}
                         <button
                           type="button"
                           onClick={() => openEditModal(c)}

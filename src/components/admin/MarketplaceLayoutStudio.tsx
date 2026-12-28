@@ -15,6 +15,7 @@ import {
   Sparkles,
   Type,
 } from 'lucide-react';
+import { FloatingButtonsSettingsCard } from './FloatingButtonsSettingsCard';
 import type {
   BottomNavItemId,
   CardElementFlags,
@@ -823,6 +824,13 @@ export const MarketplaceLayoutStudio: React.FC<MarketplaceLayoutStudioProps> = (
               )}
             </div>
           </div>
+
+          <FloatingButtonsSettingsCard
+            value={draft.floatingButtons}
+            onChange={(nextFloatingButtons) =>
+              onUpdateDraft({ floatingButtons: nextFloatingButtons })
+            }
+          />
         </div>
       )}
 

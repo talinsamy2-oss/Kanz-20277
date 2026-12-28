@@ -16,6 +16,8 @@ import {
   WifiOff,
   XCircle,
 } from 'lucide-react';
+import { ExpressiveMascot } from './common/ExpressiveMascot';
+import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
 import type {
   CommissionConfig,
   DirectTransportRequest,
@@ -40,6 +42,7 @@ import {
   WALLET_LABELS,
   computeDriverSettlementDue,
   formatYER,
+  isStorePickupOrder,
 } from '../utils/commissionEngine';
 import {
   DIRECT_TRANSPORT_STATUS_LABELS,
@@ -66,6 +69,7 @@ import {
   getDriverCreditHealth,
   parsePinQrPayload,
   partitionDriverOrders,
+  suggestDriverOrderBatches,
   type PinQrKind,
 } from '../utils/fulfillmentEnhancements';
 
@@ -325,6 +329,7 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
 
   const availablePool = useMemo(() => {
     return orders.filter((o) => {
+      if (isStorePickupOrder(o)) return false;
       if (o.status !== 'awaiting_driver' && o.status !== 'merchant_confirmed')
         return false;
       if (
@@ -345,6 +350,11 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
       return true;
     });
   }, [orders, govFilter, payFilter, routeScope]);
+
+  const batchSuggestions = useMemo(
+    () => suggestDriverOrderBatches(availablePool),
+    [availablePool]
+  );
 
   const myDeliveries = useMemo(() => {
     if (!activeDriver) return [];
@@ -969,24 +979,27 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
 
   return (
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <CharacterDialogueBanner section="driver" />
       {/* Driver Header & Duty Control */}
       <div className="bg-[#121619] text-white rounded-xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-        <div className="space-y-1.5">
-          <p className="text-xs font-medium text-[#D4A459]">
-            واجهة الكابتن والسائق المخصصة · عمولة التوصيل{' '}
-            <span className="font-mono-num">
-              {config.driverDeliveryCommissionPercent}%
-            </span>
-          </p>
-          <h1 className="text-2xl font-bold">
-            شاشة قبول الطلبات وتحويل العمولات
-          </h1>
-          <p className="text-xs sm:text-sm text-[#CBD5E1]">
-            حول مستحقات التطبيق لحساب ضمان جيب/ون كاش رقم{' '}
-            <span className="font-mono-num text-white">
-              {config.platformJaibAccount || '770338281'}
-            </span>
-          </p>
+        <div className="flex items-center gap-4">
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-[#D4A459]">
+              واجهة الكابتن والسائق المخصصة · عمولة التوصيل{' '}
+              <span className="font-mono-num">
+                {config.driverDeliveryCommissionPercent}%
+              </span>
+            </p>
+            <h1 className="text-2xl font-bold">
+              شاشة قبول الطلبات وتحويل العمولات
+            </h1>
+            <p className="text-xs sm:text-sm text-[#CBD5E1]">
+              حول مستحقات التطبيق لحساب ضمان جيب/ون كاش رقم{' '}
+              <span className="font-mono-num text-white">
+                {config.platformJaibAccount || '770338281'}
+              </span>
+            </p>
+          </div>
         </div>
 
         {activeDriver && (
@@ -1586,9 +1599,62 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
           </div>
         </div>
 
+        {batchSuggestions.length > 0 && (
+          <div
+            data-testid="driver-batch-suggestions"
+            className="bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl p-4 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm font-bold text-[#065F46]">
+                اقتراحات تجميع الطلبات على نفس المسار ({batchSuggestions.length})
+              </div>
+              <span className="text-[11px] text-[#047857]">
+                اقبل طلبين أو أكثر بنفس الوجهة لتوفير الوقود وزيادة صافي ربحك
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {batchSuggestions.slice(0, 4).map((batch) => (
+                <div
+                  key={batch.routeKey}
+                  className="bg-white border border-[#A7F3D0] rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="font-bold text-[#121619] truncate">
+                      {batch.pickupDistrict} ({batch.pickupGovernorate}) ←{' '}
+                      {batch.dropoffDistrict} ({batch.dropoffGovernorate})
+                    </div>
+                    <div className="text-[#4B5563] font-mono-num">
+                      {batch.orders.length} طلبات متطابقة · ربح مجموع:{' '}
+                      <span className="font-bold text-[#0E7C5B]">
+                        {formatYER(batch.totalDriverEarnings)}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyId !== null}
+                    onClick={async () => {
+                      for (const o of batch.orders) {
+                        await handleAccept(o.id);
+                      }
+                    }}
+                    className="min-h-[38px] px-3 py-1.5 bg-[#0E7C5B] text-white font-semibold rounded-lg hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    قبول المجموعة ({batch.orders.length})
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {availablePool.length === 0 ? (
-          <div className="bg-white border border-[#E2DFD7] rounded-xl p-10 text-center text-sm text-[#4B5563]">
-            لا توجد طلبات مفتوحة مطابقة للتصفية حالياً.
+          <div className="bg-white border border-[#E2DFD7] rounded-xl p-10 text-center flex flex-col items-center gap-3 text-sm text-[#4B5563]">
+            <ExpressiveMascot id="delivery_scooter" size="lg" motion="cruise" showGroundShadow />
+            <p className="font-semibold text-[#121619]">لا توجد طلبات مفتوحة مطابقة للتصفية حالياً.</p>
+            <p className="text-xs text-[#6B7280] max-w-sm">
+              ستظهر هنا الطلبات الجديدة فور جهوزيتها في منطقتك لتتمكن من قبولها والانطلاق مباشرة.
+            </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">

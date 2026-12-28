@@ -5,7 +5,6 @@ import path from 'path';
 import zlib from 'zlib';
 import pkg from 'pg';
 const { Pool } = pkg;
-import type { DecodedIdToken } from 'firebase-admin/auth';
 import { YEMEN_GOVERNORATES } from '../src/data/yemenLocations';
 import {
   isVariantAvailable,
@@ -108,6 +107,7 @@ import {
   calculateDeliveryFee,
   calculateOrderFinancials,
   canTransitionOrderStatus,
+  isStorePickupOrder,
   isValidYemeniMobile,
   normalizeYemeniPhone,
 } from '../src/utils/commissionEngine';
@@ -266,6 +266,7 @@ import { registerVsCodroidSyncRoutes } from './vscodroidSyncRoutes';
 import { registerGrowthRoutes } from './growthRoutes';
 import { registerReconciliationRoutes } from './reconciliationRoutes';
 import { registerAiIntelligenceRoutes } from './aiIntelligenceRoutes';
+import { registerHelperCharacterRoutes } from './helperCharacterRoutes';
 import { registerEngagementRoutes, recordAnalyticsEventSql } from './engagementRoutes';
 import { registerModerationRoutes } from './moderationRoutes';
 import { registerMediaSearchRoutes } from './mediaSearchRoutes';
@@ -335,6 +336,18 @@ import {
 } from '../src/utils/reviewsEngine';
 import { toPublicPrivateAiConfig } from '../src/lib/ai/privateModelCore';
 import { createPool, isSqlConfigured, resetPostgresPool } from '../src/db/index';
+import { IdempotencyRegistry } from './idempotency';
+import {
+  buildPgSslOptions,
+  inspectPemCertificateServer,
+  resolveSqlCaCertificate,
+} from './sqlSslServer';
+import { normalizeSqlSslMode } from '../src/utils/sqlSslHelper';
+import {
+  isSafeHttpsUrl,
+  normalizeMediaProvider,
+  type MediaServerProvider,
+} from '../src/utils/connectionProfileHelper';
 import {
   loadPlatformStateFromSql,
   SqlStateSyncTracker,
@@ -1512,6 +1525,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
 
   const useSql = isSqlConfigured() && !options.dbFilePath;
   const sqlSyncTracker = new SqlStateSyncTracker();
+  const idempotencyRegistry = new IdempotencyRegistry();
   let sqlSyncChain: Promise<void> = Promise.resolve();
   let sqlHydrated = false;
   let sqlHydrationPromise: Promise<void> | null = null;
@@ -4684,7 +4698,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           'قاعدة البيانات',
           'warning'
         );
-        saveDb();
+        await saveDb();
 
         res.json({
           ok: true,
@@ -4800,22 +4814,136 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
 
   // External SQL Server Connector Configuration & Testing
   const sqlConfigFile = path.resolve(path.dirname(dbFile), 'sql-connection.json');
+  const sqlCaFile = path.resolve(path.dirname(dbFile), 'sql-ca.pem');
+  const mediaConfigFile = path.resolve(path.dirname(dbFile), 'media-config.json');
+
+  interface StoredMediaConfig {
+    provider: MediaServerProvider;
+    publicBaseUrl: string;
+    endpoint: string;
+    bucket: string;
+    region: string;
+    accessKeyId: string;
+    secretKey?: string;
+    updatedAt: string;
+    updatedBy: string;
+  }
+
+  function readRawMediaConfig(): StoredMediaConfig {
+    let raw: Record<string, any> = {};
+    try {
+      if (fs.existsSync(mediaConfigFile)) {
+        raw = JSON.parse(fs.readFileSync(mediaConfigFile, 'utf-8')) || {};
+      }
+    } catch {}
+    const provider = normalizeMediaProvider(raw.provider);
+    const publicBaseUrl = String(raw.publicBaseUrl || process.env.MEDIA_CDN_PUBLIC_BASE_URL || '')
+      .trim()
+      .replace(/\/+$/, '');
+    const endpoint = String(raw.endpoint || '')
+      .trim()
+      .replace(/\/+$/, '');
+    return {
+      provider,
+      publicBaseUrl: isSafeHttpsUrl(publicBaseUrl) ? publicBaseUrl : '',
+      endpoint: isSafeHttpsUrl(endpoint) ? endpoint : '',
+      bucket: String(raw.bucket || '').trim().slice(0, 128),
+      region: String(raw.region || '').trim().slice(0, 64),
+      accessKeyId: String(raw.accessKeyId || '').trim().slice(0, 256),
+      secretKey: typeof raw.secretKey === 'string' && raw.secretKey.length > 0 ? raw.secretKey : undefined,
+      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+      updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : '',
+    };
+  }
+
+  function toPublicMediaConfig(cfg: StoredMediaConfig) {
+    return {
+      provider: cfg.provider,
+      publicBaseUrl: cfg.publicBaseUrl,
+      endpoint: cfg.endpoint,
+      bucket: cfg.bucket,
+      region: cfg.region,
+      accessKeyId: cfg.accessKeyId,
+      hasSecretKey: Boolean(cfg.secretKey),
+      updatedAt: cfg.updatedAt,
+      updatedBy: cfg.updatedBy,
+      configured: cfg.provider !== 'local' && Boolean(cfg.publicBaseUrl || cfg.endpoint),
+    };
+  }
+
+  // Hydrate external media CDN base URL on startup when valid
+  try {
+    const bootMediaCfg = readRawMediaConfig();
+    if (bootMediaCfg.provider !== 'local' && bootMediaCfg.publicBaseUrl && isSafeHttpsUrl(bootMediaCfg.publicBaseUrl)) {
+      process.env.MEDIA_CDN_PUBLIC_BASE_URL = bootMediaCfg.publicBaseUrl;
+    }
+  } catch {}
 
   function getStoredSqlConfig() {
+    let fileCfg: Record<string, any> = {};
     try {
       if (fs.existsSync(sqlConfigFile)) {
-        return JSON.parse(fs.readFileSync(sqlConfigFile, 'utf-8'));
+        fileCfg = JSON.parse(fs.readFileSync(sqlConfigFile, 'utf-8')) || {};
       }
     } catch {}
     return {
-      driver: 'postgresql',
-      host: process.env.SQL_HOST || '',
-      port: '5432',
-      database: process.env.SQL_DB_NAME || '',
-      user: process.env.SQL_USER || '',
-      sslMode: 'disable',
+      driver: fileCfg.driver || 'postgresql',
+      host: fileCfg.host || process.env.SQL_HOST || '',
+      port: String(fileCfg.port || process.env.SQL_PORT || '5432'),
+      database: fileCfg.database || process.env.SQL_DB_NAME || '',
+      user: fileCfg.user || process.env.SQL_USER || '',
+      sslMode: normalizeSqlSslMode(fileCfg.sslMode || process.env.SQL_SSL_MODE || 'disable'),
     };
   }
+
+  function getStoredSqlCaSummary(caFilePath = sqlCaFile) {
+    const resolvedCa = resolveSqlCaCertificate({ caFilePath });
+    if (!resolvedCa) {
+      return {
+        hasSslCa: false,
+        sslCa: '',
+        sslCaSubject: '',
+        sslCaIssuer: '',
+        sslCaValidTo: '',
+        sslCaFingerprint: '',
+        sslCaExpired: false,
+      };
+    }
+    const inspected = inspectPemCertificateServer(resolvedCa);
+    if (!inspected.valid) {
+      return {
+        hasSslCa: false,
+        sslCa: '',
+        sslCaSubject: '',
+        sslCaIssuer: '',
+        sslCaValidTo: '',
+        sslCaFingerprint: '',
+        sslCaExpired: false,
+      };
+    }
+    return {
+      hasSslCa: true,
+      sslCa: inspected.pem,
+      sslCaSubject: inspected.metadata.subject,
+      sslCaIssuer: inspected.metadata.issuer,
+      sslCaValidTo: inspected.metadata.validTo,
+      sslCaFingerprint: inspected.metadata.fingerprint256,
+      sslCaExpired: inspected.metadata.expired,
+    };
+  }
+
+  // Hydrate SQL SSL settings from stored connection config on startup when present
+  try {
+    if (fs.existsSync(sqlConfigFile)) {
+      const bootSqlCfg = getStoredSqlConfig();
+      if (bootSqlCfg.port) process.env.SQL_PORT = bootSqlCfg.port;
+      if (bootSqlCfg.sslMode) process.env.SQL_SSL_MODE = bootSqlCfg.sslMode;
+    }
+    const bootCa = resolveSqlCaCertificate({ caFilePath: sqlCaFile });
+    if (bootCa && !process.env.SQL_SSL_CA) {
+      process.env.SQL_SSL_CA = bootCa;
+    }
+  } catch {}
 
   app.get('/api/admin/database/sql-config', (req, res) => {
     const actor = requireActiveActor(req, res);
@@ -4825,6 +4953,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       return;
     }
     const cfg = getStoredSqlConfig();
+    const caSummary = getStoredSqlCaSummary();
     res.json({
       ok: true,
       config: {
@@ -4835,6 +4964,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         user: cfg.user || '',
         sslMode: cfg.sslMode || 'disable',
         configured: Boolean(cfg.host && cfg.database && cfg.user),
+        ...caSummary,
       },
     });
   });
@@ -4847,7 +4977,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       return;
     }
 
-    const { driver, host, port, database, user, password, sslMode } = req.body || {};
+    const { driver, host, port, database, user, password, sslMode, sslCa, clearSslCa } = req.body || {};
     if (!host || !database || !user) {
       res.status(400).json({ error: 'يرجى إدخال عنوان السيرفر (Host) واسم قاعدة البيانات واسم المستخدم.' });
       return;
@@ -4858,6 +4988,23 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
       res.status(400).json({ error: 'رقم المنفذ (Port) غير صالح. يجب أن يكون بين 1 و 65535.' });
       return;
+    }
+
+    const normalizedMode = normalizeSqlSslMode(sslMode);
+    let resolvedCa: string | undefined;
+    if (typeof sslCa === 'string' && sslCa.trim()) {
+      const inspected = inspectPemCertificateServer(sslCa);
+      if (!inspected.valid) {
+        res.status(400).json({ ok: false, error: inspected.error });
+        return;
+      }
+      if (inspected.metadata.expired) {
+        res.status(400).json({ ok: false, error: 'شهادة الاتصال المقدمة منتهية الصلاحية.' });
+        return;
+      }
+      resolvedCa = inspected.pem;
+    } else if (!clearSslCa) {
+      resolvedCa = resolveSqlCaCertificate({ caFilePath: sqlCaFile }) || undefined;
     }
 
     const allowPrivateHost = process.env.ALLOW_PRIVATE_DB_TEST === 'true';
@@ -4885,13 +5032,19 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
 
     const start = performance.now();
     try {
+      const sslOptions = buildPgSslOptions({
+        sslMode: normalizedMode,
+        sslCa: resolvedCa,
+        caFilePath: clearSslCa ? undefined : sqlCaFile,
+      });
+
       const testPool = new Pool({
         host: String(host).trim(),
         port: parsedPort,
         database: String(database).trim(),
         user: String(user).trim(),
         password: password !== undefined && String(password).trim() !== '' ? String(password) : process.env.SQL_PASSWORD,
-        ssl: sslMode === 'require' ? { rejectUnauthorized: true } : false,
+        ssl: sslOptions,
         connectionTimeoutMillis: 8000,
       });
 
@@ -4904,16 +5057,22 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       res.json({
         ok: true,
         pingMs,
+        driver: driver || 'postgresql',
         serverVersion: testRes.rows[0]?.version || 'PostgreSQL Compatible',
         connectedDb: testRes.rows[0]?.current_database || database,
         message: `تم الاتصال بنجاح بقاعدة البيانات الخارجية (${database}) خلال ${pingMs} مللي ثانية.`,
       });
-    } catch {
+    } catch (err: any) {
       const pingMs = Math.round(performance.now() - start);
+      const errMsg = String(err?.message || '');
+      const sslHint =
+        /certificate|ssl|tls|self-signed/i.test(errMsg)
+          ? ' يرجى التأكد من لصق شهادة الاتصال (CA Certificate) الصحيحة ومطابقة وضع SSL.'
+          : '';
       res.status(400).json({
         ok: false,
         pingMs,
-        error: 'فشل الاتصال بالسيرفر الخارجي: يرجى التحقق من بيانات الاعتماد وإعدادات الشبكة أو شهادة SSL.',
+        error: `فشل الاتصال بالسيرفر الخارجي: يرجى التحقق من بيانات الاعتماد وإعدادات الشبكة أو شهادة SSL.${sslHint}`,
       });
     }
   });
@@ -4926,13 +5085,39 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       return;
     }
 
-    const { driver, host, port, database, user, password, sslMode } = req.body || {};
+    const { driver, host, port, database, user, password, sslMode, sslCa, clearSslCa } = req.body || {};
     if (!host || !database || !user) {
       res.status(400).json({ error: 'يرجى ملء الحقول الإلزامية: العنوان، اسم قاعدة البيانات، واسم المستخدم.' });
       return;
     }
 
+    const normalizedMode = normalizeSqlSslMode(sslMode);
+    let normalizedCaToWrite: string | null = null;
+    if (typeof sslCa === 'string' && sslCa.trim()) {
+      const inspected = inspectPemCertificateServer(sslCa);
+      if (!inspected.valid) {
+        res.status(400).json({ error: inspected.error });
+        return;
+      }
+      if (inspected.metadata.expired) {
+        res.status(400).json({ error: 'شهادة الاتصال المقدمة منتهية الصلاحية ولا يمكن اعتمادها.' });
+        return;
+      }
+      normalizedCaToWrite = inspected.pem;
+    }
+
     try {
+      if (clearSslCa) {
+        if (fs.existsSync(sqlCaFile)) {
+          fs.unlinkSync(sqlCaFile);
+        }
+        delete process.env.SQL_SSL_CA;
+      } else if (normalizedCaToWrite) {
+        fs.writeFileSync(sqlCaFile, normalizedCaToWrite, { encoding: 'utf-8', mode: 0o600 });
+        process.env.SQL_SSL_CA = normalizedCaToWrite;
+      }
+
+      const hasCaNow = Boolean(resolveSqlCaCertificate({ caFilePath: sqlCaFile }));
       const configRecord = {
         driver: driver || 'postgresql',
         host: String(host).trim(),
@@ -4940,7 +5125,8 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         database: String(database).trim(),
         user: String(user).trim(),
         password: password !== undefined && String(password).trim() !== '' ? String(password) : undefined,
-        sslMode: sslMode || 'disable',
+        sslMode: normalizedMode,
+        hasSslCa: hasCaNow,
         updatedAt: new Date().toISOString(),
         updatedBy: actor.name,
       };
@@ -4948,22 +5134,31 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       fs.writeFileSync(sqlConfigFile, JSON.stringify(configRecord, null, 2), 'utf-8');
 
       process.env.SQL_HOST = configRecord.host;
+      process.env.SQL_PORT = configRecord.port;
       process.env.SQL_DB_NAME = configRecord.database;
       process.env.SQL_USER = configRecord.user;
+      process.env.SQL_SSL_MODE = configRecord.sslMode;
       if (configRecord.password) {
         process.env.SQL_PASSWORD = configRecord.password;
       }
-      await resetPostgresPool();
+      const resetTask = sqlSyncChain
+        .catch(() => undefined)
+        .then(() => resetPostgresPool());
+      sqlSyncChain = resetTask.catch((err) => {
+        console.error('SQL pool reset failed:', err);
+      });
+      await resetTask;
 
       appendAudit(
         actor.name,
         actor.role,
-        `تحديث إعدادات ربط قاعدة البيانات الخارجية (${configRecord.host}:${configRecord.port}/${configRecord.database})`,
+        `تحديث إعدادات ربط قاعدة البيانات الخارجية (${configRecord.host}:${configRecord.port}/${configRecord.database} · SSL: ${configRecord.sslMode})`,
         'قاعدة البيانات',
         'warning'
       );
-      saveDb();
+      await saveDb();
 
+      const caSummary = getStoredSqlCaSummary();
       res.json({
         ok: true,
         message: 'تم حفظ وتطبيق إعدادات ربط قاعدة البيانات الخارجية بنجاح.',
@@ -4974,10 +5169,119 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           database: configRecord.database,
           user: configRecord.user,
           sslMode: configRecord.sslMode,
+          configured: true,
+          ...caSummary,
         },
       });
     } catch (err: any) {
       res.status(500).json({ error: `تعذر حفظ إعدادات قاعدة البيانات: ${err.message}` });
+    }
+  });
+
+  app.get('/api/admin/database/media-config', (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (!hasPermission(actor, 'admin_dashboard') && actor.role !== 'admin') {
+      res.status(403).json({ error: 'غير مصرح بالوصول إلى إعدادات سيرفر الصور والفيديوهات.' });
+      return;
+    }
+    const cfg = readRawMediaConfig();
+    res.json({
+      ok: true,
+      config: toPublicMediaConfig(cfg),
+    });
+  });
+
+  app.post('/api/admin/database/media-config', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (actor.role !== 'admin') {
+      res.status(403).json({ error: 'تعديل إعدادات سيرفر الصور والفيديوهات محصور بالمدير العام فقط.' });
+      return;
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const provider = normalizeMediaProvider(body.provider);
+    const publicBaseUrl = String(body.publicBaseUrl || '').trim().replace(/\/+$/, '');
+    const endpoint = String(body.endpoint || '').trim().replace(/\/+$/, '');
+    const bucket = String(body.bucket || '').trim().slice(0, 128);
+    const region = String(body.region || '').trim().slice(0, 64);
+    const accessKeyId = String(body.accessKeyId || '').trim().slice(0, 256);
+    const clearSecretKey = Boolean(body.clearSecretKey);
+    const incomingSecret = typeof body.secretKey === 'string' ? body.secretKey.trim() : '';
+
+    if (publicBaseUrl && !isSafeHttpsUrl(publicBaseUrl)) {
+      res.status(400).json({ error: 'رابط العرض العام (Public Base URL) يجب أن يبدأ بـ https:// ولا يحتوي بيانات دخول.' });
+      return;
+    }
+    if (endpoint && !isSafeHttpsUrl(endpoint)) {
+      res.status(400).json({ error: 'رابط نقطة الاتصال (Endpoint) يجب أن يبدأ بـ https:// ولا يحتوي بيانات دخول.' });
+      return;
+    }
+    if (publicBaseUrl.length > 512 || endpoint.length > 512) {
+      res.status(400).json({ error: 'طول الرابط يتجاوز الحد المسموح.' });
+      return;
+    }
+    if (incomingSecret.length > 512) {
+      res.status(400).json({ error: 'طول المفتاح السري يتجاوز الحد المسموح.' });
+      return;
+    }
+    if (provider !== 'local' && !publicBaseUrl && !endpoint) {
+      res.status(400).json({ error: 'يرجى إدخال رابط العرض العام أو رابط نقطة الاتصال لمزود التخزين الخارجي.' });
+      return;
+    }
+
+    try {
+      const existing = readRawMediaConfig();
+      const nextSecret = clearSecretKey
+        ? undefined
+        : incomingSecret.length > 0
+          ? incomingSecret
+          : existing.secretKey;
+
+      const record: StoredMediaConfig = {
+        provider,
+        publicBaseUrl,
+        endpoint,
+        bucket,
+        region,
+        accessKeyId,
+        ...(nextSecret ? { secretKey: nextSecret } : {}),
+        updatedAt: new Date().toISOString(),
+        updatedBy: actor.name,
+      };
+
+      const targetDir = path.dirname(mediaConfigFile);
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true });
+      }
+      fs.writeFileSync(mediaConfigFile, JSON.stringify(record, null, 2), { encoding: 'utf-8', mode: 0o600 });
+      try {
+        fs.chmodSync(mediaConfigFile, 0o600);
+      } catch {}
+
+      if (record.provider !== 'local' && record.publicBaseUrl) {
+        process.env.MEDIA_CDN_PUBLIC_BASE_URL = record.publicBaseUrl;
+      } else {
+        delete process.env.MEDIA_CDN_PUBLIC_BASE_URL;
+      }
+
+      appendAudit(
+        actor.name,
+        actor.role,
+        `تحديث إعدادات سيرفر الصور والفيديوهات (المزود: ${record.provider}${record.bucket ? ` · الحاوية: ${record.bucket}` : ''})`,
+        'قاعدة البيانات',
+        'warning'
+      );
+      await saveDb();
+
+      res.json({
+        ok: true,
+        message: 'تم حفظ إعدادات سيرفر الصور والفيديوهات بنجاح.',
+        config: toPublicMediaConfig(record),
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: `تعذر حفظ إعدادات سيرفر الوسائط: ${err?.message || 'خطأ غير متوقع'}` });
     }
   });
 
@@ -6827,6 +7131,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         scheduledSlot,
         craftInspectionNotes,
         currencyCode,
+        fulfillmentMode,
       } = req.body as {
         operationId?: string;
         customerName?: string;
@@ -6854,6 +7159,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         scheduledSlot?: string;
         craftInspectionNotes?: string;
         currencyCode?: SupportedCurrencyCode;
+        fulfillmentMode?: 'delivery' | 'pickup';
       };
 
       const cleanOpId = operationId?.trim();
@@ -6885,7 +7191,8 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         res.status(400).json({ error: 'السلة فارغة، أضف منتجاً واحداً على الأقل.' });
         return;
       }
-      if (!dropoffAddress || dropoffAddress.trim().length < 4) {
+      const isStorePickup = fulfillmentMode === 'pickup';
+      if (!isStorePickup && (!dropoffAddress || dropoffAddress.trim().length < 4)) {
         res.status(400).json({ error: 'يرجى إدخال عنوان التوصيل التفصيلي.' });
         return;
       }
@@ -7017,17 +7324,19 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       );
       const baseFee = pickupGovObj ? pickupGovObj.baseDeliveryFee : 1200;
 
-      const targetGov = dropoffGovernorate || store.governorate;
-      const targetDist = dropoffDistrict || store.district;
+      const targetGov = isStorePickup ? store.governorate : (dropoffGovernorate || store.governorate);
+      const targetDist = isStorePickup ? store.district : (dropoffDistrict || store.district);
 
-      const deliveryFee = calculateDeliveryFee({
-        baseGovernorateFee: baseFee,
-        pickupGovernorate: store.governorate,
-        pickupDistrict: store.district,
-        dropoffGovernorate: targetGov,
-        dropoffDistrict: targetDist,
-        config: db.config,
-      });
+      const deliveryFee = isStorePickup
+        ? 0
+        : calculateDeliveryFee({
+            baseGovernorateFee: baseFee,
+            pickupGovernorate: store.governorate,
+            pickupDistrict: store.district,
+            dropoffGovernorate: targetGov,
+            dropoffDistrict: targetDist,
+            config: db.config,
+          });
 
       const financials = calculateOrderFinancials({
         orderSubtotal: subtotal,
@@ -7184,17 +7493,25 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         storeId: store.id,
         storeName: store.name,
         vendorType: store.vendorType,
+        fulfillmentMode: isStorePickup ? 'pickup' : 'delivery',
         pickupGovernorate: store.governorate,
         pickupDistrict: store.district,
         dropoffGovernorate: targetGov,
         dropoffDistrict: targetDist,
-        dropoffAddress: dropoffAddress.trim(),
+        dropoffAddress: isStorePickup
+          ? `استلام مباشر من مقر المتجر — ${store.name} (${store.district})`
+          : String(dropoffAddress || '').trim(),
         coordinates: routeCoords,
         items: verifiedItems,
         paymentMethod: method,
         paymentReference: refCode,
         paidFromWallet: Boolean(payFromWallet),
-        status: isExternalTransfer || requiresHighValueOtp ? 'pending_review' : 'awaiting_driver',
+        status:
+          isExternalTransfer || requiresHighValueOtp
+            ? 'pending_review'
+            : isStorePickup
+              ? 'merchant_confirmed'
+              : 'awaiting_driver',
         financials,
         settlementStatus: 'pending',
         paymentVerificationStatus: payFromWallet
@@ -7275,11 +7592,17 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         senderId: 'system',
         senderName: 'مركز الضمان المالي — كنز اليمن',
         senderRole: 'staff',
-        text: payFromWallet
-          ? `تم حجز مبلغ ${financials.totalCustomerPayable} ر.ي بأمان في ضمان المنصة لطلب ${trackingCode}. رمز تأكيد الاستلام للعميل فقط: لا تسلمه للسائق إلا بعد فحص طلبك.`
-          : isCodOrder
-            ? `تم إنشاء الطلب النقدي ${trackingCode} وإشعار الكباتن القريبين. رمز أمان التسليم الخاص بك جاهز في صفحة التتبع.`
-            : `تم تسجيل طلب ${trackingCode} برقم إشعار (${refCode}). سيتم طرح الطلب للتجهيز والتوصيل فور مطابقة الحوالة في حساب الضمان.`,
+        text: isStorePickup
+          ? payFromWallet
+            ? `تم حجز مبلغ ${financials.totalCustomerPayable} ر.ي بأمان في ضمان المنصة لطلب الاستلام المباشر ${trackingCode}. المتجر يجهّز طلبك الآن وسنبلغك فور جاهزيته للاستلام من مقر المتجر.`
+            : isCodOrder
+              ? `تم إنشاء طلب الاستلام المباشر ${trackingCode} (بدون توصيل / سداد عند الاستلام من المتجر). المتجر يجهّز طلبك الآن.`
+              : `تم تسجيل طلب الاستلام المباشر ${trackingCode} برقم إشعار (${refCode}). سيتم البدء بتجهيزه في المتجر فور مطابقة الحوالة.`
+          : payFromWallet
+            ? `تم حجز مبلغ ${financials.totalCustomerPayable} ر.ي بأمان في ضمان المنصة لطلب ${trackingCode}. رمز تأكيد الاستلام للعميل فقط: لا تسلمه للسائق إلا بعد فحص طلبك.`
+            : isCodOrder
+              ? `تم إنشاء الطلب النقدي ${trackingCode} وإشعار الكباتن القريبين. رمز أمان التسليم الخاص بك جاهز في صفحة التتبع.`
+              : `تم تسجيل طلب ${trackingCode} برقم إشعار (${refCode}). سيتم طرح الطلب للتجهيز والتوصيل فور مطابقة الحوالة في حساب الضمان.`,
         createdAt: now,
       });
 
@@ -7294,8 +7617,12 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         section: 'merchant',
         eventType: 'order_status',
         kind: 'order:created',
-        title: `طلب جديد ${trackingCode}`,
-        body: `طلب جديد من ${newOrder.customerName} لمتجر ${store.name} بقيمة ${financials.totalCustomerPayable.toLocaleString()} ر.ي.`,
+        title: isStorePickup
+          ? `طلب استلام مباشر من المتجر ${trackingCode}`
+          : `طلب جديد ${trackingCode}`,
+        body: isStorePickup
+          ? `طلب استلام مباشر (بدون توصيل) من ${newOrder.customerName} لمتجر ${store.name} بقيمة ${financials.totalCustomerPayable.toLocaleString()} ر.ي.`
+          : `طلب جديد من ${newOrder.customerName} لمتجر ${store.name} بقيمة ${financials.totalCustomerPayable.toLocaleString()} ر.ي.`,
         entityType: 'order',
         entityId: newOrder.id,
         storeId: store.id,
@@ -7423,6 +7750,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       };
 
       const store = db.stores.find((s) => s.id === order.storeId);
+      const isPickupOrder = isStorePickupOrder(order);
       const isAdminOrStaff =
         hasPermission(actor, 'manage_catalog') ||
         hasPermission(actor, 'admin_dashboard');
@@ -7434,7 +7762,16 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       const isCustomerCancel =
         actor.id === order.customerId &&
         status === 'cancelled' &&
-        (order.status === 'pending_review' || order.status === 'awaiting_driver');
+        (order.status === 'pending_review' ||
+          order.status === 'awaiting_driver' ||
+          (isPickupOrder && order.status === 'merchant_confirmed'));
+
+      if (isDriverRole && !isAdminOrStaff && isPickupOrder) {
+        res.status(400).json({
+          error: 'هذا الطلب للاستلام المباشر من المتجر ولا يحتاج كابتن توصيل.',
+        });
+        return;
+      }
 
       let roleAuthorized = isAdminOrStaff;
 
@@ -7443,6 +7780,10 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           status === 'merchant_confirmed' ||
           status === 'awaiting_driver' ||
           (status === 'picked_up' && order.status === 'driver_assigned') ||
+          (isPickupOrder &&
+            status === 'delivered' &&
+            (order.status === 'merchant_confirmed' ||
+              order.status === 'awaiting_driver')) ||
           (status === 'cancelled' &&
             (order.status === 'pending_review' ||
               order.status === 'merchant_confirmed' ||
@@ -7481,7 +7822,13 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         return;
       }
 
-      if (!canTransitionOrderStatus(order.status, status)) {
+      if (
+        !canTransitionOrderStatus(
+          order.status,
+          status,
+          isPickupOrder ? 'pickup' : 'delivery'
+        )
+      ) {
         res.status(400).json({
           error: `لا يمكن تغيير حالة الطلب من ${order.status} إلى ${status}.`,
         });
@@ -7675,7 +8022,9 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
             senderId: 'system',
             senderName: 'مركز الضمان المالي — كنز اليمن',
             senderRole: 'staff',
-            text: `سجل الكابتن وصول الطلب ${order.trackingCode}. بانتظار ضغط العميل على "تأكيد الاستلام" لتحرير المبلغ للتاجر والسائق.`,
+            text: isPickupOrder
+              ? `سجل المتجر تسليم طلب الاستلام المباشر ${order.trackingCode} للعميل. بانتظار ضغط العميل على "تأكيد الاستلام" لتحرير المبلغ للتاجر.`
+              : `سجل الكابتن وصول الطلب ${order.trackingCode}. بانتظار ضغط العميل على "تأكيد الاستلام" لتحرير المبلغ للتاجر والسائق.`,
             createdAt: now,
           });
           appendAudit(
@@ -7707,10 +8056,35 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       let autoMatchedDriverName: string | undefined;
 
       if (status === 'merchant_confirmed' || status === 'awaiting_driver') {
-        order.coordinates.driverProgress = 20;
+        order.coordinates.driverProgress = status === 'awaiting_driver' && isPickupOrder ? 65 : 20;
 
-        if (
+        if (status === 'awaiting_driver' && isPickupOrder) {
+          db.chatMessages.push({
+            id: `msg-pickup-ready-${Date.now()}`,
+            orderId: order.id,
+            senderId: 'system',
+            senderName: 'مركز تجهيز المتجر — كنز اليمن',
+            senderRole: 'staff',
+            text: `🛍️ طلبك ${order.trackingCode} أصبح جاهزاً للاستلام المباشر من مقر متجر ${order.storeName} (${order.pickupGovernorate} - ${order.pickupDistrict}). لا يحتاج سائق توصيل.`,
+            createdAt: now,
+          });
+
+          dispatchPlatformNotification({
+            section: 'tracking',
+            eventType: 'order_status',
+            kind: 'order:updated',
+            title: `طلبك جاهز للاستلام من المتجر (${order.trackingCode})`,
+            body: `جهّز متجر ${order.storeName} طلبك للاستلام المباشر من مقر المتجر (${order.pickupGovernorate} - ${order.pickupDistrict}).`,
+            entityType: 'order',
+            entityId: order.id,
+            storeId: order.storeId,
+            orderId: order.id,
+            actorUserId: actor.id,
+            targetUserIds: [order.customerId],
+          });
+        } else if (
           status === 'awaiting_driver' &&
+          !isPickupOrder &&
           !order.linkedTransportId &&
           !order.driverId
         ) {
@@ -7870,15 +8244,22 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
 
       syncLinkedOrderLifecycle(order, status, now);
 
-      const statusLabelMap: Record<string, string> = {
-        merchant_confirmed: 'أكد التاجر استلام الطلب',
-        awaiting_driver: 'الطلب جاهز وبانتظار الكابتن',
-        picked_up: 'استلم الكابتن الطلب',
-        in_transit: 'الطلب في الطريق إليك',
-        delivered: 'تم تسليم الطلب بنجاح',
-        cancelled: 'تم إلغاء الطلب',
-      };
-      if (status !== 'awaiting_driver' || !autoDispatchedTransport) {
+      const statusLabelMap: Record<string, string> = isPickupOrder
+        ? {
+            merchant_confirmed: 'أكد التاجر الطلب وبدأ التجهيز للاستلام من المتجر',
+            awaiting_driver: 'الطلب جاهز للاستلام المباشر من المتجر',
+            delivered: 'تم تسليم الطلب للعميل في المتجر بنجاح',
+            cancelled: 'تم إلغاء الطلب',
+          }
+        : {
+            merchant_confirmed: 'أكد التاجر استلام الطلب',
+            awaiting_driver: 'الطلب جاهز وبانتظار الكابتن',
+            picked_up: 'استلم الكابتن الطلب',
+            in_transit: 'الطلب في الطريق إليك',
+            delivered: 'تم تسليم الطلب بنجاح',
+            cancelled: 'تم إلغاء الطلب',
+          };
+      if (status !== 'awaiting_driver' || (!isPickupOrder && !autoDispatchedTransport)) {
         dispatchPlatformNotification({
           section: 'tracking',
           eventType: 'order_status',
@@ -8011,8 +8392,12 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         res.status(400).json({ error: 'لا يمكن تأكيد استلام طلب ملغي.' });
         return;
       }
+      const allowPickupConfirm =
+        isStorePickupOrder(order) &&
+        (order.status === 'merchant_confirmed' || order.status === 'awaiting_driver');
       if (
         !isAdminOrStaff &&
+        !allowPickupConfirm &&
         order.status !== 'picked_up' &&
         order.status !== 'in_transit' &&
         order.status !== 'delivered'
@@ -8294,10 +8679,27 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         return;
       }
 
-      const { walletProvider, referenceCode } = req.body as {
+      const { walletProvider, referenceCode, operationId } = req.body as {
         walletProvider?: WalletProvider;
         referenceCode?: string;
+        operationId?: string;
       };
+
+      const rawIdemKey = req.header('X-Idempotency-Key') || operationId;
+      const idemScope = `${actor.id}:settle-transfer:${order.id}`;
+      const idemCheck = idempotencyRegistry.check(idemScope, rawIdemKey, {
+        orderId: order.id,
+        walletProvider: walletProvider || 'jaib',
+        referenceCode: (referenceCode || '').trim(),
+      });
+      if (idemCheck?.state === 'replay') {
+        res.status(idemCheck.record.statusCode).json(idemCheck.record.responseBody);
+        return;
+      }
+      if (idemCheck?.state === 'conflict') {
+        res.status(409).json({ error: idemCheck.error });
+        return;
+      }
 
       const provider = walletProvider || 'jaib';
       const isCodOrder = order.paymentMethod === 'cod' && !order.paidFromWallet;
@@ -8386,10 +8788,20 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       );
       saveDb();
 
-      res.json({
+      const responsePayload = {
         order: sanitizeOrderForActor(order, actor),
         transactions: result.transactions,
-      });
+      };
+      if (idemCheck?.state === 'fresh') {
+        idempotencyRegistry.record(
+          idemScope,
+          idemCheck.key,
+          idemCheck.payloadHash,
+          200,
+          responsePayload
+        );
+      }
+      res.json(responsePayload);
     });
   });
 
@@ -8409,6 +8821,21 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       const order = db.orders.find((o) => o.id === req.params.id);
       if (!order) {
         res.status(404).json({ error: 'الطلب غير موجود.' });
+        return;
+      }
+
+      const rawDistKey =
+        req.header('X-Idempotency-Key') || (req.body as { operationId?: string })?.operationId;
+      const distScope = `${actor.id}:distribute-settlement:${order.id}`;
+      const distCheck = idempotencyRegistry.check(distScope, rawDistKey, {
+        orderId: order.id,
+      });
+      if (distCheck?.state === 'replay') {
+        res.status(distCheck.record.statusCode).json(distCheck.record.responseBody);
+        return;
+      }
+      if (distCheck?.state === 'conflict') {
+        res.status(409).json({ error: distCheck.error });
         return;
       }
 
@@ -8449,10 +8876,20 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         'info'
       );
       saveDb();
-      res.json({
+      const distResponse = {
         order: sanitizeOrderForActor(order, actor),
         transactions: dist.transactions,
-      });
+      };
+      if (distCheck?.state === 'fresh') {
+        idempotencyRegistry.record(
+          distScope,
+          distCheck.key,
+          distCheck.payloadHash,
+          200,
+          distResponse
+        );
+      }
+      res.json(distResponse);
     });
   });
 
@@ -8473,6 +8910,12 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         hasPermission(actor, 'manage_catalog');
       if (!isAuthorized) {
         res.status(403).json({ error: 'فقط الكابتن المعين لهذا الطلب مخوّل بتأكيد الاستلام من المتجر.' });
+        return;
+      }
+      if (isStorePickupOrder(order)) {
+        res.status(400).json({
+          error: 'هذا الطلب للاستلام المباشر من المتجر ولا يتم تسليمه لسائق توصيل.',
+        });
         return;
       }
 
@@ -8577,7 +9020,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       const now = new Date().toISOString();
       order.highValueConfirmed = true;
       if (order.status === 'pending_review' && order.paymentMethod === 'cod') {
-        order.status = 'awaiting_driver';
+        order.status = isStorePickupOrder(order) ? 'merchant_confirmed' : 'awaiting_driver';
       }
       order.updatedAt = now;
       const cust = db.users.find((u) => u.id === order.customerId);
@@ -13622,6 +14065,17 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     requireActiveActor,
     enforcePermission,
     checkRateLimit,
+  });
+
+  registerHelperCharacterRoutes({
+    app,
+    db,
+    withDbLock,
+    saveDb,
+    requireActiveActor,
+    enforcePermission,
+    checkRateLimit,
+    appendAudit,
   });
 
   registerEngagementRoutes({

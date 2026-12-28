@@ -1,12 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { Award, Check, Copy, Search, Share2, Tag } from 'lucide-react';
 import type { CouponRecord, LoyaltyTierInfo } from '../../utils/growthAndLoyalty';
-import { buildWhatsAppProductShareText } from '../../utils/growthAndLoyalty';
+import {
+  buildReferralShareText,
+  buildWhatsAppProductShareText,
+  generateReferralCode,
+} from '../../utils/growthAndLoyalty';
 import { BottomSheetModal } from '../ui/BottomSheetModal';
 
 interface GrowthOffersAndLoyaltyBarProps {
   isAuthenticated: boolean;
   governorate?: string;
+  referralUserId?: string;
+  referralUserName?: string;
   onSelectSearchQuery?: (query: string) => void;
   onApplyCouponCode?: (code: string) => void;
 }
@@ -55,6 +61,8 @@ interface SemanticHit {
 export const GrowthOffersAndLoyaltyBar: React.FC<GrowthOffersAndLoyaltyBarProps> = ({
   isAuthenticated,
   governorate,
+  referralUserId,
+  referralUserName,
   onSelectSearchQuery,
   onApplyCouponCode,
 }) => {
@@ -152,6 +160,32 @@ export const GrowthOffersAndLoyaltyBar: React.FC<GrowthOffersAndLoyaltyBarProps>
   const loyaltyLabel = loyalty ? resolveTierLabel(loyalty.tier) : '';
   const loyaltyPoints = loyalty ? resolvePoints(loyalty) : 0;
   const loyaltyMultiplier = loyalty ? resolveTierMultiplier(loyalty.tier) : 1;
+  const referralCode = isAuthenticated
+    ? generateReferralCode(referralUserId, referralUserName)
+    : '';
+
+  const handleShareReferral = async () => {
+    if (!referralCode) return;
+    const text = buildReferralShareText({
+      referralCode,
+      baseUrl: typeof window !== 'undefined' ? window.location.origin : undefined,
+    });
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: 'دعوة إلى كنز اليمن', text });
+        return;
+      } catch {
+        // Fallback to clipboard copy
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedCode(referralCode);
+      window.setTimeout(() => setCopiedCode(''), 1800);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
 
   return (
     <>
@@ -324,6 +358,45 @@ export const GrowthOffersAndLoyaltyBar: React.FC<GrowthOffersAndLoyaltyBarProps>
                 الاستبدال (بحد أقصى 25% من قيمة الطلب). مضاعف الكسب الحالي:{' '}
                 <span className="font-mono-num font-bold">{loyaltyMultiplier}x</span>
               </p>
+            </div>
+          )}
+
+          {/* Share & Earn Referral */}
+          {referralCode && (
+            <div
+              data-testid="growth-referral-card"
+              className="p-4 rounded-2xl bg-[#ECFDF5] dark:bg-emerald-950/30 border border-[#A7F3D0] dark:border-emerald-800 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="space-y-0.5 min-w-0">
+                <p className="text-xs font-bold text-[#065F46] dark:text-emerald-200">
+                  شارك واكسب مع أصدقائك
+                </p>
+                <p className="text-[11px] text-[#047857] dark:text-emerald-300 font-mono-num">
+                  رمز دعوتك الخاص: <span className="font-bold">{referralCode}</span>
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyCoupon(referralCode)}
+                  className="min-h-[40px] px-3 rounded-xl bg-white dark:bg-slate-900 border border-[#A7F3D0] text-[#065F46] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedCode === referralCode ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedCode === referralCode ? 'تم النسخ' : 'نسخ'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleShareReferral()}
+                  className="min-h-[40px] px-3 rounded-xl bg-[#0E7C5B] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>مشاركة الدعوة</span>
+                </button>
+              </div>
             </div>
           )}
         </div>

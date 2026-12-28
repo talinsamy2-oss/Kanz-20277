@@ -14,7 +14,7 @@ import type {
   StoreVendor,
   YemenGovernorate,
 } from '../../types/platform';
-import { ORDER_STATUS_LABELS, formatYER } from '../../utils/commissionEngine';
+import { formatYER, getOrderStatusLabel, isStorePickupOrder } from '../../utils/commissionEngine';
 
 interface LiveOperationsPanelProps {
   users: PlatformUser[];
@@ -442,7 +442,7 @@ export const LiveOperationsPanel: React.FC<LiveOperationsPanelProps> = ({
                     {order.trackingCode} · {order.storeName}
                   </span>
                   <span className="px-2 py-0.5 rounded-md bg-white border border-[#E2DFD7] font-bold text-[#0E7C5B]">
-                    {ORDER_STATUS_LABELS[order.status] || order.status}
+                    {getOrderStatusLabel(order)}
                   </span>
                 </div>
                 <div className="text-[#4B5563] flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -456,10 +456,16 @@ export const LiveOperationsPanel: React.FC<LiveOperationsPanelProps> = ({
                 </div>
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <span className="text-[11px] text-[#4B5563]">
-                    السائق:{' '}
-                    <strong className="text-[#121619]">
-                      {order.driverName || 'بانتظار الالتقاط'}
-                    </strong>
+                    {isStorePickupOrder(order) ? (
+                      <strong className="text-[#0E7C5B]">استلام مباشر من المتجر</strong>
+                    ) : (
+                      <>
+                        السائق:{' '}
+                        <strong className="text-[#121619]">
+                          {order.driverName || 'بانتظار الالتقاط'}
+                        </strong>
+                      </>
+                    )}
                   </span>
                   {onInspectOrder && (
                     <button

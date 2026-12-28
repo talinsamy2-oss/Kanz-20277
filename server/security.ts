@@ -2,8 +2,6 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type express from 'express';
-import { getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import { isSafeMediaValue } from './hardening';
 
 const SCRYPT_KEYLEN = 64;
@@ -438,17 +436,117 @@ function getFirebaseProjectId(): string | undefined {
   return undefined;
 }
 
+export interface DecodedFirebaseIdToken {
+  uid: string;
+  sub: string;
+  aud: string;
+  iss: string;
+  exp: number;
+  iat: number;
+  auth_time?: number;
+  email?: string;
+  email_verified?: boolean;
+  phone_number?: string;
+  name?: string;
+  picture?: string;
+}
+
+const FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let cachedFirebaseCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+async function fetchFirebasePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && cachedFirebaseCerts && now < cachedFirebaseCerts.expiresAt) {
+    return cachedFirebaseCerts.certs;
+  }
+  const res = await fetch(FIREBASE_CERTS_URL, { signal: AbortSignal.timeout(5000) });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const certs = (await res.json()) as Record<string, string>;
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = /max-age=(\d+)/i.exec(cacheControl);
+  const maxAgeMs = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) * 1000 : 3600_000;
+  cachedFirebaseCerts = { certs, expiresAt: now + maxAgeMs };
+  return certs;
+}
+
+function decodeBase64UrlJson<T>(segment: string): T | null {
+  try {
+    const padded = segment.replace(/-/g, '+').replace(/_/g, '/');
+    const json = Buffer.from(padded, 'base64').toString('utf8');
+    return JSON.parse(json) as T;
+  } catch {
+    return null;
+  }
+}
+
 export async function verifyFirebaseIdTokenServer(
   idToken: string
-): Promise<DecodedIdToken | null> {
+): Promise<DecodedFirebaseIdToken | null> {
   if (!idToken || typeof idToken !== 'string') return null;
   const projectId = getFirebaseProjectId();
   if (!projectId) return null;
+  const parts = idToken.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(headerB64);
+  const payload = decodeBase64UrlJson<Record<string, unknown>>(payloadB64);
+  if (!header || !payload || header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    return null;
+  }
   try {
-    const app =
-      getApps().length > 0 ? getApps()[0] : initializeApp({ projectId });
-    const decoded = await getAuth(app).verifyIdToken(idToken, true);
-    return decoded;
+    let certs = await fetchFirebasePublicCerts(false);
+    let certPem = certs[header.kid];
+    if (!certPem) {
+      certs = await fetchFirebasePublicCerts(true);
+      certPem = certs[header.kid];
+    }
+    if (!certPem) return null;
+
+    const verifier = crypto.createVerify('RSA-SHA256');
+    verifier.update(`${headerB64}.${payloadB64}`);
+    verifier.end();
+    const signature = Buffer.from(sigB64.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+    if (!verifier.verify(certPem, signature)) {
+      return null;
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const sub = typeof payload.sub === 'string' ? payload.sub : '';
+    const aud = typeof payload.aud === 'string' ? payload.aud : '';
+    const iss = typeof payload.iss === 'string' ? payload.iss : '';
+    const exp = typeof payload.exp === 'number' ? payload.exp : 0;
+    const iat = typeof payload.iat === 'number' ? payload.iat : 0;
+    const authTime = typeof payload.auth_time === 'number' ? payload.auth_time : undefined;
+
+    if (
+      !sub ||
+      sub.length > 128 ||
+      aud !== projectId ||
+      iss !== `https://securetoken.google.com/${projectId}` ||
+      exp <= nowSec ||
+      iat > nowSec + 300 ||
+      (authTime !== undefined && authTime > nowSec + 300)
+    ) {
+      return null;
+    }
+
+    return {
+      uid: sub,
+      sub,
+      aud,
+      iss,
+      exp,
+      iat,
+      auth_time: authTime,
+      email: typeof payload.email === 'string' ? payload.email : undefined,
+      email_verified: typeof payload.email_verified === 'boolean' ? payload.email_verified : undefined,
+      phone_number: typeof payload.phone_number === 'string' ? payload.phone_number : undefined,
+      name: typeof payload.name === 'string' ? payload.name : undefined,
+      picture: typeof payload.picture === 'string' ? payload.picture : undefined,
+    };
   } catch {
     return null;
   }

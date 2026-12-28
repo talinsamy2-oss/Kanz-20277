@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
 import { CollapsibleFormSection } from './ui/CollapsibleFormSection';
 import {
   Shield,
@@ -115,6 +116,8 @@ import {
   TX_TYPE_LABELS,
   WALLET_LABELS,
   formatYER,
+  getOrderStatusLabel,
+  isStorePickupOrder,
 } from '../utils/commissionEngine';
 import {
   CATEGORY_PRESET_IMAGES,
@@ -1591,7 +1594,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         o.financials.orderSubtotal,
         o.financials.deliveryFee,
         o.financials.totalPlatformRevenue,
-        ORDER_STATUS_LABELS[o.status] || o.status,
+        getOrderStatusLabel(o),
         WALLET_LABELS[o.paymentMethod] || o.paymentMethod,
         o.createdAt,
       ]
@@ -1623,6 +1626,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         adminFullWidth ? 'max-w-full' : 'max-w-[1360px]'
       } mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-24 space-y-6 transition-[max-width] duration-200`}
     >
+      <CharacterDialogueBanner section="admin" />
       {/* Admin Header */}
       <div className="flex flex-col gap-4 border-b border-[#E2DFD7] pb-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -2475,7 +2479,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         {formatYER(o.financials.totalPlatformRevenue)}
                       </td>
                       <td className="py-3 px-4 text-xs font-medium text-[#121619]">
-                        {ORDER_STATUS_LABELS[o.status]}
+                        {getOrderStatusLabel(o)}
                       </td>
                       <td className="py-3 px-4">
                         <button
@@ -5979,7 +5983,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       {o.trackingCode} · {o.customerName} ← {o.storeName}
                     </div>
                     <div className="text-xs text-[#4B5563] mt-0.5 font-mono-num">
-                      الحالة: {ORDER_STATUS_LABELS[o.status]} · الإجمالي:{' '}
+                      الحالة: {getOrderStatusLabel(o)}
+                      {isStorePickupOrder(o) ? ' (استلام من المتجر)' : ''} · الإجمالي:{' '}
                       {formatYER(o.financials.totalCustomerPayable)}
                     </div>
                   </div>
@@ -6001,11 +6006,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           <button
                             type="button"
                             onClick={() =>
-                              onAdminUpdateOrderStatus(o.id, 'awaiting_driver')
+                              onAdminUpdateOrderStatus(
+                                o.id,
+                                isStorePickupOrder(o) ? 'merchant_confirmed' : 'awaiting_driver'
+                              )
                             }
                             className="px-3 py-1.5 text-xs font-semibold bg-[#0E7C5B] text-white rounded-lg cursor-pointer"
                           >
-                            طرح للسائقين
+                            {isStorePickupOrder(o) ? 'اعتماد للتجهيز بالمتجر' : 'طرح للسائقين'}
                           </button>
                         )}
                         <button

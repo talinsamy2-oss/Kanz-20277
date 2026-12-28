@@ -1182,10 +1182,19 @@ export async function executeLiveAction(
       }
 
       const defaults = resolveUserAddressDefaults(db, actor);
-      const targetGov = String(payload.dropoffGovernorate || defaults.gov).trim() || defaults.gov;
-      const targetDist = String(payload.dropoffDistrict || defaults.dist).trim() || defaults.dist;
-      const dropoffAddress = String(payload.dropoffAddress || defaults.addr).trim();
-      if (dropoffAddress.length < 4) {
+      const isStorePickup =
+        payload.fulfillmentMode === 'pickup' ||
+        String(payload.dropoffAddress || '').trim().startsWith('استلام مباشر من مقر المتجر');
+      const targetGov = isStorePickup
+        ? store.governorate
+        : String(payload.dropoffGovernorate || defaults.gov).trim() || defaults.gov;
+      const targetDist = isStorePickup
+        ? store.district
+        : String(payload.dropoffDistrict || defaults.dist).trim() || defaults.dist;
+      const dropoffAddress = isStorePickup
+        ? `استلام مباشر من مقر المتجر — ${store.name} (${store.district})`
+        : String(payload.dropoffAddress || defaults.addr).trim();
+      if (!isStorePickup && dropoffAddress.length < 4) {
         return {
           ok: false,
           statusCode: 400,
@@ -1252,14 +1261,16 @@ export async function executeLiveAction(
 
       const subtotal = verifiedItems.reduce((acc, i) => acc + i.unitPrice * i.qty, 0);
       const pickupGovObj = db.governorates.find((g) => g.name === store.governorate);
-      const deliveryFee = calculateDeliveryFee({
-        baseGovernorateFee: pickupGovObj ? pickupGovObj.baseDeliveryFee : 1200,
-        pickupGovernorate: store.governorate,
-        pickupDistrict: store.district,
-        dropoffGovernorate: targetGov,
-        dropoffDistrict: targetDist,
-        config: db.config,
-      });
+      const deliveryFee = isStorePickup
+        ? 0
+        : calculateDeliveryFee({
+            baseGovernorateFee: pickupGovObj ? pickupGovObj.baseDeliveryFee : 1200,
+            pickupGovernorate: store.governorate,
+            pickupDistrict: store.district,
+            dropoffGovernorate: targetGov,
+            dropoffDistrict: targetDist,
+            config: db.config,
+          });
       const financials = calculateOrderFinancials({
         orderSubtotal: subtotal,
         deliveryFee,
@@ -1403,12 +1414,17 @@ export async function executeLiveAction(
         dropoffGovernorate: targetGov,
         dropoffDistrict: targetDist,
         dropoffAddress,
+        fulfillmentMode: isStorePickup ? 'pickup' : 'delivery',
         coordinates: routeCoords,
         items: verifiedItems,
         paymentMethod: method,
         paymentReference: refCode,
         paidFromWallet: payFromWallet,
-        status: isExternalTransfer ? 'pending_review' : 'awaiting_driver',
+        status: isExternalTransfer
+          ? 'pending_review'
+          : isStorePickup
+            ? 'merchant_confirmed'
+            : 'awaiting_driver',
         financials,
         settlementStatus: 'pending',
         paymentVerificationStatus: payFromWallet
@@ -1499,7 +1515,9 @@ export async function executeLiveAction(
         totalYer: financials.totalCustomerPayable,
         currencyCode: activeCurrency,
         displayTotal,
-        summaryAr: `تم تأكيد طلبك ${trackingCode} من ${store.name} بنجاح. رمز تأكيد الاستلام الخاص بك هو ${deliveryPin}، وسأبقى معك حتى يصلك الكابتن.`,
+        summaryAr: isStorePickup
+          ? `تم تأكيد طلب الاستلام المباشر ${trackingCode} من ${store.name} بنجاح (بدون توصيل). رمز الاستلام الخاص بك هو ${deliveryPin}، وسيتم تجهيز طلبك للاستلام من المتجر.`
+          : `تم تأكيد طلبك ${trackingCode} من ${store.name} بنجاح. رمز تأكيد الاستلام الخاص بك هو ${deliveryPin}، وسأبقى معك حتى يصلك الكابتن.`,
         createdAt: now,
       };
 
@@ -3419,6 +3437,7 @@ function buildLiveSystemInstruction(
 
   return [
     `أنت (${persona.name}) — ${persona.roleTitle} في كنز لايف (منصة كنز اليمن). دور المستخدم: ${user.role}. اللهجة: ${dialectInfo.labelAr}.`,
+    `اللغة الإلزامية: تحدث باللغة العربية فقط (${dialectInfo.labelAr}) ولا تتحدث بالإنجليزية أبداً مهما كان نوع المدخلات الصوتية.`,
     `السرعة والأسلوب: أجب فوراً بوضوح واختصار شديد (جملة أو جملتان) ونفّذ الأدوات مباشرة دون إطالة أو مقدمات مكررة.`,
     `الأدوات: get_daily_briefing للمستجدات، browse_marketplace/search_marketplace للعروض، search_healthcare_facilities/search_jobs للصحة والوظائف، ask_sovereign_knowledge للسياسات والصرف والحسابات، prepare_* ثم confirm_* للشراء والحجز والنقل، schedule_appointment/accept_craft_quote/send_craft_quote/advance_merchant_order/accept_driver_job/send_payment_reminder للإجراءات السريعة، check_live_status/navigate_platform_section/interact_with_live_ui للتنقل والتفاعل الحي في الواجهة.`,
     adminGuidance,

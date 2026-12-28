@@ -10,6 +10,11 @@ import {
 } from '@google/genai';
 import type express from 'express';
 import {
+  clearSavedGeminiApiKey,
+  getGeminiApiKeyStatus,
+  saveGeminiApiKey,
+} from './loadEnv';
+import {
   YEMENI_DIALECT_LABELS,
   buildCatalogSummaryForAi,
   buildTtsStyleDirective,
@@ -66,6 +71,11 @@ import {
   resolveEffectivePrivateAiState,
   resolveRoutingDecisionForDomain,
 } from './privateAiEngine';
+import {
+  getLocalNeuralTtsStatus,
+  LOCAL_PIPER_MODEL_ID,
+  synthesizeLocalPiperWav,
+} from './localNeuralTts';
 import {
   mergeTrainedRulesBatch,
   sanitizeSovereignTrainingInput,
@@ -632,6 +642,65 @@ export function registerAiRoutes({
     mediaDir || path.resolve(process.cwd(), 'data', 'generated-media')
   );
 
+  app.get('/api/ai/gemini-key', (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (
+      actor.role !== 'admin' &&
+      !hasPermission(actor, 'admin_dashboard') &&
+      !hasPermission(actor, 'manage_security')
+    ) {
+      res.status(403).json({ error: 'عرض حالة مفتاح Gemini مخصص للإدارة فقط.' });
+      return;
+    }
+    res.json(getGeminiApiKeyStatus());
+  });
+
+  app.put('/api/ai/gemini-key', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (
+      actor.role !== 'admin' &&
+      !hasPermission(actor, 'admin_dashboard') &&
+      !hasPermission(actor, 'manage_security')
+    ) {
+      res.status(403).json({ error: 'تعديل مفتاح Gemini مخصص للإدارة فقط.' });
+      return;
+    }
+
+    const body = (req.body || {}) as { apiKey?: unknown; clearApiKey?: boolean };
+    const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+    if (
+      !body.clearApiKey &&
+      (apiKey.length < 20 || apiKey.length > 512 || /[\u0000-\u001f\u007f]/.test(apiKey))
+    ) {
+      res.status(400).json({ error: 'أدخل مفتاح Google Gemini صالحاً.' });
+      return;
+    }
+
+    try {
+      await runLocked(() => {
+        if (body.clearApiKey) clearSavedGeminiApiKey();
+        else saveGeminiApiKey(apiKey);
+
+        const currentSettings = repairAndUpgradeAiAssistantSettings(
+          db.config?.aiAssistantSettings
+        ).settings;
+        db.config = {
+          ...db.config,
+          aiAssistantSettings: {
+            ...currentSettings,
+            useServerGeminiTts: getGeminiApiKeyStatus().configured,
+          },
+        };
+        saveDb?.();
+      });
+      res.json(getGeminiApiKeyStatus());
+    } catch {
+      res.status(500).json({ error: 'تعذر حفظ مفتاح Gemini بأمان على الخادم.' });
+    }
+  });
+
   app.get('/api/ai/status', (req, res) => {
     const actor = requireActiveActor(req, res);
     if (!actor) return;
@@ -644,9 +713,13 @@ export function registerAiRoutes({
     });
     const aiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
     const voiceCalibration = runLahgtnaVoiceCalibrationAudit();
+    const localNeuralTts = getLocalNeuralTtsStatus();
     res.json({
       aiConfigured,
       geminiTtsAvailable: aiConfigured && settings.useServerGeminiTts !== false,
+      localNeuralTtsAvailable: localNeuralTts.available,
+      localNeuralTtsModel: localNeuralTts.modelId,
+      localNeuralTtsLabel: localNeuralTts.engineLabelAr,
       privateModelEnabled: privateState.publicConfig.enabled,
       privateModelConfigured: Boolean(
         privateState.publicConfig.baseUrl && privateState.publicConfig.modelId
@@ -665,6 +738,21 @@ export function registerAiRoutes({
         calibration: voiceCalibration,
       },
       sovereignSummary: getSovereignModelSummary(db),
+    });
+  });
+
+  app.get('/api/ai/tts/public/health', (_req, res) => {
+    const { settings } = resolveActiveAiPersona(db.config?.aiAssistantSettings);
+    const localNeuralTts = getLocalNeuralTtsStatus();
+    const aiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
+    res.json({
+      aiConfigured,
+      geminiTtsAvailable: aiConfigured && settings.useServerGeminiTts !== false,
+      localNeuralTtsAvailable: localNeuralTts.available,
+      localNeuralTtsModel: localNeuralTts.modelId,
+      arabicFallbackAvailable: true,
+      ttsModel: settings.ttsModel || 'gemini-3.8-flash-tts',
+      speechEngine: settings.speechEngine || 'auto_hybrid',
     });
   });
 
@@ -1547,6 +1635,7 @@ export function registerAiRoutes({
     mimeType: string;
     engine: string;
     ttsModel?: string;
+    localNeural?: boolean;
     expiresAt: number;
   }
   const SERVER_TTS_CACHE_MAX = 120;
@@ -1594,8 +1683,10 @@ export function registerAiRoutes({
     for (const modelId of candidateModels) {
       const blockedUntil = geminiTtsCooldownUntil.get(modelId) || 0;
       if (now < blockedUntil) continue;
+      let fastTimer: ReturnType<typeof setTimeout> | null = null;
       try {
-        const interaction = await client.interactions.create(
+        const reqSignal = AbortSignal.timeout(6_500);
+        const sdkPromise = client.interactions.create(
           {
             model: modelId,
             input: [
@@ -1614,15 +1705,22 @@ export function registerAiRoutes({
             generation_config: {
               speech_config: [
                 {
-                  language: 'ar-YE',
+                  language: 'ar-XA',
                   voice: params.voiceName,
                 },
               ],
             },
             store: false,
           } as Parameters<typeof client.interactions.create>[0],
-          { timeout: 7_500 }
+          { timeout: 6_500, maxRetries: 0, signal: reqSignal } as Parameters<
+            typeof client.interactions.create
+          >[1]
         );
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          fastTimer = setTimeout(() => reject(new Error('GEMINI_TTS_FAST_TIMEOUT')), 7_000);
+        });
+        const interaction = await Promise.race([sdkPromise, timeoutPromise]);
+        if (fastTimer) clearTimeout(fastTimer);
         const wavData = (
           interaction as unknown as { output_audio?: { data?: string } }
         )?.output_audio?.data;
@@ -1630,12 +1728,15 @@ export function registerAiRoutes({
           return wavData;
         }
       } catch (err) {
+        if (fastTimer) clearTimeout(fastTimer);
         if (isGeminiTtsRateLimited(err)) {
-          geminiTtsCooldownUntil.set(modelId, Date.now() + 15 * 60_000);
-          continue;
+          const until = Date.now() + 15 * 60_000;
+          geminiTtsCooldownUntil.set('gemini-3.8-flash-tts', until);
+          geminiTtsCooldownUntil.set('gemini-3.8-flash-lite-tts', until);
+          break;
         }
-        // Briefly cooldown transient 503/timeout/unsupported errors to avoid multi-second stalls on subsequent turns
-        geminiTtsCooldownUntil.set(modelId, Date.now() + 90_000);
+        // Briefly cooldown transient 503/timeout/unsupported errors to avoid stalls on subsequent turns
+        geminiTtsCooldownUntil.set(modelId, Date.now() + 120_000);
         continue;
       }
     }
@@ -1750,7 +1851,7 @@ export function registerAiRoutes({
       body.ttsModel === 'gemini-3.8-flash-lite-tts' ||
       body.ttsModel === 'gemini-3.8-flash-tts'
         ? body.ttsModel
-        : settings.ttsModel || 'gemini-3.8-flash-lite-tts';
+        : settings.ttsModel || 'gemini-3.8-flash-tts';
 
     const styleDirective = buildTtsStyleDirective({
       dialect: resolvedDialect,
@@ -1760,7 +1861,7 @@ export function registerAiRoutes({
           : persona.ttsStylePrompt,
     });
 
-    const ttsCacheKey = `${ttsText}|${resolvedTtsModel}|${resolvedVoice}|${resolvedDialect}|${settings.useServerGeminiTts !== false ? 'g' : 'c'}`;
+    const ttsCacheKey = `${ttsText}|${resolvedTtsModel}|${resolvedVoice}|${resolvedDialect}|${resolvedRate}|${settings.useServerGeminiTts !== false ? 'g' : 'c'}`;
     const cachedHit = getCachedServerTts(ttsCacheKey);
     if (cachedHit) {
       res.json({
@@ -1769,6 +1870,7 @@ export function registerAiRoutes({
         mimeType: cachedHit.mimeType,
         engine: cachedHit.engine,
         ttsModel: cachedHit.ttsModel,
+        localNeural: cachedHit.localNeural,
         voiceName: resolvedVoice,
         dialect: resolvedDialect,
         personaName: persona.name,
@@ -1811,6 +1913,38 @@ export function registerAiRoutes({
       }
     }
 
+    // Always-free unlimited local Arabic Neural WAV engine (Piper ONNX on server)
+    try {
+      const localWav = await synthesizeLocalPiperWav({
+        text: ttsText,
+        speechRate: resolvedRate,
+      });
+      if (localWav) {
+        setCachedServerTts(ttsCacheKey, {
+          clips: [localWav],
+          mimeType: 'audio/wav',
+          engine: 'piper_neural_local',
+          ttsModel: LOCAL_PIPER_MODEL_ID,
+          localNeural: true,
+        });
+        res.json({
+          audioBase64: localWav,
+          clips: [localWav],
+          mimeType: 'audio/wav',
+          engine: 'piper_neural_local',
+          ttsModel: LOCAL_PIPER_MODEL_ID,
+          localNeural: true,
+          voiceName: resolvedVoice,
+          dialect: resolvedDialect,
+          personaName: persona.name,
+          speechRate: resolvedRate,
+        });
+        return;
+      }
+    } catch {
+      // Fall through cleanly to Arabic cloud speech synthesis
+    }
+
     try {
       const clips = await synthesizeArabicCloudSpeech(ttsText);
       if (clips.length === 0) {
@@ -1820,13 +1954,13 @@ export function registerAiRoutes({
       setCachedServerTts(ttsCacheKey, {
         clips,
         mimeType: 'audio/mpeg',
-        engine: 'sovereign_yemeni_tts',
+        engine: 'arabic_cloud_tts',
       });
       res.json({
         audioBase64: clips[0],
         clips,
         mimeType: 'audio/mpeg',
-        engine: 'sovereign_yemeni_tts',
+        engine: 'arabic_cloud_tts',
         voiceName: resolvedVoice,
         dialect: resolvedDialect,
         personaName: persona.name,
@@ -1841,14 +1975,16 @@ export function registerAiRoutes({
     }
   });
 
-  // Public free Arabic TTS endpoint strictly for guest visitors (does NOT consume Gemini API quota)
+  // Public Arabic TTS endpoint for guest visitors: uses Gemini Neural WAV (gemini-3.8-flash-tts) when enabled/available with instant Arabic Cloud fallback
   app.post('/api/ai/tts/public', async (req, res) => {
-    if (!checkRateLimit(req, res, 'ai-tts-public', 12, 60_000)) {
+    if (!checkRateLimit(req, res, 'ai-tts-public', 45, 60_000)) {
       return;
     }
     const body = (req.body || {}) as {
       text?: string;
       dialect?: string;
+      voiceName?: string;
+      ttsModel?: string;
       speechRate?: number;
     };
     const rawText = sanitizeAiPromptText(body.text, 240);
@@ -1856,6 +1992,16 @@ export function registerAiRoutes({
       res.status(400).json({ error: 'يرجى إدخال نص عربي واضح.' });
       return;
     }
+    const { settings, persona, voiceName: defaultVoice, dialect: defaultDialect } =
+      resolveActiveAiPersona(db.config?.aiAssistantSettings);
+
+    const validVoices = new Set<GeminiPrebuiltVoiceName>([
+      'Puck',
+      'Charon',
+      'Kore',
+      'Fenrir',
+      'Zephyr',
+    ]);
     const validDialects = new Set<YemeniDialectRegion>([
       'sanaani',
       'adeni',
@@ -1863,31 +2009,111 @@ export function registerAiRoutes({
       'hadhrami',
       'yemeni_balanced',
     ]);
+    const resolvedVoice: GeminiPrebuiltVoiceName =
+      typeof body.voiceName === 'string' &&
+      validVoices.has(body.voiceName as GeminiPrebuiltVoiceName)
+        ? (body.voiceName as GeminiPrebuiltVoiceName)
+        : defaultVoice || 'Charon';
     const resolvedDialect: YemeniDialectRegion =
       typeof body.dialect === 'string' &&
       validDialects.has(body.dialect as YemeniDialectRegion)
         ? (body.dialect as YemeniDialectRegion)
-        : 'yemeni_balanced';
+        : defaultDialect || 'yemeni_balanced';
+    const resolvedTtsModel: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts' =
+      body.ttsModel === 'gemini-3.8-flash-lite-tts' ||
+      body.ttsModel === 'gemini-3.8-flash-tts'
+        ? body.ttsModel
+        : settings.ttsModel || 'gemini-3.8-flash-tts';
     const resolvedRate =
       typeof body.speechRate === 'number' && Number.isFinite(body.speechRate)
         ? Math.min(1.3, Math.max(0.75, Number(body.speechRate.toFixed(2))))
-        : 1.0;
+        : persona.speechRate ?? 1.0;
 
     const ttsText =
       formatReplyForVoiceSpeech(rawText, resolvedDialect, 240) || rawText;
-    const cloudCacheKey = `cloud_pub|${ttsText}`;
-    const cachedCloud = getCachedServerTts(cloudCacheKey);
-    if (cachedCloud) {
+    const styleDirective = buildTtsStyleDirective({
+      dialect: resolvedDialect,
+      personaStylePrompt: persona.ttsStylePrompt,
+    });
+    const publicCacheKey = `pub|${ttsText}|${resolvedTtsModel}|${resolvedVoice}|${resolvedDialect}|${resolvedRate}|${settings.useServerGeminiTts !== false ? 'g' : 'c'}`;
+    const cachedHit = getCachedServerTts(publicCacheKey);
+    if (cachedHit) {
       res.json({
-        audioBase64: cachedCloud.clips[0],
-        clips: cachedCloud.clips,
-        mimeType: cachedCloud.mimeType,
-        engine: 'arabic_cloud_tts',
+        audioBase64: cachedHit.clips[0],
+        clips: cachedHit.clips,
+        mimeType: cachedHit.mimeType,
+        engine: cachedHit.engine,
+        ttsModel: cachedHit.ttsModel || resolvedTtsModel,
+        localNeural: cachedHit.localNeural,
+        voiceName: resolvedVoice,
         dialect: resolvedDialect,
         speechRate: resolvedRate,
         cached: true,
       });
       return;
+    }
+
+    if (settings.useServerGeminiTts !== false && process.env.GEMINI_API_KEY?.trim()) {
+      try {
+        const geminiWav = await synthesizeGeminiSpeech({
+          text: ttsText,
+          ttsModel: resolvedTtsModel,
+          voiceName: resolvedVoice,
+          styleDirective,
+        });
+        if (geminiWav) {
+          setCachedServerTts(publicCacheKey, {
+            clips: [geminiWav],
+            mimeType: 'audio/wav',
+            engine: 'gemini_neural',
+            ttsModel: resolvedTtsModel,
+          });
+          res.json({
+            audioBase64: geminiWav,
+            clips: [geminiWav],
+            mimeType: 'audio/wav',
+            engine: 'gemini_neural',
+            ttsModel: resolvedTtsModel,
+            voiceName: resolvedVoice,
+            dialect: resolvedDialect,
+            speechRate: resolvedRate,
+          });
+          return;
+        }
+      } catch {
+        // Fall through instantaneously to Arabic Cloud TTS
+      }
+    }
+
+    // Always-free unlimited local Arabic Neural WAV engine (Piper ONNX on server)
+    try {
+      const localWav = await synthesizeLocalPiperWav({
+        text: ttsText,
+        speechRate: resolvedRate,
+      });
+      if (localWav) {
+        setCachedServerTts(publicCacheKey, {
+          clips: [localWav],
+          mimeType: 'audio/wav',
+          engine: 'piper_neural_local',
+          ttsModel: LOCAL_PIPER_MODEL_ID,
+          localNeural: true,
+        });
+        res.json({
+          audioBase64: localWav,
+          clips: [localWav],
+          mimeType: 'audio/wav',
+          engine: 'piper_neural_local',
+          ttsModel: LOCAL_PIPER_MODEL_ID,
+          localNeural: true,
+          voiceName: resolvedVoice,
+          dialect: resolvedDialect,
+          speechRate: resolvedRate,
+        });
+        return;
+      }
+    } catch {
+      // Fall through cleanly to Arabic Cloud TTS
     }
 
     try {
@@ -1896,16 +2122,19 @@ export function registerAiRoutes({
         res.status(400).json({ error: 'النص المطلوب نطقه غير صالح.' });
         return;
       }
-      setCachedServerTts(cloudCacheKey, {
+      setCachedServerTts(publicCacheKey, {
         clips,
         mimeType: 'audio/mpeg',
         engine: 'arabic_cloud_tts',
+        ttsModel: resolvedTtsModel,
       });
       res.json({
         audioBase64: clips[0],
         clips,
         mimeType: 'audio/mpeg',
         engine: 'arabic_cloud_tts',
+        ttsModel: resolvedTtsModel,
+        voiceName: resolvedVoice,
         dialect: resolvedDialect,
         speechRate: resolvedRate,
       });
@@ -2012,6 +2241,36 @@ export function registerAiRoutes({
         speechRate: resolvedRate,
       });
     } catch (err) {
+      try {
+        const localWav = await synthesizeLocalPiperWav({
+          text: ttsText,
+          speechRate: resolvedRate,
+        });
+        if (localWav) {
+          setCachedServerTts(cloudCacheKey, {
+            clips: [localWav],
+            mimeType: 'audio/wav',
+            engine: 'piper_neural_local',
+            ttsModel: LOCAL_PIPER_MODEL_ID,
+            localNeural: true,
+          });
+          res.json({
+            audioBase64: localWav,
+            clips: [localWav],
+            mimeType: 'audio/wav',
+            engine: 'piper_neural_local',
+            ttsModel: LOCAL_PIPER_MODEL_ID,
+            localNeural: true,
+            voiceName: persona.voiceName,
+            dialect: resolvedDialect,
+            personaName: persona.name,
+            speechRate: resolvedRate,
+          });
+          return;
+        }
+      } catch {
+        // Ignore local fallback error and return 502 below
+      }
       res.status(502).json({
         error:
           'تعذر توليد النطق العربي من محرك الصوت السحابي حالياً، يرجى إعادة المحاولة.',

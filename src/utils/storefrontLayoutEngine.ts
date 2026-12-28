@@ -1,6 +1,7 @@
 import type {
   AdminWorkspaceModeId,
   AppShellModeId,
+  FloatingButtonsSettings,
   HarajLayoutModeId,
   PlatformCardStyleId,
   PlatformSurfaceThemeId,
@@ -12,6 +13,7 @@ import type {
   StoresSectionLayoutId,
   TransportLayoutModeId,
 } from '../types/platform';
+import { sanitizeFloatingButtonsSettings } from './floatingButtonsConfig';
 import { resolveStoreLayout } from './storeThemeEngine';
 import {
   DEFAULT_BOTTOM_NAV_ITEMS,
@@ -911,6 +913,7 @@ export function sanitizeStorefrontPresentationSettings(
   | 'uiDensity'
   | 'gridColumns'
   | 'cardElements'
+  | 'floatingButtons'
 > {
   const appShellPreset = resolveAppShellMode(
     partial?.appShellMode ?? fallback?.appShellMode
@@ -1012,6 +1015,10 @@ export function sanitizeStorefrontPresentationSettings(
     partial?.cardElements,
     fallback?.cardElements || DEFAULT_CARD_ELEMENTS
   );
+  const floatingButtons: FloatingButtonsSettings = sanitizeFloatingButtonsSettings(
+    partial?.floatingButtons,
+    fallback?.floatingButtons
+  );
 
   return {
     appShellMode: appShellPreset.id,
@@ -1038,6 +1045,7 @@ export function sanitizeStorefrontPresentationSettings(
     uiDensity,
     gridColumns,
     cardElements,
+    floatingButtons,
   };
 }
 

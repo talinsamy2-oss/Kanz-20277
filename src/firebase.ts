@@ -1,29 +1,61 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { initializeApp, type FirebaseApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
   initializeFirestore,
   setLogLevel,
+  type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 setLogLevel('error');
 
+const viteEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
+const resolvedApiKey = String(
+  viteEnv?.VITE_FIREBASE_API_KEY || firebaseConfig.apiKey || ''
+).trim();
+
+export const isFirebaseConfigured = Boolean(
+  resolvedApiKey &&
+    firebaseConfig.projectId &&
+    !resolvedApiKey.startsWith('MY_')
+);
+
+export const firebaseConfigError = isFirebaseConfigured
+  ? null
+  : 'مفتاح Firebase API مفقود. يرجى ضبط VITE_FIREBASE_API_KEY أو تحديث إعدادات Firebase للمشروع.';
+
 const runtimeConfig = {
   ...firebaseConfig,
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || firebaseConfig.apiKey,
+  apiKey: resolvedApiKey,
 };
 
-const app = initializeApp(runtimeConfig);
-export const db = initializeFirestore(
-  app,
-  {
-    experimentalAutoDetectLongPolling: true,
-  },
-  firebaseConfig.firestoreDatabaseId
-);
-export const auth = getAuth(app);
+let appInstance: FirebaseApp | null = null;
+let dbInstance: Firestore | null = null;
+let authInstance: Auth | null = null;
+
+if (isFirebaseConfigured) {
+  try {
+    appInstance = initializeApp(runtimeConfig);
+    dbInstance = initializeFirestore(
+      appInstance,
+      {
+        experimentalAutoDetectLongPolling: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+    authInstance = getAuth(appInstance);
+  } catch (err) {
+    console.error('Firebase initialization failed:', err);
+    appInstance = null;
+    dbInstance = null;
+    authInstance = null;
+  }
+}
+
+export const db: Firestore | null = dbInstance;
+export const auth: Auth | null = authInstance;
 export const googleProvider = new GoogleAuthProvider();
 
 export enum OperationType {
@@ -60,13 +92,13 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: auth?.currentUser?.uid,
+      email: auth?.currentUser?.email,
+      emailVerified: auth?.currentUser?.emailVerified,
+      isAnonymous: auth?.currentUser?.isAnonymous,
+      tenantId: auth?.currentUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
+        auth?.currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) || [],
@@ -79,6 +111,9 @@ export function handleFirestoreError(
 }
 
 export async function testFirestoreConnection(): Promise<boolean> {
+  if (!isFirebaseConfigured || !db) {
+    return false;
+  }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return false;
   }

@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildReferralShareText,
   buildWhatsAppProductShareText,
   calculateEarnedLoyaltyPoints,
   calculateLoyaltyRedemption,
   cosineSimilarity,
   evaluateCouponEligibility,
   expandArabicQueryTokens,
+  generateReferralCode,
   rankSmartRecommendations,
   resolveLoyaltyTier,
   type CouponRecord,
@@ -119,4 +121,12 @@ test('buildWhatsAppProductShareText formats clean shareable copy', () => {
   });
   assert.ok(txt.includes('KANZ10'));
   assert.ok(txt.includes('محامص صنعاء'));
+});
+
+test('generateReferralCode and buildReferralShareText produce clean referral payloads', () => {
+  const code = generateReferralCode('usr-cust-9482', 'Ali');
+  assert.equal(code, 'KNZ-ALI-9482');
+  const share = buildReferralShareText({ referralCode: code, baseUrl: 'https://kanzyemen.app/' });
+  assert.ok(share.includes('https://kanzyemen.app/?ref=KNZ-ALI-9482'));
+  assert.ok(share.includes(code));
 });

@@ -16,6 +16,8 @@ import {
   BarChart3,
   ChevronDown,
 } from 'lucide-react';
+import { ExpressiveMascot } from './common/ExpressiveMascot';
+import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
 import {
   buildDuplicateProductDraft,
   normalizeProductVariants,
@@ -50,6 +52,7 @@ import { resolveStoreType } from '../utils/storeThemeEngine';
 import {
   WALLET_LABELS,
   formatYER,
+  isStorePickupOrder,
 } from '../utils/commissionEngine';
 import {
   CURRENCY_META,
@@ -507,6 +510,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
     let pendingApproval = 0;
     let inPreparation = 0;
     let readyForPickup = 0;
+    let readyPickupStoreOrders = 0;
     let withDriver = 0;
     let delivered = 0;
     let issues = 0;
@@ -520,6 +524,9 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
         inPreparation += 1;
       } else if (o.status === 'awaiting_driver' || o.status === 'driver_assigned') {
         readyForPickup += 1;
+        if (isStorePickupOrder(o)) {
+          readyPickupStoreOrders += 1;
+        }
       } else if (o.status === 'picked_up' || o.status === 'in_transit') {
         withDriver += 1;
       } else if (o.status === 'delivered') {
@@ -531,6 +538,7 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
       pendingApproval,
       inPreparation,
       readyForPickup,
+      readyPickupStoreOrders,
       withDriver,
       delivered,
       issues,
@@ -959,6 +967,9 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
 
   return (
     <div className="max-w-[1360px] mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4" dir="rtl">
+      <CharacterDialogueBanner
+        section={merchantTab === 'accounting' ? 'business' : 'merchant'}
+      />
       {/* Single-Row Clean Merchant & Kanz Business Workspace Header */}
       <header className="bg-[#1C1917] text-white border border-[#342F2A] rounded-2xl px-4 py-3.5 sm:px-6 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
         <div className="flex items-center gap-3 min-w-0">
@@ -1260,13 +1271,20 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
             className="px-3.5 py-2.5 text-right hover:bg-[#FAF8F4] transition-colors cursor-pointer"
           >
             <div className="text-[11px] font-bold text-blue-800 flex items-center justify-between gap-1">
-              <span className="truncate">{orderPlan.stageMeta.ready_for_pickup.labelAr}</span>
+              <span className="truncate">
+                {orderStageCounters.readyPickupStoreOrders > 0 &&
+                orderStageCounters.readyPickupStoreOrders === orderStageCounters.readyForPickup
+                  ? 'جاهز للاستلام من المتجر'
+                  : orderPlan.stageMeta.ready_for_pickup.labelAr}
+              </span>
               <PackageCheck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             </div>
             <div className="text-lg font-extrabold text-blue-900 font-mono-num mt-0.5 flex items-baseline justify-between gap-1">
               <span>{orderStageCounters.readyForPickup}</span>
               <span className="text-[11px] text-blue-700 truncate">
-                {orderPlan.stageMeta.ready_for_pickup.shortKpiLabelAr}
+                {orderStageCounters.readyPickupStoreOrders > 0
+                  ? 'جاهز للاستلام / التسليم ←'
+                  : orderPlan.stageMeta.ready_for_pickup.shortKpiLabelAr}
               </span>
             </div>
           </button>

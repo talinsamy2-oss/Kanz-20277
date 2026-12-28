@@ -42,7 +42,11 @@ import {
   Navigation,
   Package,
   Percent,
+  Truck,
+  Info,
 } from 'lucide-react';
+import { ExpressiveMascot } from './common/ExpressiveMascot';
+import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
 import {
   LUXURY_HERO_BANNER_IMG,
   LuxuryHeroCarousel,
@@ -57,10 +61,12 @@ import { formatCategoryLabel, formatStoreName } from '../utils/arabicTextHelper'
 import { sortStorefrontProducts } from '../utils/merchantStorefrontHelpers';
 import {
   formatVariantCountLabel,
+  getCardVariantChips,
   getProductDisplayPriceRange,
   isVariantAvailable,
   resolveCartLineKey,
 } from '../utils/productVariants';
+import { hasReal3DModel } from '../utils/product3dShowcase';
 import type { NearbyPlaceItem } from './maps/NearbyDiscoveryMapModal';
 import {
   buildGoogleMapsDirectionsUrl,
@@ -144,6 +150,12 @@ import {
   formatYER,
 } from '../utils/commissionEngine';
 import {
+  computeMultiStoreCart,
+  prepareShipmentOrderPayloads,
+  type MultiStoreCartCalculation,
+  type MultiStoreShipment,
+} from '../utils/multiStoreCartEngine';
+import {
   CURRENCY_META,
   DEFAULT_CURRENCY_CONFIG,
   formatCurrencyAmount,
@@ -190,6 +202,11 @@ import {
   resolveStorefrontColorPalette,
   resolveStorefrontDisplayStyle,
 } from '../utils/storefrontLayoutEngine';
+import {
+  isCustomFloatingButtonColor,
+  resolveFloatingButtonPlacement,
+  sanitizeFloatingButtonsSettings,
+} from '../utils/floatingButtonsConfig';
 import { InterfacePromoBanners } from './SiteChromeBanners';
 import type { AppSection } from './TopNavbar';
 import { notifySystem } from '../utils/systemNotifications';
@@ -279,6 +296,8 @@ interface StorefrontViewProps {
     scheduledDate?: string;
     scheduledSlot?: string;
     currencyCode?: SupportedCurrencyCode;
+    fulfillmentMode?: 'delivery' | 'pickup';
+    skipNavigation?: boolean;
   }) => Promise<PlatformOrder>;
   onToggleFavoriteStore?: (storeId: string) => Promise<void>;
   onToggleFollowStore?: (storeId: string) => Promise<void>;
@@ -372,6 +391,21 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const siteContent = useMemo(
     () => mergeSiteContent(config.siteContent),
     [config.siteContent]
+  );
+  const floatingButtons = useMemo(
+    () => sanitizeFloatingButtonsSettings(siteContent.floatingButtons),
+    [siteContent.floatingButtons]
+  );
+  const floatingCartConfig = floatingButtons.cart;
+  const floatingCartPlacement = useMemo(
+    () =>
+      resolveFloatingButtonPlacement({
+        button: 'cart',
+        settings: floatingButtons,
+        kanzLivePresent: true,
+        hasMobileBottomNav: siteContent.defaultBottomNavEnabled !== false,
+      }),
+    [floatingButtons, siteContent.defaultBottomNavEnabled]
   );
   const heroImageUrl =
     sanitizeSafeMediaUrl(siteContent.storefrontHeroImage, HERO_IMAGE_URL) ||
@@ -568,17 +602,28 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   // Quick View (العرض السريع) Modal State & Back-button interception
   const [quickViewProduct, setQuickViewProduct] = useState<ProductItem | null>(null);
   const [quickViewVariantId, setQuickViewVariantId] = useState<string | undefined>(undefined);
+  const pendingQuickViewVariantIdRef = useRef<string | undefined>(undefined);
+
+  const openQuickView = (product: ProductItem, variantId?: string) => {
+    pendingQuickViewVariantIdRef.current = variantId;
+    setQuickViewProduct(product);
+  };
 
   useEffect(() => {
     if (!quickViewProduct) {
+      pendingQuickViewVariantIdRef.current = undefined;
       setQuickViewVariantId(undefined);
       return;
     }
     const variants = quickViewProduct.variants || [];
     if (variants.length > 0) {
+      const requestedId = pendingQuickViewVariantIdRef.current;
+      pendingQuickViewVariantIdRef.current = undefined;
+      const requested = requestedId ? variants.find((v) => v.id === requestedId) : undefined;
       const firstAvail = variants.find((v) => isVariantAvailable(v, quickViewProduct.inStock));
-      setQuickViewVariantId((firstAvail || variants[0]).id);
+      setQuickViewVariantId((requested || firstAvail || variants[0]).id);
     } else {
+      pendingQuickViewVariantIdRef.current = undefined;
       setQuickViewVariantId(undefined);
     }
   }, [quickViewProduct]);
@@ -625,7 +670,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   }, [quickViewProduct]);
 
   const [shareNote, setShareNote] = useState('');
-  const [orderConfirmation, setOrderConfirmation] = useState<PlatformOrder | null>(null);
+  const [orderConfirmations, setOrderConfirmations] = useState<PlatformOrder[]>([]);
+  const orderConfirmation = orderConfirmations[0] || null;
+  const setOrderConfirmation = (order: PlatformOrder | null) => {
+    setOrderConfirmations(order ? [order] : []);
+  };
   const [policyModalOpen, setPolicyModalOpen] = useState(false);
 
   useEffect(() => {
@@ -709,6 +758,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const [dropoffAddress, setDropoffAddress] = useState(
     currentUser?.savedAddress || ''
   );
+  const [fulfillmentMode, setFulfillmentMode] = useState<'delivery' | 'pickup'>(
+    'delivery'
+  );
   const [customerName, setCustomerName] = useState(currentUser?.name || '');
   const [customerPhone, setCustomerPhone] = useState(currentUser?.phone || '');
   const [paymentMethod, setPaymentMethod] = useState<WalletProvider>(
@@ -731,6 +783,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const [exportSpec, setExportSpec] = useState<PdfDocumentSpec | null>(null);
   const [videoPreviewProduct, setVideoPreviewProduct] = useState<ProductItem | null>(null);
   const [threeDModalProduct, setThreeDModalProduct] = useState<ProductItem | null>(null);
+  const [threeDModalVariantId, setThreeDModalVariantId] = useState<string>('');
 
   useEffect(() => {
     if (
@@ -1445,43 +1498,37 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
   const cartSubtotal = Math.max(0, rawCartSubtotal - promoDiscount);
 
-  const cartStore = useMemo(() => {
-    if (cart.length === 0) return null;
-    return stores.find((s) => s.id === cart[0].product.storeId) || null;
-  }, [cart, stores]);
-
-  const estimatedDeliveryFee = useMemo(() => {
-    if (!cartStore) return 0;
-    const govObj = governorates.find((g) => g.name === cartStore.governorate);
-    return calculateDeliveryFee({
-      baseGovernorateFee: govObj?.baseDeliveryFee || 1200,
-      pickupGovernorate: cartStore.governorate,
-      pickupDistrict: cartStore.district,
-      dropoffGovernorate: dropoffGov,
-      dropoffDistrict,
+  const multiStoreCalculation: MultiStoreCartCalculation = useMemo(() => {
+    return computeMultiStoreCart({
+      cart,
+      stores,
+      governorates,
       config,
-    });
-  }, [cartStore, governorates, dropoffGov, dropoffDistrict, config]);
-
-  const zonePricing = useMemo(() => {
-    if (!cartStore) return null;
-    return calculateSmartZonedDelivery({
-      pickupGov: cartStore.governorate,
-      pickupDistrict: cartStore.district,
       dropoffGov,
       dropoffDistrict,
+      fulfillmentMode,
+      promoDiscount,
     });
-  }, [cartStore, dropoffGov, dropoffDistrict]);
+  }, [
+    cart,
+    stores,
+    governorates,
+    config,
+    dropoffGov,
+    dropoffDistrict,
+    fulfillmentMode,
+    promoDiscount,
+  ]);
 
-  const financialsPreview = useMemo(() => {
-    return calculateOrderFinancials({
-      orderSubtotal: cartSubtotal,
-      deliveryFee: estimatedDeliveryFee,
-      vendorType: cartStore?.vendorType || 'store',
-      config,
-      commissionOverridePercent: cartStore?.commissionOverridePercent,
-    });
-  }, [cartSubtotal, estimatedDeliveryFee, cartStore, config]);
+  const cartShipments = multiStoreCalculation.shipments;
+  const cartStore = cartShipments[0]?.store || null;
+  const cartStores = useMemo(
+    () => cartShipments.map((s) => s.store).filter(Boolean) as StoreVendor[],
+    [cartShipments]
+  );
+  const estimatedDeliveryFee = multiStoreCalculation.totalDeliveryFee;
+  const zonePricing = cartShipments[0]?.zonePricing || null;
+  const financialsPreview = multiStoreCalculation.combinedFinancials;
 
   const codEligibility = useMemo(
     () =>
@@ -1681,10 +1728,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     }
     const parentStore = storeById.get(product.storeId);
     if (parentStore && !parentStore.isOpen) return;
-    if (cart.length > 0 && cart[0].product.storeId !== product.storeId) {
-      setPendingSwitchProduct({ product, offer });
-      return;
-    }
     addToCart(product, offer, { openDrawer: false });
   };
 
@@ -1853,15 +1896,24 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const handleCheckoutSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setCheckoutError('');
-    if (!cartStore || cart.length === 0) {
+    if (cartShipments.length === 0 || cart.length === 0) {
       trackStorefrontEvent('checkout_error', { reason: 'empty_cart' });
       setCheckoutError('سلة الطلب فارغة.');
       return;
     }
-    if (!dropoffAddress.trim()) {
+    if (fulfillmentMode === 'delivery' && !dropoffAddress.trim()) {
       trackStorefrontEvent('checkout_error', { reason: 'missing_address' });
       setCheckoutError('يرجى تحديد عنوان الاستلام (الشارع والمعلم الأقرب).');
       return;
+    }
+    const totalPayable = financialsPreview.totalCustomerPayable;
+    if (payFromWallet) {
+      if (!currentUser || currentUser.walletBalance < totalPayable) {
+        setCheckoutError(
+          `رصيد محفظتك (${fmtPrice(currentUser?.walletBalance || 0)}) لا يكفي لتغطية إجمالي الطلبات والتوصيل (${fmtPrice(totalPayable)}).`
+        );
+        return;
+      }
     }
     if (!payFromWallet && paymentMethod === 'cod' && !codEligibility.isCodAllowed) {
       setCheckoutError(
@@ -1898,24 +1950,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
     setSubmitting(true);
     try {
-      const createdOrder = await onPlaceOrder({
+      const payloads = prepareShipmentOrderPayloads({
+        calculation: multiStoreCalculation,
         customerName: customerName.trim() || currentUser?.name || 'عميل كنز اليمن',
         customerPhone: customerPhone.trim() || currentUser?.phone || '',
-        storeId: cartStore.id,
-        dropoffGovernorate: dropoffGov,
-        dropoffDistrict,
-        dropoffAddress,
+        dropoffAddress: dropoffAddress.trim(),
         dropoffLat: dropoffLat ?? undefined,
         dropoffLng: dropoffLng ?? undefined,
-        items: cart.map((c) => ({
-          productId: c.product.id,
-          title: c.variantLabel ? `${c.product.title} (${c.variantLabel})` : c.product.title,
-          qty: c.qty,
-          unitPrice: c.effectiveUnitPrice,
-          offerId: c.offerId,
-          variantId: c.variantId,
-          variantLabel: c.variantLabel,
-        })),
+        fulfillmentMode,
         paymentMethod,
         paymentReference: normalizedRef,
         payFromWallet,
@@ -1928,12 +1970,40 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         scheduledSlot: scheduledSlot || undefined,
         currencyCode: currentCurrency,
       });
-      setOrderConfirmation(createdOrder);
-      trackStorefrontEvent('order_created', {
-        storeId: createdOrder.storeId,
-        qty: createdOrder.items.reduce((sum, item) => sum + item.qty, 0),
-        value: createdOrder.financials.totalCustomerPayable,
-      });
+
+      const createdOrders: PlatformOrder[] = [];
+      for (let i = 0; i < payloads.length; i++) {
+        const payload = payloads[i];
+        const createdOrder = await onPlaceOrder({
+          customerName: payload.customerName,
+          customerPhone: payload.customerPhone,
+          storeId: payload.storeId,
+          dropoffGovernorate: payload.dropoffGovernorate,
+          dropoffDistrict: payload.dropoffDistrict,
+          dropoffAddress: payload.dropoffAddress,
+          dropoffLat: payload.dropoffLat,
+          dropoffLng: payload.dropoffLng,
+          items: payload.items,
+          paymentMethod: payload.paymentMethod,
+          paymentReference: payload.paymentReference,
+          payFromWallet: payload.payFromWallet,
+          highValueConfirmed: payload.highValueConfirmed,
+          promoCode: payload.promoCode,
+          scheduledDate: payload.scheduledDate,
+          scheduledSlot: payload.scheduledSlot,
+          currencyCode: payload.currencyCode,
+          fulfillmentMode: payload.fulfillmentMode,
+          skipNavigation: true,
+        });
+        createdOrders.push(createdOrder);
+        trackStorefrontEvent('order_created', {
+          storeId: createdOrder.storeId,
+          qty: createdOrder.items.reduce((sum, item) => sum + item.qty, 0),
+          value: createdOrder.financials.totalCustomerPayable,
+        });
+      }
+
+      setOrderConfirmations(createdOrders);
       setCart([]);
       setCartOpen(false);
       setPaymentRef('');
@@ -2290,7 +2360,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               <article
                 key={store.id}
                 data-testid={`store-card-${store.id}`}
-                className="cv-auto group bg-white border border-[#E2DFD7] hover:border-[#0E7C5B]/60 rounded-2xl overflow-hidden flex flex-col transition-all duration-200 hover:-translate-y-0.5"
+                className="cv-auto group bg-white border border-[#CFC8BA] hover:border-[#0E7C5B] rounded-2xl overflow-hidden flex flex-col transition-all duration-200 hover:-translate-y-0.5 shadow-[0_1px_3px_rgba(18,22,25,0.05)] hover:shadow-[0_8px_18px_rgba(14,124,91,0.09)]"
               >
                 <button
                   type="button"
@@ -2410,61 +2480,144 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
   return (
     <div className="pb-24">
-      {orderConfirmation && (
+      <div className="mx-3 sm:mx-6 mt-3 max-w-[1520px] xl:mx-auto">
+        <CharacterDialogueBanner section="storefront" variant="compact" />
+      </div>
+      {orderConfirmations.length > 0 && (
         <section
           aria-label="تأكيد إنشاء الطلب"
           className="mx-3 sm:mx-6 mt-3 sm:mt-4 max-w-[1520px] xl:mx-auto bg-emerald-50 border border-emerald-300 rounded-2xl p-4 sm:p-5 text-[#121619]"
         >
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 space-y-2">
-              <div className="text-sm sm:text-base font-extrabold text-[#0B6449]">
-                تم تأكيد طلبك بنجاح
+            <div className="min-w-0 space-y-3 flex-1">
+              <div className="flex flex-wrap items-center gap-3">
+                <ExpressiveMascot
+                  id={orderConfirmations.length > 1 ? 'delivery_scooter' : 'tracking_package'}
+                  size="sm"
+                  motion={orderConfirmations.length > 1 ? 'cruise' : 'float'}
+                />
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm sm:text-base font-extrabold text-[#0B6449]">
+                      {orderConfirmations.length === 1
+                        ? 'تم تأكيد طلبك بنجاح'
+                        : `تم تأكيد ${orderConfirmations.length} طلبات بنجاح من متاجر مختلفة`}
+                    </span>
+                    {orderConfirmations.length > 1 && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#0E7C5B] text-white text-[11px] font-bold">
+                        سائق مستقل لكل شحنة
+                      </span>
+                    )}
+                  </div>
+                  {orderConfirmations.length > 1 && (
+                    <p className="text-[11px] leading-relaxed text-[#2C4A3E]">
+                      تم تفصيل رسوم التوصيل وتوزيع الطلبات حسب المتاجر والمحافظات مع تعيين سائق توصيل مستقل لكل مسار لتتبع كل سائق على حدة.
+                    </p>
+                  )}
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#4B5563]">
-                <span>رقم الطلب: <strong className="font-mono-num text-[#121619]">{orderConfirmation.trackingCode}</strong></span>
-                <span>المتجر: <strong>{orderConfirmation.storeName}</strong></span>
-                <span>الإجمالي: <strong className="font-mono-num text-[#0B6449]">{fmtPrice(orderConfirmation.financials.totalCustomerPayable)}</strong></span>
-              </div>
-              <p className="text-xs leading-relaxed text-[#4B5563]">
-                الوجهة: {orderConfirmation.dropoffGovernorate}، {orderConfirmation.dropoffDistrict} — {orderConfirmation.dropoffAddress}
-              </p>
-              {orderConfirmation.items.length > 0 && (
-                <div className="rounded-lg border border-emerald-200 bg-white/70 p-2.5">
-                  <div className="mb-1 text-[11px] font-bold text-[#4B5563]">المنتجات المطلوبة</div>
-                  <div className="space-y-1 text-xs">
-                    {orderConfirmation.items.map((item) => (
-                      <div key={item.productId} className="flex items-center justify-between gap-3">
-                        <span className="min-w-0 truncate">{item.title} × {item.qty}</span>
-                        <span className="shrink-0 font-mono-num font-bold text-[#0B6449]">
-                          {fmtPrice(item.unitPrice * item.qty)}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {orderConfirmations.map((ord, idx) => (
+                  <div
+                    key={ord.id}
+                    className="p-3.5 bg-white border border-emerald-200 rounded-xl space-y-2 shadow-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2 border-b border-[#F0F4F1] pb-2">
+                      <span className="font-bold text-xs text-[#0B6449] flex items-center gap-1.5 truncate">
+                        <Store className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">شحنة {idx + 1}: {ord.storeName}</span>
+                      </span>
+                      <span className="font-mono-num font-bold text-xs text-[#121619] shrink-0">
+                        {ord.trackingCode}
+                      </span>
+                    </div>
+
+                    <div className="text-xs text-[#4B5563] space-y-1">
+                      <div className="flex justify-between">
+                        <span>المسار:</span>
+                        <span className="font-semibold text-[#121619]">
+                          {ord.fulfillmentMode === 'pickup'
+                            ? `استلام من المتجر (${ord.pickupGovernorate})`
+                            : `${ord.pickupGovernorate} ← ${ord.dropoffGovernorate}`}
                         </span>
                       </div>
-                    ))}
+                      <div className="flex justify-between">
+                        <span>قيمة المنتجات:</span>
+                        <span className="font-mono-num font-semibold text-[#121619]">
+                          {fmtPrice(ord.financials.orderSubtotal)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>رسوم التوصيل:</span>
+                        <span className="font-mono-num font-semibold text-[#0E7C5B]">
+                          {ord.fulfillmentMode === 'pickup' ? 'مجاني' : fmtPrice(ord.financials.deliveryFee)}
+                          {ord.pickupGovernorate !== ord.dropoffGovernorate && ord.fulfillmentMode !== 'pickup' && (
+                            <span className="text-[10px] text-amber-700 mr-1 font-normal">(بين المحافظات)</span>
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex justify-between pt-1 border-t border-gray-100 font-bold text-[#121619]">
+                        <span>إجمالي الشحنة:</span>
+                        <span className="font-mono-num text-[#0B6449]">
+                          {fmtPrice(ord.financials.totalCustomerPayable)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {ord.items.length > 0 && (
+                      <div className="pt-1.5 border-t border-gray-100 space-y-1 text-[11px] text-[#66736C]">
+                        {ord.items.map((it) => (
+                          <div key={it.productId} className="flex justify-between truncate">
+                            <span className="truncate">{it.title} × {it.qty}</span>
+                            <span className="font-mono-num shrink-0 mr-2">{fmtPrice(it.unitPrice * it.qty)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {onInspectOrder && (
+                      <button
+                        type="button"
+                        onClick={() => onInspectOrder(ord.id)}
+                        className="w-full mt-1.5 py-1.5 px-2 rounded-lg bg-[#EAF4EF] text-[#0E7C5B] hover:bg-[#D6ECE0] font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <Truck className="w-3.5 h-3.5" />
+                        <span>تتبع هذه الشحنة والكابتن</span>
+                      </button>
+                    )}
                   </div>
-                </div>
-              )}
-              <p className="text-xs leading-relaxed text-[#4B5563]">
-                الخطوة التالية: تابع حالة الطلب والتجار والموعد المتوقع من صفحة تتبع الطلبات.
-              </p>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                {onNavigateSection && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateSection('tracking')}
+                    className="h-10 px-5 rounded-lg bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-bold cursor-pointer transition-colors flex items-center gap-2"
+                  >
+                    <Truck className="w-4 h-4" />
+                    <span>تتبع جميع الطلبات في لوحة التتبع</span>
+                  </button>
+                )}
+                {orderConfirmations.length > 1 && (
+                  <span className="text-xs text-[#66736C]">
+                    الإجمالي الكلي: <strong className="font-mono-num text-[#0B6449] text-sm">{fmtPrice(orderConfirmations.reduce((sum, o) => sum + o.financials.totalCustomerPayable, 0))}</strong>
+                  </span>
+                )}
+              </div>
             </div>
+
             <button
               type="button"
-              onClick={() => setOrderConfirmation(null)}
+              onClick={() => setOrderConfirmations([])}
               aria-label="إغلاق تأكيد الطلب"
-              className="w-9 h-9 shrink-0 flex items-center justify-center rounded-lg border border-emerald-300 bg-white text-[#4B5563] cursor-pointer"
+              className="w-9 h-9 shrink-0 flex items-center justify-center rounded-lg border border-emerald-300 bg-white text-[#4B5563] hover:bg-emerald-100 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
-          {onNavigateSection && (
-            <button
-              type="button"
-              onClick={() => onNavigateSection('tracking')}
-              className="mt-3 h-10 px-4 rounded-lg bg-[#0E7C5B] text-white text-xs font-bold cursor-pointer"
-            >
-              تتبع الطلب الآن
-            </button>
-          )}
         </section>
       )}
       {/* Top Animated Categories & Activities Image Carousel */}
@@ -2714,6 +2867,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         <GrowthOffersAndLoyaltyBar
           isAuthenticated={Boolean(currentUser)}
           governorate={selectedGov !== 'all' ? selectedGov : currentUser?.governorate}
+          referralUserId={currentUser?.id}
+          referralUserName={currentUser?.name}
           onSelectSearchQuery={(q) => {
             setSelectedMainCategoryId('all');
             setSelectedSubCategoryId('all');
@@ -2816,7 +2971,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       >
                         {products
                           .filter((p) => {
-                            if (p.moderationStatus && p.moderationStatus !== 'approved') return false;
+                            if (p.moderationStatus === 'rejected') return false;
                             if (selectedMainCategoryId !== 'all') {
                               return matchesCategorySelection(
                                 p,
@@ -2840,6 +2995,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                             const storeClosed = Boolean(parentStore && !parentStore.isOpen);
                             const hasVariants = Boolean(product.variants && product.variants.length > 0);
                             const priceRange = getProductDisplayPriceRange(product);
+                            const variantChips = hasVariants
+                              ? getCardVariantChips(product.variants, product.inStock, 3)
+                              : { chips: [], extraCount: 0 };
                             const inCartQty = getProductCartQty(product.id);
                             const ratingVal = Number(parentStore?.rating || 4.8).toFixed(1);
                             const isCraft =
@@ -2849,21 +3007,21 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                             return (
                               <article
                                 key={product.id}
-                                className="group cv-auto rounded-2xl border border-[#EAE2D3] bg-white overflow-hidden flex flex-col hover:border-[#C8A24D]/70 hover:-translate-y-0.5 transition-all duration-150 shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
+                                className="group cv-auto rounded-2xl border border-[#CFC8BA] bg-white overflow-hidden flex flex-col hover:border-[#0E7C5B] hover:-translate-y-0.5 transition-all duration-200 shadow-[0_1px_3px_rgba(18,22,25,0.06)] hover:shadow-[0_10px_22px_rgba(14,124,91,0.10)]"
                               >
                                 {cardElements.showImage && (
                                   <div
-                                    onClick={() => setQuickViewProduct(product)}
+                                    onClick={() => openQuickView(product)}
                                     role="button"
                                     tabIndex={0}
                                     onKeyDown={(e) => {
                                       if (e.key === 'Enter' || e.key === ' ') {
                                         e.preventDefault();
-                                        setQuickViewProduct(product);
+                                        openQuickView(product);
                                       }
                                     }}
                                     aria-label={`عرض تفاصيل ${product.title}`}
-                                    className="relative aspect-[4/3] sm:aspect-square w-full bg-[#F8F4ED] p-2.5 sm:p-4 overflow-hidden cursor-pointer flex items-center justify-center"
+                                    className="relative aspect-[4/3] sm:aspect-square w-full bg-white border-b border-[#E5E0D6] p-3 sm:p-4 overflow-hidden cursor-pointer flex items-center justify-center"
                                   >
                                     <img
                                       src={sanitizeSafeMediaUrl(product.image, DEFAULT_CATEGORY_FALLBACK_IMAGE)}
@@ -2871,7 +3029,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                                       loading="lazy"
                                       decoding="async"
                                       referrerPolicy="no-referrer"
-                                      className="w-full h-full object-contain rounded-lg transition-transform duration-300 group-hover:scale-105"
+                                      className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-105"
                                       onError={(e) => {
                                         const t = e.currentTarget;
                                         if (!t.dataset.fbApplied) {
@@ -2882,44 +3040,81 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                                     />
                                     {cardElements.showVerifiedBadge && (
                                       <span
-                                        className={`absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold text-white ${
-                                          hasVariants && !isCraft ? 'bg-[#3FA374]' : 'bg-[#C8A24D]'
+                                        className={`absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold text-white shadow-xs ${
+                                          hasVariants && !isCraft ? 'bg-[#0E7C5B]' : 'bg-[#121619]/90'
                                         }`}
                                       >
                                         {isCraft ? 'صنع يدوياً' : hasVariants ? 'خيارات متعددة' : 'حصري'}
                                       </span>
                                     )}
-                                  </div>
-                                )}
-                                <div className="p-2.5 sm:p-3.5 flex flex-col flex-1 justify-between gap-2.5 bg-white">
-                                  <div className="flex items-start justify-between gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() => setQuickViewProduct(product)}
-                                      className="text-right flex-1 min-w-0 text-[13px] sm:text-sm font-extrabold text-[#1C1917] hover:text-[#9A7A2C] line-clamp-1 leading-snug cursor-pointer"
-                                    >
-                                      {product.title}
-                                    </button>
-                                    {cardElements.showRatingOrViews && (
-                                      <span className="inline-flex items-center gap-0.5 text-[11px] font-bold tabular-nums text-[#575046] shrink-0 mt-0.5">
-                                        <Star className="w-3 h-3 fill-[#C8A24D] text-[#C8A24D]" />
-                                        {ratingVal}
+                                    {cardElements.showSecondaryPrice && hasVariants && (
+                                      <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-white/95 text-[#121619] text-[10px] font-bold border border-[#CFC8BA]">
+                                        {formatVariantCountLabel(product.variants)}
                                       </span>
                                     )}
                                   </div>
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[13px] sm:text-[15px] font-extrabold text-[#1C1917] tabular-nums whitespace-nowrap">
-                                      {hasVariants && priceRange.hasRange
-                                        ? `من ${fmtPrice(priceRange.min)}`
-                                        : fmtPrice(hasVariants ? priceRange.min : product.price)}
-                                    </span>
+                                )}
+                                <div className="p-3 sm:p-3.5 flex flex-col flex-1 justify-between gap-2 bg-white">
+                                  <div className="space-y-1.5">
+                                    <div className="flex items-start justify-between gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => openQuickView(product)}
+                                        className="text-right flex-1 min-w-0 text-[13px] sm:text-sm font-extrabold text-[#121619] hover:text-[#0E7C5B] line-clamp-1 leading-snug cursor-pointer"
+                                      >
+                                        {product.title}
+                                      </button>
+                                      {cardElements.showRatingOrViews && (
+                                        <span className="inline-flex items-center gap-0.5 text-[11px] font-bold tabular-nums text-[#3F4750] shrink-0 mt-0.5">
+                                          <Star className="w-3 h-3 fill-[#C8A24D] text-[#C8A24D]" />
+                                          {ratingVal}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {cardElements.showSecondaryPrice && variantChips.chips.length > 0 && (
+                                      <div
+                                        data-testid={`curated-card-variants-strip-${product.id}`}
+                                        className="flex items-center gap-1 overflow-hidden"
+                                      >
+                                        {variantChips.chips.map((chip) => (
+                                          <button
+                                            key={chip.id}
+                                            type="button"
+                                            onClick={() => openQuickView(product, chip.id)}
+                                            title={`${chip.label} · ${fmtPrice(chip.price)}`}
+                                            className="px-1.5 py-0.5 rounded-md border border-[#D8D2C6] bg-[#F7F6F2] hover:border-[#0E7C5B] hover:text-[#0A5C43] text-[10px] font-bold text-[#2F3740] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                                          >
+                                            {chip.label}
+                                          </button>
+                                        ))}
+                                        {variantChips.extraCount > 0 && (
+                                          <span className="text-[10px] font-bold text-[#4A535E] whitespace-nowrap shrink-0 tabular-nums">
+                                            +{variantChips.extraCount}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center justify-between gap-2 pt-2 mt-auto border-t border-[#EAE5DC]">
+                                    <div className="min-w-0 leading-tight">
+                                      <div className="text-[13px] sm:text-[15px] font-extrabold text-[#0A5C43] tabular-nums whitespace-nowrap">
+                                        {hasVariants && priceRange.hasRange
+                                          ? `من ${fmtPrice(priceRange.min)}`
+                                          : fmtPrice(hasVariants ? priceRange.min : product.price)}
+                                      </div>
+                                      {cardElements.showSecondaryPrice && hasVariants && priceRange.hasRange && (
+                                        <div className="text-[10px] font-semibold text-[#4A535E] tabular-nums whitespace-nowrap mt-0.5">
+                                          حتى {fmtPrice(priceRange.max)}
+                                        </div>
+                                      )}
+                                    </div>
                                     {cardElements.showQuickAction && (
                                       <button
                                         type="button"
                                         disabled={!product.inStock || storeClosed}
                                         onClick={() => handleModalQuickAdd(product)}
                                         aria-label={hasVariants ? `اختيار أحجام ${product.title}` : `إضافة ${product.title} للسلة`}
-                                        className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#1D1B18] hover:bg-[#C8A24D] text-white hover:text-[#171614] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45"
+                                        className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#0E7C5B] hover:bg-[#095941] text-white inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45 shadow-xs"
                                       >
                                         {inCartQty > 0 ? (
                                           <span className="text-xs font-extrabold tabular-nums">{inCartQty}</span>
@@ -2957,6 +3152,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       <BentoEngagementHub
                         isGuest={!currentUser}
                         gridColumns={gridColumns === 2 ? 3 : gridColumns}
+                        showSecondaryPrice={cardElements.showSecondaryPrice !== false}
                         todayPick={siteContent.todayPick}
                         publishedOffers={publishedOffers}
                         requestedTab={hubTabRequest}
@@ -2981,10 +3177,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                         harajCount={harajCount}
                         realEstateCount={realEstateCount}
                         heroImage={heroImageUrl}
-                        onSelectProduct={(pid, sid) => {
+                        onSelectProduct={(pid, sid, vid) => {
                           const found = productById.get(pid);
                           if (found) {
-                            setQuickViewProduct(found);
+                            openQuickView(found, vid);
                             return;
                           }
                           if (sid) setActiveStoreId(sid);
@@ -3576,25 +3772,30 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       const effectivePrice = activeOffer
                         ? activeOffer.offerPrice
                         : product.price;
+                      const hasVariants = Boolean(product.variants && product.variants.length > 0);
+                      const storeCardPriceRange = getProductDisplayPriceRange(product);
+                      const storeCardChips = hasVariants
+                        ? getCardVariantChips(product.variants, product.inStock, 3)
+                        : { chips: [], extraCount: 0 };
                       return (
                         <article
                           key={product.id}
                           data-testid={`store-product-card-${product.id}`}
-                          className="cv-auto bg-white border border-[#EAE2D3] hover:border-[#C8A24D]/70 rounded-2xl overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
+                          className="cv-auto bg-white border border-[#CFC8BA] hover:border-[#0E7C5B] rounded-2xl overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 shadow-[0_1px_3px_rgba(18,22,25,0.06)] hover:shadow-[0_10px_22px_rgba(14,124,91,0.10)]"
                         >
                           <div>
                             <div
-                              onClick={() => setQuickViewProduct(product)}
+                              onClick={() => openQuickView(product)}
                               role="button"
                               tabIndex={0}
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter' || e.key === ' ') {
                                   e.preventDefault();
-                                  setQuickViewProduct(product);
+                                  openQuickView(product);
                                 }
                               }}
                               aria-label={`عرض تفاصيل ${product.title}`}
-                              className="group aspect-4/3 bg-[#F8F4ED] border-b border-[#EAE2D3] overflow-hidden relative cursor-pointer p-2.5 flex items-center justify-center"
+                              className="group aspect-4/3 bg-white border-b border-[#E5E0D6] overflow-hidden relative cursor-pointer p-2.5 flex items-center justify-center"
                             >
                               {!brokenImages[product.id] ? (
                                 <img
@@ -3640,7 +3841,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                                   }}
                                   aria-label={`مراجعة سريعة لـ ${product.title}`}
                                   title="مراجعة سريعة"
-                                  className="p-1.5 rounded-lg bg-white/90 text-[#F59E0B] hover:bg-white shadow-xs backdrop-blur-xs cursor-pointer"
+                                  className="p-1.5 rounded-lg bg-white/95 text-[#F59E0B] hover:bg-white border border-[#E5E0D6] shadow-xs cursor-pointer"
                                 >
                                   <Star className="w-3.5 h-3.5 fill-[#F59E0B]" />
                                 </button>
@@ -3648,18 +3849,18 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setQuickViewProduct(product);
+                                    openQuickView(product);
                                   }}
                                   aria-label={`عرض سريع لـ ${product.title}`}
                                   title="عرض التفاصيل والأحجام"
-                                  className="p-1.5 rounded-lg bg-white/90 text-[#121619] hover:text-[#0E7C5B] shadow-xs hover:bg-white backdrop-blur-xs cursor-pointer"
+                                  className="p-1.5 rounded-lg bg-white/95 text-[#121619] hover:text-[#0E7C5B] border border-[#E5E0D6] shadow-xs hover:bg-white cursor-pointer"
                                 >
                                   <Eye className="w-3.5 h-3.5" />
                                 </button>
                               </div>
-                              {product.variants && product.variants.length > 0 && (
-                                <span className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/95 text-[#0E7C5B] text-[10px] font-extrabold shadow-xs backdrop-blur-xs">
-                                  <Layers className="w-3 h-3" />
+                              {hasVariants && (
+                                <span className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/95 text-[#121619] text-[10px] font-extrabold border border-[#CFC8BA] shadow-xs">
+                                  <Layers className="w-3 h-3 text-[#0E7C5B]" />
                                   <span>{formatVariantCountLabel(product.variants)}</span>
                                 </span>
                               )}
@@ -3678,11 +3879,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                               )}
                             </div>
 
-                            <div className="p-2.5 sm:p-3.5 space-y-1">
-                              <div className="flex items-center justify-between gap-2 text-[11px] text-[#4B5563]">
-                                <span className="truncate font-semibold text-[#0E7C5B]">
+                            <div className="p-2.5 sm:p-3.5 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 text-[11px] text-[#4A535E]">
+                                <span className="truncate font-semibold text-[#0A5C43]">
                                   {prodCats.subName || prodCats.mainName} ·{' '}
-                                  {product.variants && product.variants.length > 0
+                                  {hasVariants
                                     ? formatVariantCountLabel(product.variants)
                                     : product.unitLabel}
                                 </span>
@@ -3694,30 +3895,51 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                               </div>
                               <button
                                 type="button"
-                                onClick={() => setQuickViewProduct(product)}
-                                className="text-right w-full text-[13px] sm:text-sm font-bold text-[#121619] hover:text-[#0E7C5B] line-clamp-2 sm:line-clamp-1 leading-snug cursor-pointer"
+                                onClick={() => openQuickView(product)}
+                                className="text-right w-full text-[13px] sm:text-sm font-extrabold text-[#121619] hover:text-[#0E7C5B] line-clamp-2 sm:line-clamp-1 leading-snug cursor-pointer"
                               >
                                 {product.title}
                               </button>
-                              <p className="hidden sm:line-clamp-2 text-xs text-[#4B5563] leading-relaxed">
+                              {storeCardChips.chips.length > 0 && (
+                                <div className="flex items-center gap-1 overflow-hidden">
+                                  {storeCardChips.chips.map((chip) => (
+                                    <button
+                                      key={chip.id}
+                                      type="button"
+                                      onClick={() => openQuickView(product, chip.id)}
+                                      title={`${chip.label} · ${fmtPrice(chip.price)}`}
+                                      className="px-1.5 py-0.5 rounded-md border border-[#D8D2C6] bg-[#F7F6F2] hover:border-[#0E7C5B] hover:text-[#0A5C43] text-[10px] font-bold text-[#2F3740] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                                    >
+                                      {chip.label}
+                                    </button>
+                                  ))}
+                                  {storeCardChips.extraCount > 0 && (
+                                    <span className="text-[10px] font-bold text-[#4A535E] whitespace-nowrap shrink-0 tabular-nums">
+                                      +{storeCardChips.extraCount}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                              <p className="hidden sm:line-clamp-2 text-xs text-[#4A535E] leading-relaxed">
                                 {product.description}
                               </p>
                             </div>
                           </div>
 
-                          <div className="px-2.5 sm:px-3.5 pb-2.5 sm:pb-3.5 pt-2 border-t border-[#E2DFD7] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                            <div className="font-mono-num whitespace-nowrap">
-                              <div className="text-[13px] sm:text-[15px] font-extrabold text-[#121619]">
-                                {(() => {
-                                  if (!activeOffer && product.variants && product.variants.length > 0) {
-                                    const pr = getProductDisplayPriceRange(product);
-                                    return pr.hasRange
-                                      ? `من ${fmtPrice(pr.min)}`
-                                      : fmtPrice(pr.min);
-                                  }
-                                  return fmtPrice(effectivePrice);
-                                })()}
+                          <div className="px-2.5 sm:px-3.5 pb-2.5 sm:pb-3.5 pt-2 border-t border-[#EAE5DC] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                            <div className="font-mono-num whitespace-nowrap leading-tight">
+                              <div className="text-[13px] sm:text-[15px] font-extrabold text-[#0A5C43]">
+                                {!activeOffer && hasVariants
+                                  ? storeCardPriceRange.hasRange
+                                    ? `من ${fmtPrice(storeCardPriceRange.min)}`
+                                    : fmtPrice(storeCardPriceRange.min)
+                                  : fmtPrice(effectivePrice)}
                               </div>
+                              {!activeOffer && hasVariants && storeCardPriceRange.hasRange && (
+                                <div className="text-[10px] font-semibold text-[#4A535E] mt-0.5">
+                                  حتى {fmtPrice(storeCardPriceRange.max)}
+                                </div>
+                              )}
                               {activeOffer && (
                                 <div className="text-[11px] text-[#6B7280] line-through">
                                   {fmtPrice(product.price)}
@@ -4050,10 +4272,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 <h2 id="cart-drawer-title" className="text-lg sm:text-xl font-extrabold truncate">
                   سلة الطلب
                 </h2>
-                {cartStore && (
+                {cartShipments.length > 0 && (
                   <p className="text-[11px] text-emerald-50/90 mt-1 truncate">
-                    {cartStore.name} · {cartStore.governorate}،{' '}
-                    {cartStore.district}
+                    {cartShipments.length === 1
+                      ? `${cartShipments[0].storeName} · ${cartShipments[0].pickupGovernorate}، ${cartShipments[0].pickupDistrict}`
+                      : `${cartShipments.length} متاجر في ${multiStoreCalculation.distinctGovernorates.length} ${multiStoreCalculation.distinctGovernorates.length === 1 ? 'محافظة' : 'محافظات'} (شحنات متعددة)`}
                   </p>
                 )}
               </div>
@@ -4074,10 +4297,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-5">
               {cart.length === 0 ? (
-                <div className="my-8 p-8 text-center space-y-3 bg-white border border-[#E2E9E4] rounded-2xl">
-                  <div className="w-16 h-16 rounded-full bg-[#EAF4EF] flex items-center justify-center mx-auto">
-                    <ShoppingBag className="w-7 h-7 text-[#0E7C5B]" />
-                  </div>
+                <div className="my-6 p-8 text-center flex flex-col items-center gap-3 bg-white border border-[#E2E9E4] rounded-2xl">
+                  <ExpressiveMascot id="shopping_cart" size="xl" motion="wave" showGroundShadow />
                   <p className="text-base font-bold text-[#121619]">
                     سلة الطلبات فارغة حالياً
                   </p>
@@ -4087,92 +4308,154 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 </div>
               ) : (
                 <>
-                  <section aria-label="محتويات السلة" className="space-y-2.5">
+                  {multiStoreCalculation.isMultiStore && (
+                    <div className="p-3.5 bg-blue-50/90 border border-blue-200 rounded-xl flex items-center gap-3 text-xs text-blue-950">
+                      <ExpressiveMascot id="delivery_scooter" size="sm" motion="cruise" />
+                      <div className="space-y-1 min-w-0">
+                        <div className="font-bold text-blue-900">
+                          طلب متعدد الشحنات ({cartShipments.length} متاجر في {multiStoreCalculation.distinctGovernorates.length} {multiStoreCalculation.distinctGovernorates.length === 1 ? 'محافظة' : 'محافظات'})
+                        </div>
+                        <p className="text-[11px] text-blue-800 leading-relaxed">
+                          نظراً لاختلاف مواقع المتاجر، تم تفصيل رسوم التوصيل لكل شحنة وسيتم تعيين <strong>سائق توصيل مستقل لكل متجر</strong> لضمان سرعة الاستلام والتوصيل المباشر، وستتمكن من تتبع كل سائق على حدة.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  <section aria-label="محتويات السلة" className="space-y-3">
                     <div className="flex items-center justify-between pb-1">
-                      <h3 className="text-sm font-extrabold text-[#18231D]">محتويات الطلب</h3>
+                      <h3 className="text-sm font-extrabold text-[#18231D]">
+                        محتويات الطلب ({cartShipments.length} {cartShipments.length === 1 ? 'شحنة متجر' : 'شحنات متاجر'})
+                      </h3>
                       <span className="text-[11px] text-[#66736C]">عدّل الكمية قبل المتابعة</span>
                     </div>
-                    {cart.map((entry) => (
+
+                    {cartShipments.map((shipment, sIdx) => (
                       <div
-                        key={resolveCartLineKey(
-                          entry.offerId ? `${entry.product.id}@${entry.offerId}` : entry.product.id,
-                          entry.variantId
-                        )}
-                        className="flex items-center gap-3 p-3 bg-white border border-[#E2E9E4] rounded-xl shadow-[0_2px_8px_rgba(16,40,28,0.04)]"
+                        key={shipment.storeId}
+                        className="bg-white border border-[#E2E9E4] rounded-xl p-3 space-y-2.5 shadow-[0_2px_8px_rgba(16,40,28,0.04)]"
                       >
-                        <img
-                          src={sanitizeSafeMediaUrl(entry.variantImage || entry.product.image, DEFAULT_CATEGORY_FALLBACK_IMAGE)}
-                          alt=""
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          onError={(event) => {
-                            const target = event.currentTarget;
-                            if (!target.dataset.fbApplied) {
-                              target.dataset.fbApplied = '1';
-                              target.src = DEFAULT_CATEGORY_FALLBACK_IMAGE;
-                            }
-                          }}
-                          className="w-16 h-16 rounded-lg object-cover bg-[#F1F4F1] border border-[#E7ECE8] shrink-0"
-                        />
-                        <div className="flex-1 min-w-0 self-stretch flex flex-col justify-center gap-1">
-                          <div className="text-[13px] font-bold text-[#18231D] leading-snug line-clamp-2">
-                            {entry.product.title}
-                            {entry.variantLabel && (
-                              <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold align-middle">
-                                {entry.variantLabel}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#F0F4F1]">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-5 h-5 rounded-full bg-[#EAF4EF] text-[#0E7C5B] flex items-center justify-center font-bold text-[10px] shrink-0 font-mono-num">
+                              {sIdx + 1}
+                            </span>
+                            <div className="min-w-0">
+                              <span className="text-xs font-bold text-[#18231D] truncate flex items-center gap-1">
+                                <Store className="w-3.5 h-3.5 text-[#0E7C5B] shrink-0" />
+                                <span className="truncate">{shipment.storeName}</span>
                               </span>
-                            )}
+                              <span className="text-[10px] text-[#66736C]">
+                                {shipment.pickupGovernorate}، {shipment.pickupDistrict}
+                              </span>
+                            </div>
                           </div>
-                          <div className="text-[11px] text-[#66736C]">
-                            {entry.offerId && <span className="text-[#0E7C5B] font-semibold">سعر عرض · </span>}
-                            {fmtPrice(entry.effectiveUnitPrice)} / {entry.variantLabel || entry.product.unitLabel || 'وحدة'}
-                          </div>
-                          <div className="text-sm font-extrabold text-[#0B6449] font-mono-num">
-                            {fmtPrice(entry.effectiveUnitPrice * entry.qty)}
+                          <div className="flex items-center gap-1.5 text-[10px]">
+                            <span
+                              className={`px-2 py-0.5 rounded font-bold ${
+                                shipment.isInterGov
+                                  ? 'bg-amber-100 text-amber-900 border border-amber-200'
+                                  : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              }`}
+                            >
+                              {shipment.routeLabel}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-[#F4F7F4] text-[#18231D] font-mono-num font-bold">
+                              {fulfillmentMode === 'pickup' ? 'استلام مجاني' : fmtPrice(shipment.deliveryFee)}
+                            </span>
                           </div>
                         </div>
-                        <div className="flex flex-col items-center gap-1.5 shrink-0">
-                          <div className="flex items-center gap-1 rounded-lg bg-[#F4F7F4] p-1 border border-[#E7ECE8]">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateCartQty(entry.product.id, -1, entry.offerId, entry.variantId)
-                            }
-                            aria-label={`إنقاص كمية ${entry.product.title}`}
-                            className="w-8 h-8 flex items-center justify-center bg-white border border-[#DFE7E1] rounded-md hover:bg-[#EAF4EF] cursor-pointer"
-                          >
-                            <Minus className="w-3.5 h-3.5 text-[#34443A]" />
-                          </button>
-                          <span className="w-7 text-center text-sm font-bold font-mono-num text-[#18231D]">
-                            {entry.qty}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateCartQty(entry.product.id, 1, entry.offerId, entry.variantId)
-                            }
-                            aria-label={`زيادة كمية ${entry.product.title}`}
-                            className="w-8 h-8 flex items-center justify-center bg-white border border-[#DFE7E1] rounded-md hover:bg-[#EAF4EF] cursor-pointer"
-                          >
-                            <Plus className="w-3.5 h-3.5 text-[#0E7C5B]" />
-                          </button>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateCartQty(
-                                entry.product.id,
-                                -entry.qty,
-                                entry.offerId,
+
+                        <div className="space-y-2">
+                          {shipment.items.map((entry) => (
+                            <div
+                              key={resolveCartLineKey(
+                                entry.offerId ? `${entry.product.id}@${entry.offerId}` : entry.product.id,
                                 entry.variantId
-                              )
-                            }
-                            aria-label={`حذف ${entry.product.title}`}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-semibold text-[#A13D32] hover:bg-red-50 rounded-md cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            <span>حذف</span>
-                          </button>
+                              )}
+                              className="flex items-center gap-3 p-2 bg-[#FAFBFA] border border-[#ECEFEA] rounded-lg"
+                            >
+                              <img
+                                src={sanitizeSafeMediaUrl(entry.variantImage || entry.product.image, DEFAULT_CATEGORY_FALLBACK_IMAGE)}
+                                alt=""
+                                loading="lazy"
+                                referrerPolicy="no-referrer"
+                                onError={(event) => {
+                                  const target = event.currentTarget;
+                                  if (!target.dataset.fbApplied) {
+                                    target.dataset.fbApplied = '1';
+                                    target.src = DEFAULT_CATEGORY_FALLBACK_IMAGE;
+                                  }
+                                }}
+                                className="w-14 h-14 rounded-md object-cover bg-[#F1F4F1] border border-[#E7ECE8] shrink-0"
+                              />
+                              <div className="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+                                <div className="text-xs font-bold text-[#18231D] leading-snug line-clamp-2">
+                                  {entry.product.title}
+                                  {entry.variantLabel && (
+                                    <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold align-middle">
+                                      {entry.variantLabel}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-[#66736C]">
+                                  {entry.offerId && <span className="text-[#0E7C5B] font-semibold">سعر عرض · </span>}
+                                  {fmtPrice(entry.effectiveUnitPrice)} / {entry.variantLabel || entry.product.unitLabel || 'وحدة'}
+                                </div>
+                                <div className="text-xs font-extrabold text-[#0B6449] font-mono-num">
+                                  {fmtPrice(entry.effectiveUnitPrice * entry.qty)}
+                                </div>
+                              </div>
+                              <div className="flex flex-col items-center gap-1 shrink-0">
+                                <div className="flex items-center gap-1 rounded bg-[#F4F7F4] p-0.5 border border-[#E7ECE8]">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateCartQty(entry.product.id, -1, entry.offerId, entry.variantId)
+                                    }
+                                    aria-label={`إنقاص كمية ${entry.product.title}`}
+                                    className="w-7 h-7 flex items-center justify-center bg-white border border-[#DFE7E1] rounded hover:bg-[#EAF4EF] cursor-pointer"
+                                  >
+                                    <Minus className="w-3 h-3 text-[#34443A]" />
+                                  </button>
+                                  <span className="w-6 text-center text-xs font-bold font-mono-num text-[#18231D]">
+                                    {entry.qty}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateCartQty(entry.product.id, 1, entry.offerId, entry.variantId)
+                                    }
+                                    aria-label={`زيادة كمية ${entry.product.title}`}
+                                    className="w-7 h-7 flex items-center justify-center bg-white border border-[#DFE7E1] rounded hover:bg-[#EAF4EF] cursor-pointer"
+                                  >
+                                    <Plus className="w-3 h-3 text-[#0E7C5B]" />
+                                  </button>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateCartQty(
+                                      entry.product.id,
+                                      -entry.qty,
+                                      entry.offerId,
+                                      entry.variantId
+                                    )
+                                  }
+                                  aria-label={`حذف ${entry.product.title}`}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-semibold text-[#A13D32] hover:bg-red-50 rounded cursor-pointer"
+                                >
+                                  <Trash2 className="w-2.5 h-2.5" />
+                                  <span>حذف</span>
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="pt-2 border-t border-[#F0F4F1] flex items-center justify-between text-[11px] text-[#66736C]">
+                          <span>منتجات المتجر: <strong className="font-mono-num text-[#18231D]">{fmtPrice(shipment.subtotal)}</strong></span>
+                          <span>التوصيل: <strong className="font-mono-num text-[#0E7C5B]">{fulfillmentMode === 'pickup' ? 'مجاني' : fmtPrice(shipment.deliveryFee)}</strong> (سائق مستقل)</span>
                         </div>
                       </div>
                     ))}
@@ -4216,6 +4499,55 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                           className="w-full px-3 py-2 text-sm bg-white border border-[#D1CEC5] rounded-lg font-mono-num"
                         />
                       </div>
+
+                      <div className="sm:col-span-2">
+                        <span className="block text-xs font-semibold text-[#121619] mb-1.5">
+                          طريقة الاستلام
+                        </span>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            data-testid="fulfillment-delivery-btn"
+                            onClick={() => setFulfillmentMode('delivery')}
+                            className={`min-h-[42px] px-3 py-2 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
+                              fulfillmentMode === 'delivery'
+                                ? 'bg-[#ECFDF5] border-[#0E7C5B] text-[#065F46]'
+                                : 'bg-white border-[#D1CEC5] text-[#4B5563]'
+                            }`}
+                          >
+                            توصيل للعنوان
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="fulfillment-pickup-btn"
+                            onClick={() => setFulfillmentMode('pickup')}
+                            className={`min-h-[42px] px-3 py-2 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
+                              fulfillmentMode === 'pickup'
+                                ? 'bg-[#ECFDF5] border-[#0E7C5B] text-[#065F46]'
+                                : 'bg-white border-[#D1CEC5] text-[#4B5563]'
+                            }`}
+                          >
+                            استلام من المتجر (مجاني)
+                          </button>
+                        </div>
+                      </div>
+
+                      {fulfillmentMode === 'pickup' && cartShipments.length > 0 && (
+                        <div className="sm:col-span-2 p-3 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-xs text-[#065F46] space-y-1">
+                          <p className="font-bold">
+                            {cartShipments.length === 1
+                              ? 'سيتم تجهيز طلبك للاستلام المباشر من مقر المتجر:'
+                              : 'سيتم تجهيز طلباتك للاستلام المباشر من مقرات المتاجر التالية (بدون رسوم توصيل):'}
+                          </p>
+                          <div className="space-y-0.5 pr-2">
+                            {cartShipments.map((s) => (
+                              <div key={s.storeId}>
+                                • <span className="font-bold">{s.storeName}</span> — {s.pickupGovernorate}، {s.pickupDistrict}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       <div>
                         <label
@@ -4277,10 +4609,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       <input
                         id="chk-address"
                         type="text"
-                        required
+                        required={fulfillmentMode === 'delivery'}
                         value={dropoffAddress}
                         onChange={(e) => setDropoffAddress(e.target.value)}
-                        placeholder="مثال: شارع حدة - أمام مركز الكميم التجاري"
+                        placeholder={
+                          fulfillmentMode === 'pickup'
+                            ? 'اختياري: ملاحظة للتاجر عند الاستلام من المتجر'
+                            : 'مثال: شارع حدة - أمام مركز الكميم التجاري'
+                        }
                         className="w-full px-3 py-2 text-sm bg-white border border-[#D1CEC5] rounded-lg"
                       />
 
@@ -4560,16 +4896,62 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                           </span>
                         </div>
                       )}
-                      <div className="flex items-center justify-between text-[#4B5563]">
-                        <span className="inline-flex items-center gap-1">
-                          <MapPin className="w-3.5 h-3.5 text-[#0E7C5B]" />
-                          رسوم التوصيل ({cartStore?.district} ← {dropoffDistrict})
-                        </span>
-                        <span className="font-mono-num font-semibold text-[#121619]">
-                          {fmtPrice(financialsPreview.deliveryFee)}
-                        </span>
+                      {/* Transparent Breakdown for Delivery Fees */}
+                      <div className="pt-2 border-t border-[#E2DFD7] space-y-1.5">
+                        <div className="flex items-center justify-between font-bold text-[#18231D]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Truck className="w-3.5 h-3.5 text-[#0E7C5B]" />
+                            <span>
+                              {fulfillmentMode === 'pickup'
+                                ? 'الاستلام المباشر من المتجر:'
+                                : cartShipments.length > 1
+                                  ? `تفصيل رسوم التوصيل (${cartShipments.length} شحنات بسائقين منفصلين):`
+                                  : 'رسوم التوصيل:'}
+                            </span>
+                          </span>
+                          <span className="font-mono-num text-[#0E7C5B]">
+                            {fulfillmentMode === 'pickup' ? 'مجاني' : fmtPrice(multiStoreCalculation.totalDeliveryFee)}
+                          </span>
+                        </div>
+
+                        {fulfillmentMode === 'delivery' && (
+                          <div className="space-y-1.5 pr-2 text-[11px] text-[#4B5563]">
+                            {cartShipments.map((s, idx) => (
+                              <div
+                                key={s.storeId}
+                                className="flex items-center justify-between p-2 bg-white rounded-lg border border-[#E2DFD7]"
+                              >
+                                <div className="min-w-0 pr-1">
+                                  <div className="font-bold text-[#18231D] truncate">
+                                    {idx + 1}. {s.storeName}
+                                  </div>
+                                  <div className="text-[10px] text-[#66736C]">
+                                    المسار: {s.pickupGovernorate} ← {dropoffGov}
+                                    {s.isInterGov && (
+                                      <span className="mr-1 text-amber-700 font-semibold">(بين المحافظات)</span>
+                                    )}
+                                    {' '}· كابتن توصيل مستقل
+                                  </div>
+                                </div>
+                                <span className="font-mono-num font-bold text-[#0E7C5B] shrink-0 mr-2">
+                                  {fmtPrice(s.deliveryFee)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                      {zonePricing && (
+
+                      {fulfillmentMode === 'delivery' && cartShipments.length > 1 && (
+                        <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-lg text-[10px] text-blue-900 flex items-start gap-1.5">
+                          <Info className="w-3.5 h-3.5 text-blue-600 mt-0.5 shrink-0" />
+                          <span>
+                            سيتم تعيين <strong>سائق توصيل مستقل لكل متجر</strong> من محافظة المتجر لضمان سرعة الاستلام والتحرك الفوري، وستحصل على كود تتبع مستقل لكل سائق.
+                          </span>
+                        </div>
+                      )}
+
+                      {fulfillmentMode === 'delivery' && zonePricing && (
                         <div className="flex items-center justify-between text-[11px] text-[#0E7C5B] bg-white/70 border border-[#E2DFD7] rounded-lg px-2.5 py-1.5">
                           <span>{zonePricing.zoneDescriptionAr}</span>
                           <span className="font-mono-num font-semibold">
@@ -5311,6 +5693,28 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                                 ? formatVariantCountLabel(prod.variants)
                                 : prod.unitLabel || 'قطعة'}
                             </div>
+                            {prod.variants && prod.variants.length > 0 && (() => {
+                              const modalChips = getCardVariantChips(prod.variants, prod.inStock, 3);
+                              return modalChips.chips.length > 0 ? (
+                                <div className="flex items-center gap-1 overflow-hidden">
+                                  {modalChips.chips.map((chip) => (
+                                    <button
+                                      key={chip.id}
+                                      type="button"
+                                      onClick={() => openQuickView(prod, chip.id)}
+                                      className="px-1.5 py-0.5 rounded-md border border-[#D8D2C6] bg-[#F7F6F2] hover:border-[#0E7C5B] hover:text-[#0A5C43] text-[10px] font-bold text-[#2F3740] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                                    >
+                                      {chip.label}
+                                    </button>
+                                  ))}
+                                  {modalChips.extraCount > 0 && (
+                                    <span className="text-[10px] font-bold text-[#4A535E] whitespace-nowrap shrink-0 tabular-nums">
+                                      +{modalChips.extraCount}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : null;
+                            })()}
                             <p className="text-xs text-[#4B5563] line-clamp-2 leading-relaxed">
                               {prod.description}
                             </p>
@@ -5318,8 +5722,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                         </div>
 
                         <div className="px-3.5 py-3 border-t border-[#E2DFD7] flex items-center justify-between gap-2 bg-[#FAF9F6]">
-                          <div className="font-mono-num">
-                            <div className="text-sm font-bold text-[#0E7C5B]">
+                          <div className="font-mono-num leading-tight">
+                            <div className="text-sm font-extrabold text-[#0A5C43]">
                               {(() => {
                                 if (!activeOffer && prod.variants && prod.variants.length > 0) {
                                   const pr = getProductDisplayPriceRange(prod);
@@ -5328,6 +5732,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                                 return fmtPrice(effectivePrice);
                               })()}
                             </div>
+                            {!activeOffer && prod.variants && prod.variants.length > 0 && (() => {
+                              const pr = getProductDisplayPriceRange(prod);
+                              return pr.hasRange ? (
+                                <div className="text-[10px] font-semibold text-[#4A535E] mt-0.5">
+                                  حتى {fmtPrice(pr.max)}
+                                </div>
+                              ) : null;
+                            })()}
                             {activeOffer && (
                               <div className="text-[11px] text-[#6B7280] line-through">
                                 {fmtPrice(prod.price)}
@@ -5339,6 +5751,16 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                             <span className="px-2.5 py-1.5 rounded-lg bg-[#E5E7EB] text-[#4B5563] text-[11px] font-semibold">
                               {!prod.inStock ? 'نفذت الكمية' : 'المتجر مغلق'}
                             </span>
+                          ) : prod.variants && prod.variants.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => openQuickView(prod)}
+                              aria-label={`اختر الحجم لـ ${prod.title}`}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg text-xs font-bold text-white cursor-pointer"
+                              style={{ backgroundColor: marketPalette.ctaBg }}
+                            >
+                              <span>{inCartQty > 0 ? `الأحجام (${inCartQty})` : 'اختر الحجم'}</span>
+                            </button>
                           ) : inCartQty > 0 ? (
                             <div className="inline-flex items-center gap-1.5 bg-white border border-[#0E7C5B] rounded-lg p-1">
                               <button
@@ -5397,9 +5819,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     <span className="font-bold text-[#0E7C5B] font-mono-num">
                       {fmtPrice(rawCartSubtotal)}
                     </span>
-                    {cartStore && (
+                    {cartStores.length > 0 && (
                       <span className="text-xs text-[#4B5563]">
-                        ({cartStore.name})
+                        ({cartStores.length === 1 ? cartStores[0].name : `${cartStores.length} متاجر`} · {multiStoreCalculation.distinctGovernorates.length === 1 ? multiStoreCalculation.distinctGovernorates[0] : `${multiStoreCalculation.distinctGovernorates.length} محافظات`})
                       </span>
                     )}
                   </>
@@ -5501,9 +5923,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             setQuickViewProduct(null);
             openDedicatedStore(storeId);
           }}
-          onOpen3D={() => {
-            setThreeDModalProduct(quickViewProduct);
-          }}
+          onOpen3D={
+            hasReal3DModel(quickViewProduct)
+              ? () => {
+                  setThreeDModalVariantId(quickViewSelectedVariant?.id || '');
+                  setThreeDModalProduct(quickViewProduct);
+                }
+              : undefined
+          }
           onReport={
             onReportContent
               ? () => {
@@ -5619,8 +6046,19 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             productTitle={threeDModalProduct.title}
             productPrice={threeDModalProduct.price}
             category={threeDModalProduct.category}
-            onClose={() => setThreeDModalProduct(null)}
-            onAddToCart={() => addToCart(threeDModalProduct)}
+            model3dUrl={threeDModalProduct.model3dUrl}
+            productImage={threeDModalProduct.image}
+            storeName={storeById.get(threeDModalProduct.storeId)?.name}
+            variants={threeDModalProduct.variants}
+            initialVariantId={threeDModalVariantId}
+            isService={threeDModalProduct.isService}
+            inStock={threeDModalProduct.inStock}
+            formatPrice={fmtPrice}
+            onClose={() => {
+              setThreeDModalProduct(null);
+              setThreeDModalVariantId('');
+            }}
+            onAddToCart={(variant) => addToCart(threeDModalProduct, undefined, { variant })}
           />
         </Suspense>
       )}
@@ -5646,30 +6084,54 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         }}
       />
 
-      {/* Floating Cart Button symmetrically aligned across from the Live Assistant launcher */}
-      <div className="kanz-floating-cart-anchor fixed bottom-[72px] md:bottom-5 right-3 sm:right-5 z-[45] flex items-center">
-        <button
-          type="button"
-          onClick={() => setCartOpen(true)}
-          aria-label="سلة الطلبات العائمة"
-          data-testid="floating-cart-btn"
-          className="group relative inline-flex items-center gap-2 px-3.5 sm:px-4 h-11 bg-gradient-to-l from-[#0E7C5B] to-[#044732] hover:from-[#0B6449] hover:to-[#033726] text-white rounded-full sm:rounded-2xl shadow-2xl border border-emerald-300/40 text-xs font-bold transition-all hover:scale-105 active:scale-[0.98] cursor-pointer backdrop-blur-md"
+      {/* Floating Cart Button configured from Admin Control Panel */}
+      {floatingCartPlacement.visible && (
+        <div
+          data-float-side={floatingCartPlacement.side}
           style={
-            marketPalette.ctaBg && marketPalette.ctaBg.toUpperCase() !== '#0E7C5B'
-              ? {
-                  background: marketPalette.ctaBg,
-                  color: marketPalette.ctaText || '#FFFFFF',
-                }
-              : undefined
+            {
+              '--kanz-float-bottom-mobile': `${floatingCartPlacement.mobileBottomPx}px`,
+              '--kanz-float-bottom-desktop': `${floatingCartPlacement.desktopBottomPx}px`,
+            } as React.CSSProperties
           }
+          className={`kanz-floating-cart-anchor kanz-float-positioned fixed ${
+            floatingCartPlacement.side === 'right'
+              ? 'right-3 sm:right-5'
+              : 'left-3 sm:left-5'
+          } z-[45] ${floatingCartPlacement.visibilityClass} items-center`}
         >
-          <ShoppingBag className="w-4 h-4 shrink-0 text-amber-300" />
-          <span className="font-black whitespace-nowrap">السلة</span>
-          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-amber-400 text-black text-[11px] font-black font-mono-num flex items-center justify-center shadow-xs">
-            {totalItemsInCart}
-          </span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => setCartOpen(true)}
+            aria-label={`${floatingCartConfig.label} العائمة`}
+            data-testid="floating-cart-btn"
+            className={`group relative inline-flex items-center gap-2 px-3.5 sm:px-4 h-11 ${
+              isCustomFloatingButtonColor(floatingCartConfig.bgColor)
+                ? 'hover:brightness-110 border-white/25'
+                : 'bg-gradient-to-l from-[#0E7C5B] to-[#044732] hover:from-[#0B6449] hover:to-[#033726] text-white border-emerald-300/40'
+            } rounded-full sm:rounded-2xl shadow-2xl border text-xs font-bold transition-all hover:scale-105 active:scale-[0.98] cursor-pointer backdrop-blur-md`}
+            style={
+              isCustomFloatingButtonColor(floatingCartConfig.bgColor)
+                ? {
+                    backgroundColor: floatingCartConfig.bgColor,
+                    color: floatingCartConfig.textColor || '#FFFFFF',
+                  }
+                : marketPalette.ctaBg && marketPalette.ctaBg.toUpperCase() !== '#0E7C5B'
+                  ? {
+                      background: marketPalette.ctaBg,
+                      color: marketPalette.ctaText || '#FFFFFF',
+                    }
+                  : undefined
+            }
+          >
+            <ShoppingBag className="w-4 h-4 shrink-0 text-amber-300" />
+            <span className="font-black whitespace-nowrap">{floatingCartConfig.label}</span>
+            <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-amber-400 text-black text-[11px] font-black font-mono-num flex items-center justify-center shadow-xs">
+              {totalItemsInCart}
+            </span>
+          </button>
+        </div>
+      )}
 
       {nearbyMapOpen && (
         <Suspense fallback={null}>

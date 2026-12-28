@@ -59,6 +59,11 @@ import {
   resolvePlatformSurfaceTheme,
 } from '../../utils/storefrontLayoutEngine';
 import {
+  isCustomFloatingButtonColor,
+  resolveFloatingButtonPlacement,
+  sanitizeFloatingButtonsSettings,
+} from '../../utils/floatingButtonsConfig';
+import {
   isSectionVisible,
   resolveComprehensiveThemePreset,
   sanitizeCardElements,
@@ -87,8 +92,12 @@ import {
 } from '../storefront/PromoVideosStrip';
 import {
   formatVariantCountLabel,
+  getCardVariantChips,
   getProductDisplayPriceRange,
 } from '../../utils/productVariants';
+import { hasReal3DModel } from '../../utils/product3dShowcase';
+import { LiveCharacterProvider } from '../../contexts/LiveCharacterContext';
+import { FloatingVoiceCharacter } from '../common/FloatingVoiceCharacter';
 
 const LazyGuestHealthcareView = lazy(() =>
   import('../HealthcareView').then((m) => ({ default: m.HealthcareView }))
@@ -101,6 +110,9 @@ const LazyGuestNearbyMapModal = lazy(() =>
 );
 const LazyGuestRoleGuideDrawer = lazy(() =>
   import('../guide/RoleGuideDrawer').then((m) => ({ default: m.RoleGuideDrawer }))
+);
+const LazyThreeDProductModelViewer = lazy(() =>
+  import('../ThreeDProductModelViewer').then((m) => ({ default: m.ThreeDProductModelViewer }))
 );
 import { ContextualGuideStrip } from '../guide/ContextualGuideStrip';
 import {
@@ -191,6 +203,12 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
   const [gridColumns, setGridColumns] = useState<2 | 3 | 4>(() => getPreferredGridColumns(4));
   const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(null);
+  const [selectedProductVariantId, setSelectedProductVariantId] = useState<string>('');
+  const [threeDProduct, setThreeDProduct] = useState<ProductItem | null>(null);
+  const openGuestProductModal = (product: ProductItem, variantId = '') => {
+    setSelectedProductVariantId(variantId);
+    setSelectedProduct(product);
+  };
   const [authSheetOpen, setAuthSheetOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<PendingGuestAction | null>(null);
   const carouselRef = useRef<HTMLDivElement | null>(null);
@@ -431,6 +449,21 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
   const resolvedSiteContent = useMemo(
     () => mergeSiteContent(resolvedConfig.siteContent),
     [resolvedConfig.siteContent]
+  );
+  const floatingButtons = useMemo(
+    () => sanitizeFloatingButtonsSettings(resolvedSiteContent.floatingButtons),
+    [resolvedSiteContent.floatingButtons]
+  );
+  const floatingCartConfig = floatingButtons.cart;
+  const floatingCartPlacement = useMemo(
+    () =>
+      resolveFloatingButtonPlacement({
+        button: 'cart',
+        settings: floatingButtons,
+        kanzLivePresent: false,
+        hasMobileBottomNav: resolvedSiteContent.defaultBottomNavEnabled !== false,
+      }),
+    [floatingButtons, resolvedSiteContent.defaultBottomNavEnabled]
   );
   const activeComprehensiveTheme = useMemo(
     () => resolveComprehensiveThemePreset(resolvedSiteContent.activeComprehensiveTheme),
@@ -738,7 +771,99 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
         ? 'lg:grid-cols-3'
         : 'lg:grid-cols-4';
 
+  const cheapestProduct = useMemo(() => {
+    if (products.length === 0) return null;
+    let best = products[0];
+    let bestPrice = Number(best.price || Infinity);
+    for (const p of products) {
+      const val = Number(p.price || Infinity);
+      if (val > 0 && val < bestPrice) {
+        best = p;
+        bestPrice = val;
+      }
+    }
+    return Number.isFinite(bestPrice) ? { title: best.title, price: bestPrice } : null;
+  }, [products]);
+
+  const topOffer = useMemo(() => {
+    if (marketOffers.length === 0) return null;
+    const first = marketOffers[0];
+    return {
+      title: first.title || '',
+      price: Number(first.dealPrice || 0),
+    };
+  }, [marketOffers]);
+
   return (
+    <LiveCharacterProvider
+      currentUser={null}
+      activeSection={section}
+      easyMode={false}
+      orders={[]}
+      stores={stores}
+      governorates={resolvedGovernorates}
+      helperCharactersConfig={resolvedConfig.aiAssistantSettings?.helperCharactersConfig}
+      productsCount={products.length}
+      offersCount={marketOffers.length}
+      cartCount={getCartDraftItemCount(undefined)}
+      selectedGovernorate={selectedGov}
+      topOfferTitle={topOffer?.title}
+      topOfferPrice={topOffer?.price}
+      cheapestProductTitle={cheapestProduct?.title}
+      cheapestProductPrice={cheapestProduct?.price}
+      onNavigateSection={(sec) => {
+        if (
+          sec === 'storefront' ||
+          sec === 'haraj' ||
+          sec === 'real_estate' ||
+          sec === 'healthcare' ||
+          sec === 'jobs'
+        ) {
+          navigateToSection(sec);
+        } else {
+          openAuthPrompt();
+        }
+      }}
+      onNavigateAdminTab={() => openAuthPrompt()}
+      onInspectOrder={() => openAuthPrompt()}
+      onSelectMatch={(item) => {
+        if (item.kind === 'haraj') navigateToSection('haraj');
+        else if (item.kind === 'real_estate') navigateToSection('real_estate');
+        else if (item.kind === 'store') {
+          setSelectedStoreId(item.id);
+          navigateToSection('storefront');
+        } else {
+          const found = products.find((p) => p.id === item.id);
+          if (found) openGuestProductModal(found);
+        }
+      }}
+      onUpdateOrderStatus={async () => {
+        openAuthPrompt();
+      }}
+      onRefreshState={async () => {
+        setLoading(true);
+        try {
+          const res = await fetch('/api/public/catalog');
+          if (res.ok) {
+            const data = (await res.json()) as PublicCatalogPayload;
+            setCatalog(data);
+          }
+        } finally {
+          setLoading(false);
+        }
+      }}
+      onOpenAuth={() => openAuthPrompt()}
+      onOpenCart={() => openAuthPrompt('checkout', 'فتح سلة المشتريات وإتمام الطلب')}
+      onShowOffers={() => {
+        setOffersModalOpen(true);
+      }}
+      onSelectGovernorate={(gov) => {
+        setSelectedGov(gov);
+      }}
+      onSortChange={(nextSort) => {
+        setSortBy(nextSort);
+      }}
+    >
     <div
       dir="rtl"
       data-comprehensive-theme={activeComprehensiveTheme.id}
@@ -991,7 +1116,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                 aria-label="فرز حسب المحافظة"
                 value={selectedGov}
                 onChange={(e) => setSelectedGov(e.target.value)}
-                className="min-h-[40px] sm:min-h-[44px] max-w-[78px] sm:max-w-[160px] rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-5 sm:pr-7 pl-1 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
+                className="min-h-[40px] sm:min-h-[44px] max-w-[90px] sm:max-w-[160px] rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-5 sm:pr-7 pl-1 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
               >
                 <option value="all" className="text-[#121619] bg-white">المحافظات</option>
                 {resolvedActiveGovs.map((g) => (
@@ -1029,7 +1154,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                   void handleLocateNearbyRegion();
                 }
               }}
-              className="min-h-[40px] sm:min-h-[44px] max-w-[70px] sm:max-w-none rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-5 sm:pr-8 pl-1 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
+              className="min-h-[40px] sm:min-h-[44px] max-w-[82px] sm:max-w-none rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-5 sm:pr-8 pl-1 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
             >
               {section === 'storefront' && (
                 <>
@@ -1470,26 +1595,29 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                     const store = storeById.get(product.storeId);
                     const hasVariants = Boolean(product.variants && product.variants.length > 0);
                     const priceRange = getProductDisplayPriceRange(product);
+                    const variantChips = hasVariants
+                      ? getCardVariantChips(product.variants, product.inStock, 3)
+                      : { chips: [], extraCount: 0 };
                     const tag = getProductEditorialTag(product, store);
                     const displayRating = Number(store?.rating || 4.8).toFixed(1);
                     return (
                       <article
                         key={product.id}
-                        className="group cv-auto rounded-2xl border border-[#EAE2D3] dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden flex flex-col hover:border-[#C8A24D]/70 hover:-translate-y-0.5 transition-all duration-150 shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
+                        className="group cv-auto rounded-2xl border border-[#CFC8BA] dark:border-stone-700 bg-white dark:bg-stone-900 overflow-hidden flex flex-col hover:border-[#0E7C5B] hover:-translate-y-0.5 transition-all duration-200 shadow-[0_1px_3px_rgba(18,22,25,0.06)] hover:shadow-[0_10px_22px_rgba(14,124,91,0.10)]"
                       >
                         {cardElements.showImage && (
                           <div
-                            onClick={() => setSelectedProduct(product)}
+                            onClick={() => openGuestProductModal(product)}
                             role="button"
                             tabIndex={0}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' || e.key === ' ') {
                                 e.preventDefault();
-                                setSelectedProduct(product);
+                                openGuestProductModal(product);
                               }
                             }}
                             aria-label={`عرض تفاصيل ${product.title}`}
-                            className="relative aspect-[4/3] sm:aspect-square w-full bg-[#F8F4ED] dark:bg-stone-950 p-2.5 sm:p-4 overflow-hidden cursor-pointer flex items-center justify-center"
+                            className="relative aspect-[4/3] sm:aspect-square w-full bg-white dark:bg-stone-950 border-b border-[#E5E0D6] dark:border-stone-800 p-3 sm:p-4 overflow-hidden cursor-pointer flex items-center justify-center"
                           >
                             <img
                               src={sanitizeSafeMediaUrl(product.image, FALLBACK_IMG)}
@@ -1497,7 +1625,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                               loading="lazy"
                               decoding="async"
                               referrerPolicy="no-referrer"
-                              className="w-full h-full object-contain rounded-lg transition-transform duration-300 group-hover:scale-105"
+                              className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-105"
                               onError={(e) => {
                                 const img = e.currentTarget;
                                 if (!img.dataset.fbApplied) {
@@ -1508,53 +1636,86 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                             />
                             {cardElements.showVerifiedBadge && tag && (
                               <span
-                                className={`absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold shadow-xs ${
+                                className={`absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold shadow-xs ${
                                   tag.tone === 'emerald'
-                                    ? 'bg-[#3FA374] text-white'
-                                    : 'bg-[#C8A24D] text-white'
+                                    ? 'bg-[#0E7C5B] text-white'
+                                    : 'bg-[#121619]/90 text-white'
                                 }`}
                               >
                                 {tag.label}
                               </span>
                             )}
                             {cardElements.showSecondaryPrice && hasVariants && (
-                              <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-white/95 dark:bg-stone-900/95 text-[#1C1917] dark:text-[#D4AF5A] text-[10px] font-bold border border-[#EAE2D3]">
+                              <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-white/95 dark:bg-stone-900/95 text-[#121619] dark:text-[#D4AF5A] text-[10px] font-bold border border-[#CFC8BA]">
                                 {formatVariantCountLabel(product.variants)}
                               </span>
                             )}
                           </div>
                         )}
 
-                        <div className="p-2.5 sm:p-3.5 flex flex-col flex-1 justify-between gap-2.5 bg-white dark:bg-stone-900">
-                          <div className="flex items-start justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedProduct(product)}
-                              className="text-right flex-1 min-w-0 text-[13px] sm:text-sm font-extrabold text-[#1C1917] dark:text-stone-100 hover:text-[#9A7A2C] dark:hover:text-[#D4AF5A] line-clamp-1 leading-snug cursor-pointer"
-                            >
-                              {product.title}
-                            </button>
-                            {cardElements.showRatingOrViews && (
-                              <span className="inline-flex items-center gap-0.5 text-[11px] font-bold tabular-nums text-[#575046] dark:text-stone-300 shrink-0 mt-0.5">
-                                <Star className="w-3 h-3 fill-[#C8A24D] text-[#C8A24D]" />
-                                {displayRating}
-                              </span>
+                        <div className="p-3 sm:p-3.5 flex flex-col flex-1 justify-between gap-2 bg-white dark:bg-stone-900">
+                          <div className="space-y-1.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openGuestProductModal(product)}
+                                className="text-right flex-1 min-w-0 text-[13px] sm:text-sm font-extrabold text-[#121619] dark:text-stone-100 hover:text-[#0E7C5B] dark:hover:text-emerald-400 line-clamp-1 leading-snug cursor-pointer"
+                              >
+                                {product.title}
+                              </button>
+                              {cardElements.showRatingOrViews && (
+                                <span className="inline-flex items-center gap-0.5 text-[11px] font-bold tabular-nums text-[#3F4750] dark:text-stone-300 shrink-0 mt-0.5">
+                                  <Star className="w-3 h-3 fill-[#C8A24D] text-[#C8A24D]" />
+                                  {displayRating}
+                                </span>
+                              )}
+                            </div>
+
+                            {cardElements.showSecondaryPrice && variantChips.chips.length > 0 && (
+                              <div
+                                data-testid={`guest-card-variants-strip-${product.id}`}
+                                className="flex items-center gap-1 overflow-hidden"
+                              >
+                                {variantChips.chips.map((chip) => (
+                                  <button
+                                    key={chip.id}
+                                    type="button"
+                                    onClick={() => openGuestProductModal(product, chip.id)}
+                                    title={`${chip.label} · ${formatYer(chip.price)}`}
+                                    className="px-1.5 py-0.5 rounded-md border border-[#D8D2C6] dark:border-stone-700 bg-[#F7F6F2] dark:bg-stone-800 hover:border-[#0E7C5B] hover:text-[#0A5C43] text-[10px] font-bold text-[#2F3740] dark:text-stone-200 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                                  >
+                                    {chip.label}
+                                  </button>
+                                ))}
+                                {variantChips.extraCount > 0 && (
+                                  <span className="text-[10px] font-bold text-[#4A535E] dark:text-stone-400 whitespace-nowrap shrink-0 tabular-nums">
+                                    +{variantChips.extraCount}
+                                  </span>
+                                )}
+                              </div>
                             )}
                           </div>
 
-                          <div className="flex items-center justify-between gap-2 pt-0.5">
-                            <span className="text-[13px] sm:text-[15px] font-extrabold text-[#1C1917] dark:text-stone-100 tabular-nums whitespace-nowrap">
-                              {hasVariants && priceRange.hasRange
-                                ? `من ${formatYer(priceRange.min)}`
-                                : formatYer(hasVariants ? priceRange.min : product.price)}
-                            </span>
+                          <div className="flex items-center justify-between gap-2 pt-2 mt-auto border-t border-[#EAE5DC] dark:border-stone-800">
+                            <div className="min-w-0 leading-tight">
+                              <div className="text-[13px] sm:text-[15px] font-extrabold text-[#0A5C43] dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                                {hasVariants && priceRange.hasRange
+                                  ? `من ${formatYer(priceRange.min)}`
+                                  : formatYer(hasVariants ? priceRange.min : product.price)}
+                              </div>
+                              {cardElements.showSecondaryPrice && hasVariants && priceRange.hasRange && (
+                                <div className="text-[10px] font-semibold text-[#4A535E] dark:text-stone-400 tabular-nums whitespace-nowrap mt-0.5">
+                                  حتى {formatYer(priceRange.max)}
+                                </div>
+                              )}
+                            </div>
                             {cardElements.showQuickAction && (
                               <button
                                 type="button"
-                                onClick={() => setSelectedProduct(product)}
+                                onClick={() => openGuestProductModal(product)}
                                 aria-label={hasVariants ? `اختيار أحجام ${product.title}` : `عرض وطلب ${product.title}`}
                                 title={hasVariants ? 'الأحجام والأسعار' : 'التفاصيل والطلب'}
-                                className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#1D1B18] hover:bg-[#C8A24D] text-white hover:text-[#171614] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                                className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#0E7C5B] hover:bg-[#095941] text-white inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 shadow-xs"
                               >
                                 <Plus className="w-4 h-4 stroke-[2.5]" />
                               </button>
@@ -1584,6 +1745,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                     <BentoEngagementHub
                       isGuest
                       gridColumns={gridColumns === 2 ? 3 : gridColumns}
+                      showSecondaryPrice={cardElements.showSecondaryPrice !== false}
                       todayPick={resolvedSiteContent.todayPick}
                       publishedOffers={catalog.publishedOffers || []}
                       requestedTab={hubTabRequest}
@@ -1591,10 +1753,10 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                       stores={stores}
                       harajCount={harajListings.length}
                       realEstateCount={realEstateAds.length}
-                      onSelectProduct={(pid, sid) => {
+                      onSelectProduct={(pid, sid, vid) => {
                         const found = products.find((p) => p.id === pid);
                         if (found) {
-                          setSelectedProduct(found);
+                          openGuestProductModal(found, vid || '');
                         } else if (sid) {
                           setSelectedStoreId(sid);
                           document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
@@ -1727,10 +1889,10 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                     return (
                       <article
                         key={store.id}
-                        className={`cv-auto group rounded-2xl border bg-white dark:bg-stone-900 overflow-hidden flex flex-col transition-all duration-150 hover:-translate-y-0.5 ${
+                        className={`cv-auto group rounded-2xl border bg-white dark:bg-stone-900 overflow-hidden flex flex-col transition-all duration-200 hover:-translate-y-0.5 shadow-[0_1px_3px_rgba(18,22,25,0.06)] hover:shadow-[0_10px_22px_rgba(14,124,91,0.10)] ${
                           isActiveStore
-                            ? 'border-[#C8A24D] ring-1 ring-[#C8A24D]/40'
-                            : 'border-[#EAE2D3] dark:border-stone-800 hover:border-[#C8A24D]/60'
+                            ? 'border-[#0E7C5B] ring-1 ring-[#0E7C5B]/35'
+                            : 'border-[#CFC8BA] dark:border-stone-700 hover:border-[#0E7C5B]'
                         }`}
                       >
                         {cardElements.showImage && (
@@ -2006,26 +2168,68 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
           isGuest
           product={selectedProduct}
           allProducts={products}
-          onSwitchProduct={(nextProd) => setSelectedProduct(nextProd)}
+          onSwitchProduct={(nextProd) => openGuestProductModal(nextProd, '')}
           store={storeById.get(selectedProduct.storeId)}
           categories={categories}
           formatPrice={formatYer}
+          selectedVariantId={selectedProductVariantId}
+          onSelectVariantId={setSelectedProductVariantId}
           ctaColor="#B45309"
           onOpenStore={(sid) => {
             setSelectedProduct(null);
+            setSelectedProductVariantId('');
             setSelectedStoreId(sid);
             document.getElementById('guest-products-section')?.scrollIntoView({ behavior: 'smooth' });
           }}
+          onOpen3D={
+            hasReal3DModel(selectedProduct)
+              ? () => setThreeDProduct(selectedProduct)
+              : undefined
+          }
           onCheckoutWithProduct={(variant) => {
             const p = selectedProduct;
             setSelectedProduct(null);
+            setSelectedProductVariantId('');
             openAuthPrompt(
               'checkout',
               variant ? `إتمام طلب "${p.title}" (${variant.label})` : `إتمام طلب "${p.title}"`
             );
           }}
-          onClose={() => setSelectedProduct(null)}
+          onClose={() => {
+            setSelectedProduct(null);
+            setSelectedProductVariantId('');
+          }}
         />
+      )}
+
+      {threeDProduct && (
+        <Suspense fallback={null}>
+          <LazyThreeDProductModelViewer
+            productTitle={threeDProduct.title}
+            productPrice={threeDProduct.price}
+            category={threeDProduct.category}
+            model3dUrl={threeDProduct.model3dUrl}
+            productImage={threeDProduct.image}
+            storeName={storeById.get(threeDProduct.storeId)?.name}
+            variants={threeDProduct.variants}
+            initialVariantId={selectedProductVariantId}
+            isService={threeDProduct.isService}
+            inStock={threeDProduct.inStock}
+            formatPrice={formatYer}
+            ctaLabel="سجّل لطلب هذا المنتج"
+            onClose={() => setThreeDProduct(null)}
+            onAddToCart={(variant) => {
+              const p = threeDProduct;
+              setThreeDProduct(null);
+              setSelectedProduct(null);
+              setSelectedProductVariantId('');
+              openAuthPrompt(
+                'checkout',
+                variant ? `إتمام طلب "${p.title}" (${variant.label})` : `إتمام طلب "${p.title}"`
+              );
+            }}
+          />
+        </Suspense>
       )}
 
       {/* On-Demand Sign-In Sheet */}
@@ -2127,22 +2331,51 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
         onCopyCouponNotice={(code) => notifySystem(`تم نسخ كود الخصم: ${code}`, 'success')}
       />
 
-      {/* Floating Cart Button */}
-      <div className="kanz-floating-cart-anchor fixed bottom-[72px] md:bottom-5 right-3 sm:right-5 z-[45] flex items-center">
-        <button
-          type="button"
-          onClick={() => openAuthPrompt('checkout', 'فتح سلة المشتريات وإتمام الطلب')}
-          aria-label="سلة الطلبات العائمة"
-          data-testid="floating-cart-btn"
-          className="group relative inline-flex items-center gap-2 px-3.5 sm:px-4 h-11 bg-gradient-to-l from-[#0E7C5B] to-[#044732] hover:from-[#0B6449] hover:to-[#033726] text-white rounded-full sm:rounded-2xl shadow-2xl border border-emerald-300/40 text-xs font-bold transition-all hover:scale-105 active:scale-[0.98] cursor-pointer backdrop-blur-md"
+      {/* Floating Cart Button configured from Admin Control Panel */}
+      {floatingCartPlacement.visible && (
+        <div
+          data-float-side={floatingCartPlacement.side}
+          style={
+            {
+              '--kanz-float-bottom-mobile': `${floatingCartPlacement.mobileBottomPx}px`,
+              '--kanz-float-bottom-desktop': `${floatingCartPlacement.desktopBottomPx}px`,
+            } as React.CSSProperties
+          }
+          className={`kanz-floating-cart-anchor kanz-float-positioned fixed ${
+            floatingCartPlacement.side === 'right'
+              ? 'right-3 sm:right-5'
+              : 'left-3 sm:left-5'
+          } z-[45] ${floatingCartPlacement.visibilityClass} items-center`}
         >
-          <ShoppingBag className="w-4 h-4 shrink-0 text-amber-300" />
-          <span className="font-black whitespace-nowrap">السلة</span>
-          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-amber-400 text-[#121619] text-[11px] font-black font-mono-num flex items-center justify-center shadow-xs tabular-nums">
-            {getCartDraftItemCount(undefined)}
-          </span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => openAuthPrompt('checkout', 'فتح سلة المشتريات وإتمام الطلب')}
+            aria-label={`${floatingCartConfig.label} العائمة`}
+            data-testid="floating-cart-btn"
+            style={
+              isCustomFloatingButtonColor(floatingCartConfig.bgColor)
+                ? {
+                    backgroundColor: floatingCartConfig.bgColor,
+                    color: floatingCartConfig.textColor || '#FFFFFF',
+                  }
+                : undefined
+            }
+            className={`group relative inline-flex items-center gap-2 px-3.5 sm:px-4 h-11 ${
+              isCustomFloatingButtonColor(floatingCartConfig.bgColor)
+                ? 'hover:brightness-110 border-white/25'
+                : 'bg-gradient-to-l from-[#0E7C5B] to-[#044732] hover:from-[#0B6449] hover:to-[#033726] text-white border-emerald-300/40'
+            } rounded-full sm:rounded-2xl shadow-2xl border text-xs font-bold transition-all hover:scale-105 active:scale-[0.98] cursor-pointer backdrop-blur-md`}
+          >
+            <ShoppingBag className="w-4 h-4 shrink-0 text-amber-300" />
+            <span className="font-black whitespace-nowrap">{floatingCartConfig.label}</span>
+            <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-amber-400 text-[#121619] text-[11px] font-black font-mono-num flex items-center justify-center shadow-xs tabular-nums">
+              {getCartDraftItemCount(undefined)}
+            </span>
+          </button>
+        </div>
+      )}
+      <FloatingVoiceCharacter storageKey="kanz_floating_voice_guest_v1" />
     </div>
+    </LiveCharacterProvider>
   );
 };

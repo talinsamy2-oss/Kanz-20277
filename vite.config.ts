@@ -158,7 +158,11 @@ export default defineConfig(({ command }) => {
           const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+            fs.cpSync(srcAssets, distAssets, {
+              recursive: true,
+              force: true,
+              filter: (src) => !path.basename(src).startsWith('char_'),
+            });
           }
           if (fs.existsSync(distDir)) {
             fs.writeFileSync(
@@ -213,12 +217,31 @@ export default defineConfig(({ command }) => {
                 test: /[\\/]node_modules[\\/]motion[\\/]/,
                 priority: 20,
               },
+              {
+                name: 'vendor-three',
+                test: /[\\/]node_modules[\\/]three[\\/]/,
+                priority: 24,
+              },
             ],
           },
         },
       },
     },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        'motion',
+        'three',
+        'three/addons/environments/RoomEnvironment.js',
+      ],
+    },
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
       },

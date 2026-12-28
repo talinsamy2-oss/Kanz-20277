@@ -4,6 +4,7 @@ import type {
   PlatformUser,
   StoreVendor,
 } from '../types/platform';
+import { isStorePickupOrder } from './commissionEngine';
 
 export type OrderViewerRelation =
   | 'customer'
@@ -39,6 +40,13 @@ export const SIMPLIFIED_PROGRESS_STEPS: OrderProgressStep[] = [
   { id: 'preparing', label: 'التجهيز والتأكيد' },
   { id: 'on_the_way', label: 'في الطريق إليك' },
   { id: 'delivered', label: 'تم التسليم' },
+];
+
+export const PICKUP_PROGRESS_STEPS: OrderProgressStep[] = [
+  { id: 'received', label: 'استلام الطلب' },
+  { id: 'preparing', label: 'التجهيز بالمتجر' },
+  { id: 'on_the_way', label: 'جاهز للاستلام' },
+  { id: 'delivered', label: 'تم الاستلام' },
 ];
 
 export interface RoleFinancialSummaryLine {
@@ -212,7 +220,29 @@ export function filterAccountOrders(
   });
 }
 
-export function getSimplifiedProgressIndex(status: OrderStatus): number {
+export function getSimplifiedProgressIndex(
+  status: OrderStatus,
+  isPickup = false
+): number {
+  if (isPickup) {
+    switch (status) {
+      case 'cancelled':
+        return -1;
+      case 'pending_review':
+        return 0;
+      case 'merchant_confirmed':
+        return 1;
+      case 'awaiting_driver':
+      case 'driver_assigned':
+      case 'picked_up':
+      case 'in_transit':
+        return 2;
+      case 'delivered':
+        return 3;
+      default:
+        return 0;
+    }
+  }
   switch (status) {
     case 'cancelled':
       return -1;
@@ -355,6 +385,7 @@ export function buildRoleOrderFinancialView(
   }
 
   // Customer (default safest scope) and Admin (admin gets optional expandable 4-party view)
+  const isPickup = isStorePickupOrder(order);
   const lines: RoleFinancialSummaryLine[] = [
     { id: 'subtotal', label: 'قيمة المنتجات', amount: f.orderSubtotal },
   ];
@@ -368,7 +399,7 @@ export function buildRoleOrderFinancialView(
   }
   lines.push({
     id: 'delivery_fee',
-    label: 'رسوم التوصيل',
+    label: isPickup ? 'الاستلام من المتجر (بدون توصيل)' : 'رسوم التوصيل',
     amount: f.deliveryFee,
   });
   lines.push({
@@ -393,8 +424,9 @@ export function buildRoleOrderFinancialView(
     escrowMessage = 'لم يتم اعتماد الحوالة المالية لهذا الطلب.';
     escrowTone = 'danger';
   } else if (isPendingTransfer) {
-    escrowMessage =
-      'الطلب بانتظار تأكيد الحوالة المالية قبل بدء التوصيل.';
+    escrowMessage = isPickup
+      ? 'الطلب بانتظار تأكيد الحوالة المالية قبل تجهيزه للاستلام من المتجر.'
+      : 'الطلب بانتظار تأكيد الحوالة المالية قبل بدء التوصيل.';
     escrowTone = 'warning';
   } else if (order.customerConfirmedReceipt) {
     escrowMessage = 'تم تأكيد استلام الطلب وإغلاق عملية الدفع بنجاح.';

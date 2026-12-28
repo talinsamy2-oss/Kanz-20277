@@ -210,6 +210,12 @@ export function normalizeLahgtnaPhonetics(
     .replace(/\bOTP\b/gi, 'رمز التحقق')
     .replace(/\bPIN\b/gi, 'الرمز السري')
     .replace(/\bQR\b/gi, 'كيو آر')
+    .replace(/\bGPS\b/gi, 'الموقع الجغرافي')
+    .replace(/\bVIP\b/gi, 'كبار الشخصيات')
+    .replace(/\bPDF\b/gi, 'ملف بي دي إف')
+    .replace(/\bSMS\b/gi, 'رسالة نصية')
+    .replace(/\b3D\b/gi, 'ثلاثي الأبعاد')
+    .replace(/\bAI\b/gi, 'الذكاء الاصطناعي')
     .replace(/\s+/g, ' ')
     .trim();
 

@@ -1,4 +1,6 @@
 import React from 'react';
+import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
+import { FloatingVoiceCharacter } from './common/FloatingVoiceCharacter';
 import { Clock, ShieldAlert, MessageCircle, RefreshCw, LogOut, CheckCircle2, FileCheck2 } from 'lucide-react';
 import type { PlatformUser, SiteContentConfig } from '../types/platform';
 import { mergeSiteContent, sanitizeSafeMediaUrl } from '../utils/siteContentEngine';
@@ -44,7 +46,11 @@ export const PendingApprovalView: React.FC<PendingApprovalViewProps> = ({
           <ApkDownloadButton apkUrl={apkDownloadUrl} />
         </div>
       </header>
-      <div className="flex-1 flex items-center justify-center p-4 sm:p-6">
+      <div className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6 gap-4">
+        <div className="w-full max-w-xl">
+          <CharacterDialogueBanner section="pending" enableLocalFallbackReplies />
+        </div>
+        <FloatingVoiceCharacter sectionOverride="pending" storageKey="kanz_floating_voice_pending_v1" />
         <div className="w-full max-w-xl bg-white border border-[#E2DFD7] rounded-2xl p-6 sm:p-8 space-y-5 text-center">
         <div className="w-14 h-14 mx-auto rounded-2xl bg-[#F7F6F2] border border-[#E2DFD7] flex items-center justify-center">
           {isSuspended ? (

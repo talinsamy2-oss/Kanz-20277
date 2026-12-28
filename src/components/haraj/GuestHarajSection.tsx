@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Clock,
@@ -33,6 +33,8 @@ import {
   CURRENCY_META,
   SUPPORTED_CURRENCY_CODES,
 } from '../../utils/currencyEngine';
+import { SimilarOffersSection } from '../ui/SimilarOffersSection';
+import { rankSimilarOffers } from '../../utils/similarOffers';
 import { resolveHarajImageSrc } from '../../utils/harajMedia';
 import {
   HARAJ_FAVORITES_STORAGE_KEY,
@@ -138,7 +140,26 @@ export const GuestHarajSection: React.FC<GuestHarajSectionProps> = ({
   }, [adminViewMode]);
   const [displayCurrency, setDisplayCurrency] = useState<SupportedCurrencyCode>('YER');
   const [selectedListing, setSelectedListing] = useState<HarajListing | null>(null);
+  const detailScrollRef = useRef<HTMLDivElement>(null);
   const [nearbyBusy, setNearbyBusy] = useState(false);
+
+  const similarListings = useMemo(() => {
+    if (!selectedListing) return [];
+    return rankSimilarOffers({
+      currentId: selectedListing.id,
+      items: listings,
+      getId: (item) => item.id,
+      getTitle: (item) => item.title,
+      getCategory: (item) => item.category,
+      getGovernorate: (item) => item.governorate,
+      getPrice: (item) => item.price,
+      currentCategory: selectedListing.category,
+      currentGovernorate: selectedListing.governorate,
+      currentTitle: selectedListing.title,
+      currentPrice: selectedListing.price,
+      limit: 9,
+    });
+  }, [selectedListing, listings]);
 
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
     if (typeof window === 'undefined') return [];
@@ -505,7 +526,7 @@ export const GuestHarajSection: React.FC<GuestHarajSectionProps> = ({
                   <article
                     key={item.id}
                     onClick={() => setSelectedListing(item)}
-                    className="bg-white border border-[#E2DFD7] rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-stretch justify-between gap-3.5 hover:border-[#0E5B3A]/60 transition-colors cursor-pointer group"
+                    className="bg-white border border-[#CFC8BA] rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-stretch justify-between gap-3.5 hover:border-[#0E7C5B] shadow-[0_1px_3px_rgba(18,22,25,0.05)] hover:shadow-[0_8px_18px_rgba(14,124,91,0.09)] transition-all cursor-pointer group"
                   >
                     <div className="flex items-start gap-3.5 min-w-0 flex-1">
                       {cardEl.showImage && (
@@ -627,7 +648,7 @@ export const GuestHarajSection: React.FC<GuestHarajSectionProps> = ({
                   <article
                     key={item.id}
                     onClick={() => setSelectedListing(item)}
-                    className="bg-white border border-[#E2DFD7] rounded-2xl overflow-hidden flex flex-col justify-between hover:border-[#0E5B3A]/60 transition-colors cursor-pointer group"
+                    className="bg-white border border-[#CFC8BA] rounded-2xl overflow-hidden flex flex-col justify-between hover:border-[#0E7C5B] shadow-[0_1px_3px_rgba(18,22,25,0.06)] hover:shadow-[0_10px_22px_rgba(14,124,91,0.10)] transition-all duration-200 cursor-pointer group"
                   >
                     <div>
                       {cardEl.showImage && (
@@ -757,7 +778,7 @@ export const GuestHarajSection: React.FC<GuestHarajSectionProps> = ({
               </div>
             </div>
 
-            <div className="overflow-y-auto p-5 space-y-4">
+            <div ref={detailScrollRef} className="overflow-y-auto p-5 space-y-4">
               <div className="aspect-[16/10] rounded-2xl overflow-hidden bg-[#121619]">
                 <GuestListingThumb
                   src={selectedListing.images?.[0]}
@@ -821,6 +842,34 @@ export const GuestHarajSection: React.FC<GuestHarajSectionProps> = ({
                   <span>طلب ناقل للشحن</span>
                 </button>
               </div>
+
+              <SimilarOffersSection
+                scope="haraj"
+                heading="إعلانات مشابهة"
+                categoryKey={selectedListing.category}
+                categoryLabel={HARAJ_CATEGORY_LABELS[selectedListing.category]}
+                governorate={selectedListing.governorate}
+                items={similarListings.map((item) => ({
+                  id: item.id,
+                  title: item.title,
+                  image: item.images?.[0],
+                  category: item.category,
+                  governorate: item.governorate,
+                  price: item.price,
+                }))}
+                onSelectItem={(id) => {
+                  const next = listings.find((l) => l.id === id);
+                  if (next) {
+                    setSelectedListing(next);
+                    detailScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                }}
+                onHashtagClick={() => {
+                  setCategoryFilter(selectedListing.category);
+                  setGovFilter(selectedListing.governorate);
+                  setSelectedListing(null);
+                }}
+              />
             </div>
           </div>
         </div>

@@ -342,3 +342,30 @@ export function buildWhatsAppProductShareText(params: {
   if (params.url) lines.push(params.url);
   return lines.join('\n');
 }
+
+export function generateReferralCode(userId?: string | null, displayName?: string | null): string {
+  const cleanId = String(userId || '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toUpperCase();
+  const suffix = cleanId.slice(-4) || '2026';
+  const cleanName = String(displayName || '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toUpperCase()
+    .slice(0, 3);
+  return `KNZ-${cleanName || 'REF'}-${suffix}`;
+}
+
+export function buildReferralShareText(params: {
+  referralCode: string;
+  baseUrl?: string;
+  bonusLabel?: string;
+}): string {
+  const cleanCode = normalizeCouponCode(params.referralCode);
+  const url = params.baseUrl ? `${params.baseUrl.replace(/\/+$/, '')}/?ref=${encodeURIComponent(cleanCode)}` : '';
+  const lines = [
+    'انضم إلى سوق كنز اليمن الموثوق — تسوّق، اطلب توصيل سريع، أو افتح متجرك بأمان الضمان المالي.',
+    params.bonusLabel ? params.bonusLabel : `استخدم رمز الدعوة: ${cleanCode}`,
+  ];
+  if (url) lines.push(url);
+  return lines.join('\n');
+}

@@ -7,7 +7,7 @@ import {
   computePaymentAndTaxReport,
   resolvePaymentMethodLabel,
 } from './paymentMethodsEngine';
-import { ORDER_STATUS_LABELS, TX_TYPE_LABELS } from './commissionEngine';
+import { TX_TYPE_LABELS, getOrderStatusLabel } from './commissionEngine';
 
 export interface ExcelSheetInput {
   name: string;
@@ -333,7 +333,7 @@ export function buildAdminFinancialExcelBytes(params: {
       o.customerName,
       o.storeName,
       `${o.dropoffGovernorate} - ${o.dropoffDistrict}`,
-      ORDER_STATUS_LABELS[o.status] || o.status,
+      getOrderStatusLabel(o),
       resolvePaymentMethodLabel(o.paymentMethod, params.config.paymentMethods),
       Math.round(o.financials?.totalCustomerPayable || 0),
       Math.round(o.financials?.totalPlatformRevenue || 0),

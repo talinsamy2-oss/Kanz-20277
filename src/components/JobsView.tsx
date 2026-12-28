@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
 import { getAuthBearerHeaders } from '../services/localAppStorage';
 import { UnifiedFilterBar } from './UnifiedFilterBar';
 import {
@@ -699,6 +700,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
       data-testid="jobs-view"
       className="max-w-[1440px] mx-auto px-3.5 sm:px-6 py-4 sm:py-6 space-y-5"
     >
+      <CharacterDialogueBanner section="jobs" />
       {/* Sticky Unified Top Search, Governorate & Sort Bar */}
       {!hideInnerSearch && (
         <UnifiedFilterBar

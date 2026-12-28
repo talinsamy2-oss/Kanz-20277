@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   BadgeCheck,
@@ -44,6 +44,9 @@ import {
   getProductDisplayPriceRange,
   isVariantAvailable,
 } from '../../utils/productVariants';
+import { SimilarOffersSection } from '../ui/SimilarOffersSection';
+import { rankSimilarOffers } from '../../utils/similarOffers';
+import { hasReal3DModel } from '../../utils/product3dShowcase';
 
 export interface ProductDetailModalProps {
   product: ProductItem | null;
@@ -106,6 +109,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [activeThumbUrl, setActiveThumbUrl] = useState<string>('');
   const [brokenGalleryUrls, setBrokenGalleryUrls] = useState<Record<string, boolean>>({});
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const bodyScrollRef = useRef<HTMLDivElement>(null);
 
   const variants = useMemo(() => product?.variants || [], [product]);
 
@@ -120,6 +124,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       (product.variants || []).find((v) => isVariantAvailable(v, product.inStock)) ||
       (product.variants || [])[0];
     setInternalVariantId(firstAvailable?.id || '');
+    bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, [product?.id]);
 
   // Close lightbox first or modal on Escape
@@ -165,6 +170,22 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const siblingSizes = useMemo(() => {
     if (!product) return [];
     return findSiblingSizeProducts(product, allProducts);
+  }, [product, allProducts]);
+
+  const similarProducts = useMemo(() => {
+    if (!product || allProducts.length <= 1) return [];
+    return rankSimilarOffers({
+      currentId: product.id,
+      items: allProducts,
+      getId: (p) => p.id,
+      getTitle: (p) => p.title,
+      getCategory: (p) => p.categoryId || p.category,
+      getPrice: (p) => p.price,
+      currentCategory: product.categoryId || product.category,
+      currentTitle: product.title,
+      currentPrice: product.price,
+      limit: 9,
+    });
   }, [product, allProducts]);
 
   const galleryItems = useMemo(() => {
@@ -279,7 +300,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         </header>
 
         {/* Scrollable Content */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
+        <div
+          ref={bodyScrollRef}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-5"
+        >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
             {/* Media & Store Column (5 cols on lg) */}
             <div className="lg:col-span-5 space-y-3">
@@ -354,14 +378,16 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         <span>تكبير</span>
                       </button>
                     )}
-                    {onOpen3D && (
+                    {onOpen3D && hasReal3DModel(product) && (
                       <button
                         type="button"
                         onClick={onOpen3D}
+                        data-testid="product-detail-open-3d-btn"
+                        aria-label="معاينة المنتج ثلاثية الأبعاد 3D"
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-[11px] font-bold cursor-pointer"
                       >
                         <Box className="w-3 h-3" />
-                        <span>3D</span>
+                        <span>عرض 3D</span>
                       </button>
                     )}
                   </div>
@@ -581,7 +607,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </div>
 
                   {hasVariants && priceRange.hasRange && !offer && (
-                    <span className="text-[11px] font-semibold text-[#4B5563] dark:text-stone-400 font-mono-num">
+                    <span
+                      data-testid="product-detail-price-range"
+                      className="text-[11px] font-semibold text-[#4A535E] dark:text-stone-400 font-mono-num"
+                    >
                       نطاق الأسعار: {formatPrice(priceRange.min)} — {formatPrice(priceRange.max)}
                     </span>
                   )}
@@ -649,13 +678,13 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                                 </span>
                               )}
                             </div>
-                            <div className="flex items-center justify-between gap-1 w-full">
-                              <span className="text-xs font-extrabold font-mono-num text-[#0E7C5B] dark:text-emerald-400">
+                            <div className="flex items-baseline justify-between gap-x-2 gap-y-0.5 flex-wrap w-full">
+                              <span className="text-xs font-extrabold font-mono-num text-[#0A5C43] dark:text-emerald-400 whitespace-nowrap">
                                 {formatPrice(vEffectivePrice)}
                               </span>
                               <span
-                                className={`text-[10px] font-semibold ${
-                                  available ? 'text-[#4B5563] dark:text-stone-400' : 'text-red-500'
+                                className={`text-[10px] font-semibold whitespace-nowrap ${
+                                  available ? 'text-[#4A535E] dark:text-stone-400' : 'text-red-600'
                                 }`}
                               >
                                 {!available
@@ -821,12 +850,14 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                               يعادل {unit.factorToBase} × {product.baseUnit || product.unitLabel || 'قطعة'}
                             </div>
                           </div>
-                          <div className="text-left font-mono-num">
-                            <div className="font-extrabold text-[#0E7C5B] dark:text-emerald-400">
+                          <div className="text-left font-mono-num shrink-0">
+                            <div className="font-extrabold text-[#0A5C43] dark:text-emerald-400 whitespace-nowrap">
                               {formatPrice(unit.salePrice ?? product.price * unit.factorToBase)}
                             </div>
                             {unit.barcode && (
-                              <div className="text-[10px] text-[#6B7280]">{unit.barcode}</div>
+                              <div dir="ltr" className="text-[10px] text-[#4A535E] dark:text-stone-400 whitespace-nowrap">
+                                {unit.barcode}
+                              </div>
                             )}
                           </div>
                         </div>
@@ -910,6 +941,28 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               </div>
             </div>
           </div>
+
+          {onSwitchProduct && similarProducts.length > 0 && (
+            <SimilarOffersSection
+              scope="product"
+              heading="عروض ومنتجات مشابهة"
+              categoryKey={product.categoryId || product.category}
+              categoryLabel={formatCategoryLabel(catLabels.mainName || product.category)}
+              governorate={store?.governorate}
+              fallbackImage={FALLBACK_PRODUCT_IMG}
+              items={similarProducts.map((item) => ({
+                id: item.id,
+                title: item.title,
+                image: item.image,
+                category: item.category,
+                price: item.price,
+              }))}
+              onSelectItem={(id) => {
+                const next = allProducts.find((p) => p.id === id);
+                if (next) onSwitchProduct(next);
+              }}
+            />
+          )}
         </div>
 
         {/* Sticky Order & Action Footer */}

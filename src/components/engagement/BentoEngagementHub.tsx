@@ -38,6 +38,7 @@ import { notifySystem } from '../../utils/systemNotifications';
 import { formatCategoryLabel, formatStoreName } from '../../utils/arabicTextHelper';
 import {
   formatVariantCountLabel,
+  getCardVariantChips,
   getProductDisplayPriceRange,
 } from '../../utils/productVariants';
 import { sanitizeSafeMediaUrl } from '../../utils/siteContentEngine';
@@ -70,12 +71,13 @@ interface BentoEngagementHubProps {
   harajCount: number;
   realEstateCount: number;
   heroImage?: string;
-  onSelectProduct?: (productId: string, storeId: string) => void;
+  onSelectProduct?: (productId: string, storeId: string, variantId?: string) => void;
   onSelectStore?: (storeId: string) => void;
   onNavigateSection?: (section: 'storefront' | 'haraj' | 'real_estate') => void;
   onRequireAuth?: (kind: ProtectedActionKind, labelAr: string, retry?: () => void) => void;
   formatPrice?: (amountYer: number) => string;
   gridColumns?: 3 | 4;
+  showSecondaryPrice?: boolean;
   todayPick?: TodayPickConfig;
   publishedOffers?: BusinessOffer[];
   requestedTab?: {
@@ -151,6 +153,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
   onRequireAuth,
   formatPrice = defaultFormatPrice,
   gridColumns = 4,
+  showSecondaryPrice = true,
   todayPick,
   publishedOffers = [],
   requestedTab,
@@ -491,7 +494,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
     }
   };
 
-  const handleOpenProduct = (product: BentoProductLite) => {
+  const handleOpenProduct = (product: BentoProductLite, variantId?: string) => {
     const sid = getOrCreateGuestSessionId();
     trackEngagementEvent(
       'product_view',
@@ -512,7 +515,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
         category: product.category,
       }),
     }).catch(() => {});
-    onSelectProduct?.(product.id, product.storeId);
+    onSelectProduct?.(product.id, product.storeId, variantId);
   };
 
   const productById = new Map(products.map((p) => [p.id, p]));
@@ -609,16 +612,18 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
     >
       {/* 1. Stories & Reels Ring Strip */}
       <div
-        className="rounded-2xl border border-stone-200/80 dark:border-stone-800 bg-white/95 dark:bg-stone-900/90 p-3 sm:p-3.5"
+        className="rounded-2xl border border-[#CFC8BA] dark:border-stone-700 bg-white dark:bg-stone-900 p-3.5 sm:p-4 shadow-[0_1px_3px_rgba(18,22,25,0.05)]"
         data-testid="stories-strip"
       >
-        <div className="flex items-start sm:items-center justify-between gap-2.5 sm:gap-3 mb-3 flex-wrap">
+        <div className={`flex items-start sm:items-center justify-between gap-2.5 sm:gap-3 flex-wrap ${stories.length > 0 || feedLoading ? 'mb-3' : ''}`}>
           <div className="min-w-0 flex-1 basis-[190px]">
-            <h2 className="text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100">
+            <h2 className="text-sm sm:text-base font-extrabold text-[#121619] dark:text-stone-100">
               القصص الحية والمقاطع القصيرة
             </h2>
-            <p className="text-xs text-stone-500 dark:text-stone-400">
-              لقطات يومية من المتاجر والمهن وحراج كنز · اضغط للتصفح السريع
+            <p className="text-xs text-[#4A535E] dark:text-stone-400">
+              {stories.length === 0 && !feedLoading
+                ? 'لا توجد قصص نشطة حالياً · ستظهر أحدث العروض اليومية هنا.'
+                : 'لقطات يومية من المتاجر والمهن وحراج كنز · اضغط للتصفح السريع'}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -662,6 +667,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
           </div>
         </div>
 
+        {(feedLoading || stories.length > 0) && (
         <div className="flex items-start gap-3 overflow-x-auto no-scrollbar pb-1">
           {feedLoading && stories.length === 0 ? (
             Array.from({ length: 5 }).map((_, i) => (
@@ -670,8 +676,6 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
                 <div className="h-2.5 w-12 rounded bg-stone-200 dark:bg-stone-800" />
               </div>
             ))
-          ) : stories.length === 0 ? (
-            <p className="text-xs text-stone-500 py-3">لا توجد قصص نشطة حالياً — ستظهر أحدث العروض اليومية هنا.</p>
           ) : (
             stories.map((story, idx) => (
               <button
@@ -718,6 +722,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
             ))
           )}
         </div>
+        )}
       </div>
 
       {/* 2. Modern Asymmetric Bento Grid Showcase */}
@@ -793,29 +798,29 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
         {/* Right Asymmetric Stack (5 cols desktop) */}
         <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
           {/* Flash Deal Spotlight Tile */}
-          <div className="rounded-2xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-stone-900 p-4 flex flex-col justify-between gap-3">
+          <div className="rounded-2xl border border-[#CFC8BA] dark:border-stone-700 bg-white dark:bg-stone-900 p-4 flex flex-col justify-between gap-3 shadow-[0_1px_3px_rgba(18,22,25,0.05)]">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-400">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#9A3412] dark:text-amber-400">
                   <Flame className="w-4 h-4 shrink-0" />
                   <span>عرض فلاش</span>
                   {primaryDeal && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="truncate">{formatStoreName(primaryDeal.storeName)}</span>
+                      <span className="truncate text-[#4A535E] dark:text-stone-300 font-semibold">{formatStoreName(primaryDeal.storeName)}</span>
                     </>
                   )}
                 </div>
-                <h3 className="mt-1 text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100 line-clamp-1">
+                <h3 className="mt-1 text-sm sm:text-base font-extrabold text-[#121619] dark:text-stone-100 line-clamp-1">
                   {primaryDeal ? primaryDeal.title : 'عروض يومية متجددة قريباً'}
                 </h3>
               </div>
               {dealCountdown && !dealCountdown.expired && (
                 <div
-                  className="shrink-0 flex items-center gap-1 rounded-lg bg-stone-100 dark:bg-stone-800 px-2.5 py-1.5 text-xs font-mono-num font-bold text-stone-900 dark:text-stone-100 tabular-nums"
+                  className="shrink-0 flex items-center gap-1 rounded-lg border border-[#D8D2C6] dark:border-stone-700 bg-[#F7F6F2] dark:bg-stone-800 px-2.5 py-1.5 text-xs font-mono-num font-bold text-[#121619] dark:text-stone-100 tabular-nums"
                   aria-label="الوقت المتبقي للعرض"
                 >
-                  <Clock className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
+                  <Clock className="w-3.5 h-3.5 text-[#9A3412] dark:text-amber-400" />
                   <span>
                     {dealCountdown.hours}:{dealCountdown.minutes}:{dealCountdown.seconds}
                   </span>
@@ -824,14 +829,14 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
             </div>
 
             {primaryDeal ? (
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3.5">
                 <img
                   src={sanitizeSafeMediaUrl(primaryDeal.image, FALLBACK_STORY_IMG)}
                   alt={primaryDeal.title}
                   loading="lazy"
                   decoding="async"
                   referrerPolicy="no-referrer"
-                  className="w-16 h-16 rounded-xl object-cover shrink-0 bg-stone-100"
+                  className="w-18 h-18 rounded-xl object-cover shrink-0 bg-[#F7F6F2] border border-[#DFD9CC] dark:border-stone-700"
                   onError={(e) => {
                     const img = e.currentTarget;
                     if (!img.dataset.fbApplied) {
@@ -840,22 +845,22 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
                     }
                   }}
                 />
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex items-baseline gap-2 flex-wrap">
-                    <span className="text-base font-bold text-amber-800 dark:text-amber-400 tabular-nums">
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex items-baseline gap-2.5 flex-wrap">
+                    <span className="text-base sm:text-lg font-extrabold text-[#0A5C43] dark:text-emerald-400 tabular-nums">
                       {formatPrice(primaryDeal.dealPrice)}
                     </span>
-                    <span className="text-xs text-stone-400 line-through tabular-nums">
+                    <span className="text-xs font-medium text-[#6B7280] line-through tabular-nums">
                       {formatPrice(primaryDeal.originalPrice)}
                     </span>
                   </div>
-                  <div className="w-full h-1.5 rounded-full bg-stone-100 dark:bg-stone-800 overflow-hidden">
+                  <div className="w-full h-2 rounded-full bg-[#ECE8E0] dark:bg-stone-800 overflow-hidden">
                     <div
-                      className="h-full bg-amber-600 rounded-full transition-all"
-                      style={{ width: `${dealCountdown?.percentClaimed || 0}%` }}
+                      className="h-full bg-[#C2410C] rounded-full transition-all"
+                      style={{ width: `${Math.max(8, dealCountdown?.percentClaimed || 0)}%` }}
                     />
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-stone-500 dark:text-stone-400 tabular-nums">
+                  <div className="flex items-center justify-between text-xs font-semibold text-[#4A535E] dark:text-stone-300 tabular-nums">
                     <span>المتبقي: {dealCountdown?.remainingQty ?? 0}</span>
                     <button
                       type="button"
@@ -1010,12 +1015,15 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
                     inStock: true,
                   })
                 : null;
+              const variantChips = hasVariants
+                ? getCardVariantChips(product.variants, true, 3)
+                : { chips: [], extraCount: 0 };
               return (
                 <article
                   key={product.id}
-                  className="group rounded-2xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-hidden transition-transform duration-150 hover:-translate-y-0.5 flex flex-col"
+                  className="group rounded-2xl border border-[#CFC8BA] dark:border-stone-700 bg-white dark:bg-stone-900 overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:border-[#0E7C5B] shadow-[0_1px_3px_rgba(18,22,25,0.06)] hover:shadow-[0_10px_22px_rgba(14,124,91,0.10)] flex flex-col"
                 >
-                  <div className="relative aspect-[4/3] bg-white dark:bg-stone-950 border-b border-stone-100 dark:border-stone-800 p-1.5 overflow-hidden flex items-center justify-center">
+                  <div className="relative aspect-[4/3] bg-white dark:bg-stone-950 border-b border-[#E5E0D6] dark:border-stone-800 p-2.5 overflow-hidden flex items-center justify-center">
                     <img
                       src={sanitizeSafeMediaUrl(product.image, FALLBACK_STORY_IMG)}
                       alt={product.title}
@@ -1023,7 +1031,7 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
                       decoding="async"
                       referrerPolicy="no-referrer"
                       onClick={() => handleOpenProduct(product)}
-                      className="w-full h-full object-contain cursor-pointer transition-transform duration-300 group-hover:scale-[1.03]"
+                      className="w-full h-full object-contain cursor-pointer transition-transform duration-300 group-hover:scale-[1.04]"
                       onError={(e) => {
                         const img = e.currentTarget;
                         if (!img.dataset.fbApplied) {
@@ -1032,8 +1040,8 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
                         }
                       }}
                     />
-                    {hasVariants && (
-                      <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-white/95 dark:bg-stone-900/95 text-[#0E7C5B] dark:text-emerald-400 text-[10px] font-extrabold shadow-xs backdrop-blur-xs pointer-events-none">
+                    {showSecondaryPrice && hasVariants && (
+                      <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-[#121619]/85 text-white text-[10px] font-bold pointer-events-none">
                         {formatVariantCountLabel(product.variants)}
                       </span>
                     )}
@@ -1041,42 +1049,72 @@ export const BentoEngagementHub: React.FC<BentoEngagementHubProps> = React.memo(
                       type="button"
                       onClick={() => void handleToggleFavorite(product)}
                       aria-label={isFav ? `إزالة ${product.title} من المفضلة` : `حفظ ${product.title} في المفضلة`}
-                      className={`absolute top-2 left-2 w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center backdrop-blur-sm border transition-colors cursor-pointer ${
+                      className={`absolute top-2 left-2 w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center border transition-colors cursor-pointer shadow-xs ${
                         isFav
-                          ? 'bg-rose-600 text-white border-rose-500'
-                          : 'bg-white/90 dark:bg-stone-900/90 text-stone-700 dark:text-stone-200 border-stone-200/80 dark:border-stone-700 hover:text-rose-600'
+                          ? 'bg-rose-600 text-white border-rose-600'
+                          : 'bg-white/95 dark:bg-stone-900/95 text-[#374151] dark:text-stone-200 border-[#D5CFC2] dark:border-stone-700 hover:border-rose-400 hover:text-rose-600'
                       }`}
                     >
                       <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
                     </button>
                   </div>
-                  <div className="p-2.5 sm:p-3.5 flex flex-col flex-1 justify-between gap-2">
-                    <div className="space-y-0.5">
-                      <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
+                  <div className="p-3 sm:p-3.5 flex flex-col flex-1 gap-2">
+                    <div className="space-y-1 flex-1">
+                      <div className="text-[11px] font-medium text-[#4A535E] dark:text-stone-400 truncate">
                         {store ? `${formatCategoryLabel(product.category)} · ${formatStoreName(store.name)}` : formatCategoryLabel(product.category)}
                       </div>
                       <button
                         type="button"
                         onClick={() => handleOpenProduct(product)}
-                        className="text-right text-[13px] sm:text-sm font-bold text-stone-900 dark:text-stone-100 hover:text-amber-800 dark:hover:text-amber-400 line-clamp-2 sm:line-clamp-1 leading-snug cursor-pointer"
+                        className="w-full text-right text-[13px] sm:text-sm font-extrabold text-[#121619] dark:text-stone-100 hover:text-[#0E7C5B] dark:hover:text-emerald-400 line-clamp-2 leading-snug min-h-[2.45rem] cursor-pointer"
                       >
                         {product.title}
                       </button>
+                      {showSecondaryPrice && variantChips.chips.length > 0 && (
+                        <div
+                          data-testid={`card-variants-strip-${product.id}`}
+                          className="flex items-center gap-1 overflow-hidden pt-0.5"
+                        >
+                          {variantChips.chips.map((chip) => (
+                            <button
+                              key={chip.id}
+                              type="button"
+                              onClick={() => handleOpenProduct(product, chip.id)}
+                              title={`${chip.label} · ${formatPrice(chip.price)}`}
+                              className="px-1.5 py-0.5 rounded-md border border-[#D8D2C6] dark:border-stone-700 bg-[#F7F6F2] dark:bg-stone-800 hover:border-[#0E7C5B] hover:text-[#0A5C43] text-[10px] font-bold text-[#2F3740] dark:text-stone-200 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                            >
+                              {chip.label}
+                            </button>
+                          ))}
+                          {variantChips.extraCount > 0 && (
+                            <span className="text-[10px] font-bold text-[#4A535E] dark:text-stone-400 whitespace-nowrap shrink-0 tabular-nums">
+                              +{variantChips.extraCount}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <div className="flex flex-col min-[460px]:flex-row min-[460px]:items-center min-[460px]:justify-between gap-1 pt-2 border-t border-stone-100 dark:border-stone-800">
-                      <span className="text-[13px] sm:text-sm font-bold text-stone-900 dark:text-stone-100 tabular-nums whitespace-nowrap">
-                        {priceRange
-                          ? priceRange.hasRange
-                            ? `من ${formatPrice(priceRange.min)}`
-                            : formatPrice(priceRange.min)
-                          : formatPrice(product.price)}
-                      </span>
+                    <div className="flex items-center justify-between gap-2 pt-2.5 mt-auto border-t border-[#EAE5DC] dark:border-stone-800">
+                      <div className="min-w-0 leading-tight">
+                        <div className="text-[13px] sm:text-[15px] font-extrabold text-[#0A5C43] dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                          {priceRange
+                            ? priceRange.hasRange
+                              ? `من ${formatPrice(priceRange.min)}`
+                              : formatPrice(priceRange.min)
+                            : formatPrice(product.price)}
+                        </div>
+                        {showSecondaryPrice && priceRange?.hasRange && (
+                          <div className="text-[10px] font-semibold text-[#4A535E] dark:text-stone-400 tabular-nums whitespace-nowrap mt-0.5">
+                            حتى {formatPrice(priceRange.max)}
+                          </div>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={() => handleOpenProduct(product)}
-                        className="self-start min-[460px]:self-auto text-[11px] sm:text-xs font-semibold text-amber-800 dark:text-amber-400 hover:underline cursor-pointer whitespace-nowrap"
+                        className="text-[11px] sm:text-xs font-bold text-[#121619] dark:text-stone-200 hover:text-[#0E7C5B] dark:hover:text-emerald-400 cursor-pointer whitespace-nowrap shrink-0"
                       >
-                        {hasVariants ? 'الأحجام والتفاصيل ←' : 'التفاصيل ←'}
+                        {hasVariants ? 'الأحجام ←' : 'التفاصيل ←'}
                       </button>
                     </div>
                   </div>

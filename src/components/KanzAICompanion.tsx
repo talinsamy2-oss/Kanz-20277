@@ -28,6 +28,14 @@ import type {
   YemenGovernorate,
 } from '../types/platform';
 import { LiveAssistantPanel } from './LiveAssistantPanel';
+import { Character3DStage } from './common/Character3DStage';
+import { ExpressiveMascot } from './common/ExpressiveMascot';
+import {
+  CHARACTER_DIALOGUE_EVENT,
+  type CharacterDialogueEventDetail,
+  getMoodLabelAr,
+  getSectionCharacter,
+} from '../utils/sectionCharacters';
 import { KanzLiveProactivePulse } from './live/KanzLiveProactivePulse';
 import {
   KanzLiveEngagementDrawer,
@@ -58,6 +66,11 @@ import {
 import { compressImageToDataUrl } from '../utils/imageHelpers';
 import { formatYER } from '../utils/commissionEngine';
 import { DEFAULT_CURRENCY_CONFIG } from '../utils/currencyEngine';
+import {
+  isCustomFloatingButtonColor,
+  resolveFloatingButtonPlacement,
+  sanitizeFloatingButtonsSettings,
+} from '../utils/floatingButtonsConfig';
 import {
   getStoredVoiceSpeed,
   playArabicSpeech,
@@ -321,7 +334,17 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
   const [activePulse, setActivePulse] = useState<ProactivePulseCandidate | null>(null);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [proactiveNotice, setProactiveNotice] = useState<string | null>(null);
-  const [dockSide, setDockSide] = useState<'left' | 'right'>('left');
+  const floatingButtons = useMemo(
+    () => sanitizeFloatingButtonsSettings(config?.siteContent?.floatingButtons),
+    [config?.siteContent?.floatingButtons]
+  );
+  const kanzLiveBtnConfig = floatingButtons.kanzLive;
+  const [dockSide, setDockSide] = useState<'left' | 'right'>(
+    kanzLiveBtnConfig.side
+  );
+  useEffect(() => {
+    setDockSide(kanzLiveBtnConfig.side);
+  }, [kanzLiveBtnConfig.side]);
   const [mood, setMood] = useState<CompanionMood>('IDLE');
   const [prompt, setPrompt] = useState('');
   const [loading, setLoading] = useState(false);
@@ -416,12 +439,43 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
     }
   }, [history, storageKey]);
 
+  const sendCompanionQueryRef = useRef<
+    ((rawText: string, overrideMode?: AiAssistantMode) => Promise<void>) | null
+  >(null);
+
   useEffect(() => {
     if (externalOpenRequest && externalOpenRequest.token > 0) {
       setExpanded(false);
       setLiveOpen(true);
     }
   }, [externalOpenRequest]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleCharacterDialogue = (ev: Event) => {
+      const detail = (ev as CustomEvent<CharacterDialogueEventDetail>).detail;
+      unlockArabicAudioPlayback();
+      stopSpeaking();
+      setActivePulse(null);
+      if (detail?.mode === 'live') {
+        setExpanded(false);
+        setLiveOpen(true);
+        return;
+      }
+      setLiveOpen(false);
+      setExpanded(true);
+      const pendingPrompt = detail?.prompt?.trim();
+      if (pendingPrompt) {
+        window.setTimeout(() => {
+          void sendCompanionQueryRef.current?.(pendingPrompt, 'companion_chat');
+        }, 80);
+      }
+    };
+    window.addEventListener(CHARACTER_DIALOGUE_EVENT, handleCharacterDialogue);
+    return () => {
+      window.removeEventListener(CHARACTER_DIALOGUE_EVENT, handleCharacterDialogue);
+    };
+  }, []);
 
   useEffect(() => {
     if (expanded) {
@@ -438,6 +492,11 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
   }, [currentUser]);
 
   const chips = ROLE_CHIPS[roleGroup];
+
+  const activeSectionCharacter = useMemo(
+    () => getSectionCharacter(easyMode ? 'easy_mode' : activeScreen),
+    [easyMode, activeScreen]
+  );
 
   const proactiveInsight = useMemo(() => {
     if (!currentUser) return null;
@@ -845,6 +904,7 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
       setLoading(false);
     }
   };
+  sendCompanionQueryRef.current = sendCompanionQuery;
 
   const handleActionClick = (action: AiActionSuggestion) => {
     if (action.type === 'inspect_order' && action.orderId && onInspectOrder) {
@@ -936,6 +996,20 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
           : mood === 'HAPPY'
             ? 'أبشر!'
             : 'جاهز لمساعدتك';
+
+  const hasMobileBottomNav =
+    !easyMode && config?.siteContent?.defaultBottomNavEnabled !== false;
+  const kanzLivePlacement = resolveFloatingButtonPlacement({
+    button: 'kanzLive',
+    settings: floatingButtons,
+    kanzLivePresent: true,
+    hasMobileBottomNav,
+  });
+  const kanzLiveCustomColor = isCustomFloatingButtonColor(kanzLiveBtnConfig.bgColor);
+  const kanzLiveFloatStyle = {
+    '--kanz-float-bottom-mobile': `${kanzLivePlacement.mobileBottomPx}px`,
+    '--kanz-float-bottom-desktop': `${kanzLivePlacement.desktopBottomPx}px`,
+  } as React.CSSProperties;
 
   const mobileBottomClass = easyMode ? 'bottom-3' : 'bottom-[72px]';
   const desktopBottomClass = easyMode
@@ -1145,12 +1219,17 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
   }
 
   if (!expanded) {
+    if (!kanzLivePlacement.visible) {
+      return null;
+    }
     return (
       <div
         dir="rtl"
         data-testid="kanz-ai-companion-pill"
+        data-float-side={kanzLivePlacement.side}
         data-mood={mood}
-        className={`kanz-ai-launcher-anchor fixed ${mobileBottomClass} ${desktopBottomClass} ${dockPosClass} z-[45] flex flex-col items-end gap-2 pointer-events-none`}
+        style={kanzLiveFloatStyle}
+        className={`kanz-ai-launcher-anchor kanz-float-positioned fixed ${dockPosClass} z-[45] ${kanzLivePlacement.visibilityClass} flex-col items-end gap-2 pointer-events-none`}
       >
         {proactiveNotice && (
           <div
@@ -1193,13 +1272,33 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
               setExpanded(false);
               setLiveOpen(true);
             }}
-            aria-label="فتح كنز لايف والعروض والتحديات"
-            className="group relative flex items-center gap-2 px-3.5 h-11 bg-gradient-to-l from-[#0E7C5B] to-[#044732] hover:from-[#0B6449] hover:to-[#033726] text-white border border-emerald-300/40 rounded-full sm:rounded-2xl shadow-2xl text-xs font-bold cursor-pointer transition-all hover:scale-105 backdrop-blur-md"
+            aria-label={`فتح ${kanzLiveBtnConfig.label} والعروض والتحديات`}
+            style={
+              kanzLiveCustomColor
+                ? {
+                    backgroundColor: kanzLiveBtnConfig.bgColor,
+                    color: kanzLiveBtnConfig.textColor || '#FFFFFF',
+                  }
+                : undefined
+            }
+            className={`group relative flex items-center gap-2 px-3.5 h-11 ${
+              kanzLiveCustomColor
+                ? 'hover:brightness-110 border-white/25'
+                : 'bg-gradient-to-l from-[#0E7C5B] to-[#044732] hover:from-[#0B6449] hover:to-[#033726] text-white border-emerald-300/40'
+            } border rounded-full sm:rounded-2xl shadow-2xl text-xs font-bold cursor-pointer transition-all hover:scale-105 backdrop-blur-md`}
           >
-            <Radio className="w-4 h-4 text-amber-300 shrink-0" />
-            <span className="font-black whitespace-nowrap">كنز لايف</span>
-            <span className="hidden sm:inline text-[11px] text-emerald-100 font-medium whitespace-nowrap">
-              · {activePersona.name}
+            <ExpressiveMascot
+              id={activeSectionCharacter.mascotId}
+              size="xs"
+              motion="wave"
+              darkSurface
+              alt={activeSectionCharacter.nameAr}
+              className="!w-8 !h-8 !rounded-full !p-0.5 overflow-hidden shrink-0"
+              imageClassName="!w-7 !h-7"
+            />
+            <span className="font-black whitespace-nowrap">{kanzLiveBtnConfig.label}</span>
+            <span className="hidden sm:inline text-[11px] opacity-85 font-medium whitespace-nowrap">
+              · {activeSectionCharacter.nameAr}
             </span>
             {readyMissionCount > 0 && (
               <span
@@ -1227,14 +1326,22 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
       {/* Header */}
       <div className="bg-[#121619] text-white px-3 py-2 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
-          <CompanionMascotSvg mood={mood} size={36} />
+          <Character3DStage
+            mascotId={activeSectionCharacter.mascotId}
+            mood={mood}
+            accentHex={activeSectionCharacter.accentHex}
+            ringHex={activeSectionCharacter.ringHex}
+            size={56}
+            darkSurface
+            alt={`${activeSectionCharacter.nameAr} - ${activeSectionCharacter.roleAr}`}
+          />
           <div className="min-w-0">
             <h2 className="text-xs sm:text-sm font-bold truncate">
-              {activePersona.name}
+              {activeSectionCharacter.nameAr}
             </h2>
             <p className="text-[11px] text-[#CBD5E1] truncate">
               {currentUser
-                ? `${dialectInfo.labelAr} · ${statusTagText}`
+                ? `${activeSectionCharacter.roleAr} · ${getMoodLabelAr(mood)}`
                 : 'سجّل الدخول للتفعيل'}
             </p>
           </div>
@@ -1431,20 +1538,31 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
           <div className="space-y-2.5">
             <div className="bg-white border border-[#E2DFD7] rounded-xl p-3 text-xs text-[#121619] leading-relaxed space-y-2">
               <div className="text-[11px] font-bold text-[#0E7C5B]">
-                {activePersona.roleTitle} · {dialectInfo.labelAr}
+                {activeSectionCharacter.nameAr} · {activeSectionCharacter.roleAr} ({dialectInfo.labelAr})
               </div>
-              <p>{activeGreeting}</p>
+              <p>{activeSectionCharacter.greetingAr}</p>
               <button
                 type="button"
-                onClick={() => void speakArabic(activeGreeting, true)}
+                onClick={() => void speakArabic(activeSectionCharacter.greetingAr, true)}
                 className="inline-flex items-center gap-1.5 px-2.5 min-h-[32px] bg-[#F2FBF8] border border-[#0E7C5B]/30 hover:bg-[#E4F6EF] text-[#0E7C5B] rounded-lg text-[11px] font-bold cursor-pointer"
               >
                 <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                <span>استمع للترحيب باللهجة اليمنية</span>
+                <span>استمع لترحيب {activeSectionCharacter.nameAr.split(' ')[0]}</span>
               </button>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {chips.map((chip) => (
+              {activeSectionCharacter.quickPrompts.map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void sendCompanionQuery(chip.prompt, 'companion_chat')}
+                  className="px-3 min-h-[38px] bg-[#F2FBF8] border border-[#0E7C5B]/30 hover:border-[#0E7C5B] rounded-xl text-[11px] font-bold text-[#0E7C5B] cursor-pointer text-right"
+                >
+                  {chip.label}
+                </button>
+              ))}
+              {chips.slice(0, 2).map((chip) => (
                 <button
                   key={chip.label}
                   type="button"

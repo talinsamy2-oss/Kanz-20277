@@ -4,6 +4,7 @@ import type {
   PlatformUser,
   WalletTransaction,
 } from '../types/platform';
+import { isStorePickupOrder } from './commissionEngine';
 
 export type PinQrKind = 'pickup' | 'delivery';
 
@@ -97,6 +98,7 @@ export function partitionDriverOrders(
   const availableOrders = orders.filter(
     (o) =>
       !o.driverId &&
+      !isStorePickupOrder(o) &&
       (o.status === 'awaiting_driver' || o.status === 'merchant_confirmed')
   );
 
@@ -106,6 +108,74 @@ export function partitionDriverOrders(
     availableOrders,
     completedOrders,
   };
+}
+
+export interface DriverOrderBatchSuggestion {
+  routeKey: string;
+  pickupGovernorate: string;
+  pickupDistrict: string;
+  dropoffGovernorate: string;
+  dropoffDistrict: string;
+  orders: PlatformOrder[];
+  totalDriverEarnings: number;
+  totalDeliveryFee: number;
+  totalOrderSubtotal: number;
+}
+
+/**
+ * Groups unassigned orders sharing the same pickup and dropoff governorate/district
+ * so captains can accept multiple orders along a single route and save fuel.
+ */
+export function suggestDriverOrderBatches(
+  availableOrders: PlatformOrder[]
+): DriverOrderBatchSuggestion[] {
+  const buckets = new Map<string, PlatformOrder[]>();
+  const norm = (value?: string) => (value || '').trim().replace(/\s+/g, ' ');
+
+  for (const order of availableOrders) {
+    if (order.driverId) continue;
+    const pGov = norm(order.pickupGovernorate);
+    const pDist = norm(order.pickupDistrict);
+    const dGov = norm(order.dropoffGovernorate);
+    const dDist = norm(order.dropoffDistrict);
+    if (!pGov || !dGov) continue;
+    const key = `${pGov}|${pDist}=>${dGov}|${dDist}`;
+    const list = buckets.get(key) || [];
+    list.push(order);
+    buckets.set(key, list);
+  }
+
+  const suggestions: DriverOrderBatchSuggestion[] = [];
+  for (const [routeKey, orders] of buckets) {
+    if (orders.length < 2) continue;
+    const first = orders[0];
+    suggestions.push({
+      routeKey,
+      pickupGovernorate: first.pickupGovernorate,
+      pickupDistrict: first.pickupDistrict,
+      dropoffGovernorate: first.dropoffGovernorate,
+      dropoffDistrict: first.dropoffDistrict,
+      orders,
+      totalDriverEarnings: orders.reduce(
+        (sum, o) => sum + Math.round(o.financials?.driverNetEarnings || 0),
+        0
+      ),
+      totalDeliveryFee: orders.reduce(
+        (sum, o) => sum + Math.round(o.financials?.deliveryFee || 0),
+        0
+      ),
+      totalOrderSubtotal: orders.reduce(
+        (sum, o) => sum + Math.round(o.financials?.orderSubtotal || 0),
+        0
+      ),
+    });
+  }
+
+  return suggestions.sort(
+    (a, b) =>
+      b.orders.length - a.orders.length ||
+      b.totalDriverEarnings - a.totalDriverEarnings
+  );
 }
 
 export interface AdminUrgentTasksSummary {

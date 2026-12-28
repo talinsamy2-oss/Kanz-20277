@@ -8,6 +8,9 @@ import { YEMEN_GOVERNORATES } from './data/yemenLocations';
 import { INITIAL_CATEGORIES } from './data/seedData';
 import { OfflineStatusBanner } from './components/OfflineStatusBanner';
 import { GuestMarketplaceShell } from './components/engagement/GuestMarketplaceShell';
+import { LiveCharacterProvider } from './contexts/LiveCharacterContext';
+import { FloatingVoiceCharacter } from './components/common/FloatingVoiceCharacter';
+import { dispatchOpenCharacterDialogue } from './utils/sectionCharacters';
 import { getOrCreateGuestSessionId } from './utils/engagementClient';
 import type {
   BarcodeCatalogItem,
@@ -1144,6 +1147,8 @@ export default function App() {
     scheduledDate?: string;
     scheduledSlot?: string;
     currencyCode?: SupportedCurrencyCode;
+    fulfillmentMode?: 'delivery' | 'pickup';
+    skipNavigation?: boolean;
   }) => {
     const res = await apiFetch('/api/orders', {
       method: 'POST',
@@ -1155,10 +1160,12 @@ export default function App() {
     const data = (await res.json()) as { order: PlatformOrder };
     setState((prev) => ({
       ...prev,
-      orders: [data.order, ...prev.orders],
+      orders: [data.order, ...prev.orders.filter((o) => o.id !== data.order.id)],
     }));
     setSelectedOrderId(data.order.id);
-    setActiveSection('tracking');
+    if (!payload.skipNavigation) {
+      setActiveSection('tracking');
+    }
     await refreshState();
     return data.order;
   };
@@ -2696,6 +2703,70 @@ export default function App() {
   );
 
   return (
+    <LiveCharacterProvider
+      currentUser={currentUser}
+      activeSection={activeSection}
+      easyMode={easyMode}
+      orders={state.orders}
+      stores={state.stores}
+      governorates={state.governorates}
+      driverWallet={state.driverWallet}
+      pendingApprovalsCount={
+        state.users.filter((u) => u.accountStatus === 'pending_approval').length
+      }
+      roleEntryOverrides={state.config.roleEntryPermissions}
+      helperCharactersConfig={state.config.aiAssistantSettings?.helperCharactersConfig}
+      productsCount={state.products.length}
+      cheapestProductTitle={
+        state.products.length > 0
+          ? state.products.reduce((min, p) => (p.price > 0 && p.price < min.price ? p : min)).title
+          : undefined
+      }
+      cheapestProductPrice={
+        state.products.length > 0
+          ? state.products.reduce((min, p) => (p.price > 0 && p.price < min.price ? p : min)).price
+          : undefined
+      }
+      onNavigateSection={(sec) => {
+        if (easyMode) setEasyMode(false);
+        setActiveSection(sec);
+      }}
+      onNavigateAdminTab={(tabId) => {
+        if (easyMode) setEasyMode(false);
+        setActiveSection('admin');
+        setActiveAdminTab(tabId);
+        setAdminTabRequest({ tab: tabId, token: Date.now() });
+      }}
+      onInspectOrder={(orderId) => {
+        if (easyMode) setEasyMode(false);
+        setSelectedOrderId(orderId);
+        setActiveSection('tracking');
+      }}
+      onSelectMatch={(item) => {
+        if (easyMode) setEasyMode(false);
+        if (item.kind === 'real_estate') {
+          setActiveSection('real_estate');
+        } else if (item.kind === 'haraj') {
+          setActiveSection('haraj');
+        } else if (item.kind === 'store') {
+          setDeepLinkStoreId(item.id);
+          setActiveSection('storefront');
+        } else {
+          const matchedProd = state.products.find((p) => p.id === item.id);
+          if (matchedProd) {
+            setDeepLinkStoreId(matchedProd.storeId);
+          }
+          setActiveSection('storefront');
+        }
+      }}
+      onUpdateOrderStatus={async (orderId, status) => {
+        await handleUpdateOrderStatus(orderId, status);
+      }}
+      onRefreshState={async () => {
+        await refreshState();
+      }}
+      onOpenAuth={() => setAuthModalOpen(true)}
+    >
     <div
       dir="rtl"
       data-app-shell={activeShellMode.id}
@@ -2704,8 +2775,10 @@ export default function App() {
       data-density={mergedSiteContent.uiDensity || 'balanced'}
       data-card-style={activeCardStyle.id}
       data-display-fit={displayPrefs.displayFit}
-      data-bottom-nav={displayPrefs.bottomNavEnabled ? 'on' : 'off'}
-      className="min-h-screen kanz-theme-root transition-colors duration-200"
+      data-bottom-nav={
+        !easyMode && displayPrefs.bottomNavEnabled ? 'on' : 'off'
+      }
+      className="kanz-app-viewport kanz-theme-root transition-colors duration-200"
     >
       {gmpQuotaBanner}
       {easyMode ? (
@@ -2729,7 +2802,7 @@ export default function App() {
             onOpenStoreNotifications={() => setStoreNotificationsOpen(true)}
             onOpenAiAssistant={() => setAiDrawerOpen(true)}
             onOpenLiveAssistant={() =>
-              setCompanionOpenRequest({ mode: 'live', token: Date.now() })
+              dispatchOpenCharacterDialogue({ mode: 'live' })
             }
             unreadNotificationsCount={
               (state.notifications || []).filter((n) => !n.read).length
@@ -3256,60 +3329,7 @@ export default function App() {
       <AppAutoUpdateWatcher />
       <OfflineIndicator />
 
-      {currentUser && (
-        <Suspense fallback={null}>
-          <LazyKanzAICompanion
-            currentUser={currentUser}
-            activeScreen={activeSection}
-            aiSettings={state.config.aiAssistantSettings}
-            driverWallet={state.driverWallet}
-            customerTrustScore={state.customerTrustScore}
-            orders={state.orders}
-            governorates={state.governorates}
-            config={state.config}
-            activeCurrency={activeCurrency}
-            onStateMutated={() => refreshState()}
-            externalOpenRequest={companionOpenRequest}
-            appShellMode={activeShellMode.id}
-            easyMode={easyMode}
-            onOpenAuth={() => setAuthModalOpen(true)}
-            onNavigateSection={(sec: AppSection) => {
-              if (easyMode) setEasyMode(false);
-              setActiveSection(sec);
-            }}
-            activeAdminTab={activeSection === 'admin' ? activeAdminTab : undefined}
-            onNavigateAdminTab={(tabId: string) => {
-              if (easyMode) setEasyMode(false);
-              setActiveSection('admin');
-              setActiveAdminTab(tabId);
-              setAdminTabRequest({ tab: tabId, token: Date.now() });
-            }}
-            onInspectOrder={(orderId: string) => {
-              if (easyMode) setEasyMode(false);
-              setSelectedOrderId(orderId);
-              setActiveSection('tracking');
-            }}
-            onOpenFullStudio={() => setAiDrawerOpen(true)}
-            onSelectMatch={(item: AiMatchedItem) => {
-              if (easyMode) setEasyMode(false);
-              if (item.kind === 'real_estate') {
-                setActiveSection('real_estate');
-              } else if (item.kind === 'haraj') {
-                setActiveSection('haraj');
-              } else if (item.kind === 'store') {
-                setDeepLinkStoreId(item.id);
-                setActiveSection('storefront');
-              } else {
-                const matchedProd = state.products.find((p) => p.id === item.id);
-                if (matchedProd) {
-                  setDeepLinkStoreId(matchedProd.storeId);
-                }
-                setActiveSection('storefront');
-              }
-            }}
-          />
-        </Suspense>
-      )}
+      {/* Kanz Live replaced by the persistent pure-voice FloatingVoiceCharacter */}
 
       {aiDrawerOpen && (
         <Suspense fallback={null}>
@@ -3321,7 +3341,7 @@ export default function App() {
             onOpenAuth={() => setAuthModalOpen(true)}
             onOpenLiveAssistant={() => {
               setAiDrawerOpen(false);
-              setCompanionOpenRequest({ mode: 'live', token: Date.now() });
+              dispatchOpenCharacterDialogue({ mode: 'live' });
             }}
             onNavigateSection={setActiveSection}
             onInspectOrder={(orderId: string) => {
@@ -3437,6 +3457,8 @@ export default function App() {
           />
         </Suspense>
       )}
+      <FloatingVoiceCharacter />
     </div>
+    </LiveCharacterProvider>
   );
 }

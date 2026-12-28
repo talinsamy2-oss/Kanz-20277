@@ -21,6 +21,8 @@ import {
   Sparkles,
   UserCheck,
 } from 'lucide-react';
+import { ExpressiveMascot } from './common/ExpressiveMascot';
+import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
 import type {
   CommissionConfig,
   DirectTransportRequest,
@@ -764,17 +766,22 @@ export const DirectTransportView: React.FC<DirectTransportViewProps> = ({
             />
           </div>
         )}
+        <div className="px-5 sm:px-6 pt-5">
+          <CharacterDialogueBanner section="transport" />
+        </div>
         <div className="p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="space-y-1.5">
-            <p className="text-xs font-semibold text-[#0E7C5B]">
-              {siteContent.transportKicker}
-            </p>
-            <h1 className="text-xl sm:text-2xl font-bold text-[#121619]">
-              {siteContent.transportTitle}
-            </h1>
-            <p className="text-sm text-[#4B5563]">
-              {siteContent.transportSubtitle}
-            </p>
+          <div className="flex items-center gap-4">
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-[#0E7C5B]">
+                {siteContent.transportKicker}
+              </p>
+              <h1 className="text-xl sm:text-2xl font-bold text-[#121619]">
+                {siteContent.transportTitle}
+              </h1>
+              <p className="text-sm text-[#4B5563]">
+                {siteContent.transportSubtitle}
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-4 text-sm text-[#4B5563] border-t lg:border-t-0 pt-3 lg:pt-0 border-[#E2DFD7]">

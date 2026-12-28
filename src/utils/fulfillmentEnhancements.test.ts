@@ -7,6 +7,7 @@ import {
   getDriverCreditHealth,
   parsePinQrPayload,
   partitionDriverOrders,
+  suggestDriverOrderBatches,
 } from './fulfillmentEnhancements';
 import { INITIAL_ORDERS, INITIAL_TRANSACTIONS, INITIAL_USERS } from '../data/seedData';
 
@@ -57,4 +58,45 @@ test('buildAdminUrgentTasks summarizes real pending approvals, escrow checks, di
   assert.equal(summary.pendingAccountsCount, 1);
   assert.equal(summary.totalUrgentCount >= 1, true);
   assert.equal(CRAFT_QUOTE_TEMPLATES.length >= 4, true);
+});
+
+test('suggestDriverOrderBatches groups unassigned orders with matching pickup and dropoff districts', () => {
+  const baseOrder = INITIAL_ORDERS[0];
+  const samplePool = [
+    {
+      ...baseOrder,
+      id: 'batch-1',
+      driverId: undefined,
+      pickupGovernorate: 'صنعاء',
+      pickupDistrict: 'حدة',
+      dropoffGovernorate: 'صنعاء',
+      dropoffDistrict: 'التحرير',
+      financials: { ...baseOrder.financials, driverNetEarnings: 1200, deliveryFee: 1500, orderSubtotal: 8000 },
+    },
+    {
+      ...baseOrder,
+      id: 'batch-2',
+      driverId: undefined,
+      pickupGovernorate: 'صنعاء',
+      pickupDistrict: 'حدة',
+      dropoffGovernorate: 'صنعاء',
+      dropoffDistrict: 'التحرير',
+      financials: { ...baseOrder.financials, driverNetEarnings: 1000, deliveryFee: 1200, orderSubtotal: 5000 },
+    },
+    {
+      ...baseOrder,
+      id: 'solo-3',
+      driverId: undefined,
+      pickupGovernorate: 'عدن',
+      pickupDistrict: 'كريتر',
+      dropoffGovernorate: 'عدن',
+      dropoffDistrict: 'المنصورة',
+    },
+  ];
+  const batches = suggestDriverOrderBatches(samplePool);
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].orders.length, 2);
+  assert.equal(batches[0].totalDriverEarnings, 2200);
+  assert.equal(batches[0].totalDeliveryFee, 2700);
+  assert.equal(batches[0].totalOrderSubtotal, 13000);
 });

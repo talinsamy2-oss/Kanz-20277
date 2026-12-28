@@ -193,7 +193,10 @@ function matchesMainCategoryOnly(
 ): boolean {
   if (item.categoryId) {
     if (item.categoryId === selectedMainId) return true;
-    // Explicitly belongs to another category ID
+    const catObj = categories.find((c) => c.id === item.categoryId);
+    if (catObj && catObj.parentId === selectedMainId) {
+      return true;
+    }
     return false;
   }
 
@@ -211,13 +214,30 @@ function matchesMainCategoryOnly(
 
   if (mainCat) {
     const normMainName = normalizeCategoryText(mainCat.name);
-    if (normItemCat === normMainName) return true;
+    if (
+      normItemCat === normMainName ||
+      (normItemCat &&
+        normMainName &&
+        (normItemCat.includes(normMainName) ||
+          normMainName.includes(normItemCat)))
+    ) {
+      return true;
+    }
   }
 
   if (
     childSubs.some((sc) => {
       const n = normalizeCategoryText(sc.name);
-      return n === normItemCat || (normItemSub && n === normItemSub);
+      return (
+        n === normItemCat ||
+        (normItemSub && n === normItemSub) ||
+        (normItemCat &&
+          n &&
+          (normItemCat.includes(n) || n.includes(normItemCat))) ||
+        (normItemSub &&
+          n &&
+          (normItemSub.includes(n) || n.includes(normItemSub)))
+      );
     })
   ) {
     return true;

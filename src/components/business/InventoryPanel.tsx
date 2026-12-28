@@ -35,6 +35,7 @@ import { lookupBarcodeInCatalog, normalizeBarcode } from '../../utils/catalogBar
 import { formatYER } from '../../utils/commissionEngine';
 import { getMainCategories, getSubCategories } from '../../utils/categoryEngine';
 import { buildInventoryReportPdfSpec, type PdfDocumentSpec } from '../../utils/pdfExport';
+import { buildWhatsAppLowStockReminderUrl } from '../../utils/merchantActionHelpers';
 import { BarcodeCameraModal } from '../BarcodeCameraModal';
 import { DocumentExportModal } from './DocumentExportModal';
 import { AssortmentMediaControls } from '../media/AssortmentMediaControls';
@@ -195,6 +196,33 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
       );
     });
   }, [physicalProducts, search, onlyLowStock]);
+
+  const lowStockItems = useMemo(
+    () =>
+      physicalProducts
+        .filter((p) => {
+          const qty = Math.round(p.stockQty ?? 0);
+          const min = Math.round(p.minStock ?? 5);
+          return qty <= min;
+        })
+        .map((p) => ({
+          title: p.title,
+          stockQty: Math.round(p.stockQty ?? 0),
+          minStock: Math.round(p.minStock ?? 5),
+          baseUnit: p.baseUnit || 'قطعة',
+        })),
+    [physicalProducts]
+  );
+
+  const lowStockWhatsAppUrl = useMemo(
+    () =>
+      buildWhatsAppLowStockReminderUrl({
+        phone: suppliers[0]?.phone,
+        storeName: store.name,
+        items: lowStockItems,
+      }),
+    [suppliers, store.name, lowStockItems]
+  );
 
   const filteredMovements = useMemo(() => {
     const q = movSearch.trim().toLowerCase();
@@ -634,8 +662,20 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
                     : 'bg-white border-[#D1CEC5] text-[#4B5563]'
                 }`}
               >
-                تنبيهات الحد الأدنى فقط
+                تنبيهات الحد الأدنى فقط{lowStockItems.length > 0 ? ` (${lowStockItems.length})` : ''}
               </button>
+              {lowStockWhatsAppUrl && (
+                <a
+                  href={lowStockWhatsAppUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="inventory-low-stock-whatsapp"
+                  className="min-h-[44px] px-3.5 py-2 text-xs font-semibold rounded-xl border border-[#86EFAC] bg-[#F0FDF4] text-[#15803D] inline-flex items-center gap-1.5"
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <span>تنبيه نقص واتساب</span>
+                </a>
+              )}
             </div>
 
             {/* Mobile Product Cards (< md) */}

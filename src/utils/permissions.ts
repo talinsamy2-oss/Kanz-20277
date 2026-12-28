@@ -5,6 +5,7 @@ import type {
   StoreVendor,
   UserRole,
 } from '../types/platform';
+import { isStorePickupOrder } from './commissionEngine';
 import {
   ALL_PERMISSIONS,
   ALL_PERMISSION_LABELS,
@@ -81,6 +82,7 @@ export function getVisibleOrdersForUser(
       (o) =>
         o.driverId === user.id ||
         (!o.driverId &&
+          !isStorePickupOrder(o) &&
           (o.status === 'awaiting_driver' || o.status === 'merchant_confirmed') &&
           o.paymentVerificationStatus !== 'pending_transfer_check' &&
           o.paymentVerificationStatus !== 'rejected')
@@ -118,6 +120,7 @@ export function canEditOrderAsRole(
     return (
       order.driverId === user.id ||
       (!order.driverId &&
+        !isStorePickupOrder(order) &&
         (order.status === 'awaiting_driver' || order.status === 'merchant_confirmed'))
     );
   }

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
 import {
   Calendar,
   CheckCircle2,
@@ -264,6 +265,7 @@ export const DoctorPortalView: React.FC<DoctorPortalViewProps> = ({
 
   return (
     <div dir="rtl" className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
+      <CharacterDialogueBanner section="doctor" />
       {/* Header Banner */}
       <section className="rounded-2xl border border-[#D1CEC5] bg-white p-4 sm:p-6">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">

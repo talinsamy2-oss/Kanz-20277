@@ -6,6 +6,7 @@ import type {
   StoreBusinessType,
   StoreVendor,
 } from '../types/platform';
+import { isStorePickupOrder } from './commissionEngine';
 
 export type StationStageKey =
   | 'all'
@@ -874,6 +875,40 @@ export function getStationStageMeta(
   return plan.stageMeta[stage] || plan.stageMeta.all;
 }
 
+export function getOrderStationStageLabels(
+  order: PlatformOrder,
+  stage: StationStageKey,
+  storeOrType?: Partial<StoreVendor> | StoreBusinessType | null
+): { labelAr: string; badgeLabel: string; isPickup: boolean } {
+  const meta = getStationStageMeta(stage, storeOrType);
+  const isPickup = isStorePickupOrder(order);
+  if (!isPickup) {
+    return { labelAr: meta.labelAr, badgeLabel: meta.badgeLabel, isPickup: false };
+  }
+  switch (stage) {
+    case 'in_preparation':
+      return {
+        labelAr: 'قيد التجهيز للاستلام من المتجر',
+        badgeLabel: 'يُجهّز للاستلام المباشر',
+        isPickup: true,
+      };
+    case 'ready_for_pickup':
+      return {
+        labelAr: 'جاهز للاستلام المباشر من المتجر',
+        badgeLabel: 'جاهز للاستلام من المتجر',
+        isPickup: true,
+      };
+    case 'delivered':
+      return {
+        labelAr: 'تم التسليم للعميل في المتجر',
+        badgeLabel: 'تم التسليم للعميل',
+        isPickup: true,
+      };
+    default:
+      return { labelAr: meta.labelAr, badgeLabel: meta.badgeLabel, isPickup: true };
+  }
+}
+
 export function calculateOrderAgeMinutes(
   createdAtStr?: string,
   nowMs = Date.now()
@@ -914,7 +949,26 @@ export function buildWhatsAppCustomerMessage(
 
   const plan = resolveStoreOrderPlan(storeOrType);
   let statusText = '';
-  if (stage !== 'all' && plan.whatsAppTemplates[stage]) {
+  if (isStorePickupOrder(order) && stage !== 'all') {
+    switch (stage) {
+      case 'pending_approval':
+        statusText = `تلقينا طلب الاستلام المباشر رقم (${order.trackingCode}) ونراجع تفاصيله للبدء فوراً.`;
+        break;
+      case 'in_preparation':
+        statusText = `بدأنا تجهيز طلبك رقم (${order.trackingCode}) للاستلام المباشر من المتجر وسنبلغك فور جاهزيته.`;
+        break;
+      case 'ready_for_pickup':
+        statusText = `طلبك رقم (${order.trackingCode}) أصبح جاهزاً للاستلام المباشر من مقر متجر "${storeName}" (${order.pickupGovernorate} - ${order.pickupDistrict}).`;
+        break;
+      case 'delivered':
+        statusText = `تم تسليم طلبك رقم (${order.trackingCode}) من مقر المتجر بنجاح. شكراً لتسوقك معنا!`;
+        break;
+      default:
+        statusText = plan.whatsAppTemplates[stage]
+          ? plan.whatsAppTemplates[stage](order)
+          : `بخصوص طلبك رقم (${order.trackingCode}).`;
+    }
+  } else if (stage !== 'all' && plan.whatsAppTemplates[stage]) {
     statusText = plan.whatsAppTemplates[stage](order);
   } else {
     statusText = `بخصوص طلبك رقم (${order.trackingCode}).`;

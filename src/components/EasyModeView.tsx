@@ -26,6 +26,8 @@ import {
   Building2,
   Wallet,
 } from 'lucide-react';
+import { ExpressiveMascot } from './common/ExpressiveMascot';
+import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
 import type {
   CommissionConfig,
   CraftQuote,
@@ -1009,6 +1011,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
       {/* HUB VIEW: 4 Giant Visual Tiles + 6 Visual Picture Shortcuts */}
       {activeTab === 'hub' && (
         <div className="space-y-6">
+          <CharacterDialogueBanner section="easy_mode" />
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <button
               type="button"
@@ -1030,9 +1033,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                   عسل، بن، مقاضي، ومنتجات مضمونة تصلك للبيت
                 </p>
               </div>
-              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#0E7C5B] text-white flex items-center justify-center shrink-0">
-                <ShoppingBag className="w-9 h-9 sm:w-10 sm:h-10" />
-              </div>
+              <ExpressiveMascot id="shopping_cart" size="md" motion="wave" showGroundShadow />
             </button>
 
             <button
@@ -1051,9 +1052,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                   سباك، كهربائي، تكييف، ونجار بضغطة زر
                 </p>
               </div>
-              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#D4A459] text-[#121619] flex items-center justify-center shrink-0">
-                <Wrench className="w-9 h-9 sm:w-10 sm:h-10" />
-              </div>
+              <ExpressiveMascot id="craftsman_hero" size="md" motion="wave" showGroundShadow />
             </button>
 
             <button
@@ -1072,9 +1071,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                   اطلب دراجة أو سيارة لتوصيل أغراضك بأمان
                 </p>
               </div>
-              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#0F766E] text-white flex items-center justify-center shrink-0">
-                <Truck className="w-9 h-9 sm:w-10 sm:h-10" />
-              </div>
+              <ExpressiveMascot id="delivery_scooter" size="md" motion="cruise" />
             </button>
 
             <button
@@ -1093,9 +1090,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                   اعرف مكان طلبك واقرأ رقم الاستلام السري
                 </p>
               </div>
-              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#0E7C5B] text-white flex items-center justify-center shrink-0">
-                <PackageCheck className="w-9 h-9 sm:w-10 sm:h-10" />
-              </div>
+              <ExpressiveMascot id="tracking_package" size="md" motion="float" darkSurface />
             </button>
           </div>
 

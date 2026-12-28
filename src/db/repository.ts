@@ -38,7 +38,7 @@ import type {
   WholesaleOrderMessage,
   YemenGovernorate,
 } from '../types/platform.ts';
-import { db, isSqlConfigured } from './index.ts';
+import { db, isSqlConfigured, withPgRetry } from './index.ts';
 import {
   auditLogs,
   barcodeCatalog,
@@ -413,6 +413,9 @@ export async function loadPlatformStateFromSql(): Promise<SqlPlatformSnapshot | 
         scheduledSlot: o.scheduledSlot ?? undefined,
         craftInspectionNotes: o.craftInspectionNotes ?? undefined,
         sourceKind: o.sourceKind ?? undefined,
+        fulfillmentMode: o.dropoffAddress?.startsWith('استلام مباشر من مقر المتجر')
+          ? 'pickup'
+          : undefined,
         sellerUserId: o.sellerUserId ?? undefined,
         linkedTransportId: o.linkedTransportId ?? undefined,
         linkedHarajId: o.linkedHarajId ?? undefined,
@@ -1087,7 +1090,7 @@ export class SqlStateSyncTracker {
 
     try {
       const now = new Date().toISOString();
-      await db.transaction(async (tx) => {
+      await withPgRetry(() => db.transaction(async (tx) => {
         if (changed('users')) {
           const ids = snapshot.users.map((u) => u.id);
           for (const batch of chunkArray(snapshot.users, 100)) {
@@ -2613,7 +2616,7 @@ export class SqlStateSyncTracker {
             await tx.delete(realEstateAds);
           }
         }
-      });
+      }), 1);
 
       this.lastHashes = nextHashes;
     } catch (error) {

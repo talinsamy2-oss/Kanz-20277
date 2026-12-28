@@ -8,6 +8,7 @@ import {
   runLahgtnaVoiceCalibrationAudit,
 } from './lahgtnaOmniVoiceCore';
 import { planVoicePlaybackPipeline } from '../../utils/arabicSpeechPlayer';
+import { buildTtsStyleDirective } from '../../utils/kanzAiHelpers';
 
 test('runLahgtnaVoiceCalibrationAudit validates all 5 Yemeni dialect presets (male & female pairs) and detune math', () => {
   const audit = runLahgtnaVoiceCalibrationAudit();
@@ -21,7 +22,7 @@ test('runLahgtnaVoiceCalibrationAudit validates all 5 Yemeni dialect presets (ma
 });
 
 test('normalizeLahgtnaPhonetics strips markdown, verbalizes currencies/codes, and adapts dialects', () => {
-  const raw = '**مرحباً** السعر `15000` ر.ي أو 100 SAR ($50 USD) مع خصم 15% وتأكيد OTP و QR!';
+  const raw = '**مرحباً** السعر `15000` ر.ي أو 100 SAR ($50 USD) مع خصم 15% وتأكيد OTP و QR و GPS و 3D و AI!';
   const sanaani = normalizeLahgtnaPhonetics(raw, 'sanaani');
   assert.equal(sanaani.includes('*'), false);
   assert.equal(sanaani.includes('`'), false);
@@ -31,6 +32,9 @@ test('normalizeLahgtnaPhonetics strips markdown, verbalizes currencies/codes, an
   assert.ok(sanaani.includes('بالمئة'));
   assert.ok(sanaani.includes('رمز التحقق'));
   assert.ok(sanaani.includes('كيو آر'));
+  assert.ok(sanaani.includes('الموقع الجغرافي'));
+  assert.ok(sanaani.includes('ثلاثي الأبعاد'));
+  assert.ok(sanaani.includes('الذكاء الاصطناعي'));
 
   const s2 = normalizeLahgtnaPhonetics('أهلاً وسهلاً ماذا تحتاج الآن', 'sanaani');
   assert.ok(s2.includes('ذلحين'));
@@ -88,4 +92,13 @@ test('planVoicePlaybackPipeline routes engines consistently across Gemini/Sovere
     speechEngine: 'native_neural',
   });
   assert.equal(native.useBrowserFirst, true);
+});
+
+test('buildTtsStyleDirective enforces strict Arabic-only pronunciation', () => {
+  const dir = buildTtsStyleDirective({ dialect: 'sanaani', personaStylePrompt: 'Friendly merchant' });
+  assert.ok(dir.includes('Speak strictly in Arabic only'));
+  assert.ok(dir.includes('تحدث باللغة العربية فقط'));
+  assert.ok(dir.includes('natural, polished Yemeni Arabic'));
+  assert.ok(dir.includes('do not paraphrase, add greetings, or insert filler words'));
+  assert.ok(dir.includes('Sanaani accent'));
 });

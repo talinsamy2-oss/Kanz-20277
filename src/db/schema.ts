@@ -1451,6 +1451,87 @@ export const jobApplications = pgTable(
   ]
 );
 
+// Helper Characters 3D Voice Platform Tables
+export const helperCharacterProfiles = pgTable(
+  'helper_character_profiles',
+  {
+    sectionKey: text('section_key').primaryKey(),
+    enabled: boolean('enabled').notNull().default(true),
+    mascotId: text('mascot_id').notNull(),
+    nameAr: text('name_ar').notNull(),
+    roleAr: text('role_ar'),
+    greetingAr: text('greeting_ar').notNull(),
+    accentHex: text('accent_hex'),
+    ringHex: text('ring_hex'),
+    voiceHint: text('voice_hint'),
+    updatedBy: text('updated_by'),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('helper_char_profiles_enabled_idx').on(table.enabled)]
+);
+
+export const helperCharacterKnowledge = pgTable(
+  'helper_character_knowledge',
+  {
+    id: text('id').primaryKey(),
+    sectionKey: text('section_key').notNull().default('all'),
+    triggerPhrase: text('trigger_phrase').notNull(),
+    replyAr: text('reply_ar').notNull(),
+    actionKind: text('action_kind'),
+    targetSection: text('target_section'),
+    requiredPermission: text('required_permission'),
+    priority: integer('priority').notNull().default(10),
+    enabled: boolean('enabled').notNull().default(true),
+    hitCount: integer('hit_count').notNull().default(0),
+    createdBy: text('created_by'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('helper_char_knowledge_section_idx').on(table.sectionKey, table.enabled),
+    index('helper_char_knowledge_priority_idx').on(table.priority),
+  ]
+);
+
+export const helperCharacterEvents = pgTable(
+  'helper_character_events',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    userRole: text('user_role').notNull(),
+    sectionKey: text('section_key').notNull(),
+    eventKind: text('event_kind').notNull(),
+    spokenText: text('spoken_text'),
+    actionKind: text('action_kind'),
+    success: boolean('success').notNull().default(true),
+    latencyMs: integer('latency_ms'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('helper_char_events_section_idx').on(table.sectionKey),
+    index('helper_char_events_created_idx').on(table.createdAt),
+    index('helper_char_events_user_idx').on(table.userId),
+  ]
+);
+
+export const helperCharacterMemories = pgTable(
+  'helper_character_memories',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    sectionKey: text('section_key').notNull().default('global'),
+    preferredPaused: boolean('preferred_paused').notNull().default(false),
+    posX: integer('pos_x'),
+    posY: integer('pos_y'),
+    lastGreetingAt: text('last_greeting_at'),
+    frequentCommandsJson: jsonb('frequent_commands_json').$type<string[]>().default([]),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('helper_char_memories_user_sec_idx').on(table.userId, table.sectionKey),
+  ]
+);
+
 // Drizzle Relations
 export const usersRelations = relations(users, ({ many }) => ({
   stores: many(stores),

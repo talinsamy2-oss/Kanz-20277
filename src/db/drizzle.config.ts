@@ -1,5 +1,6 @@
 import { defineConfig } from 'drizzle-kit';
 import * as dotenv from 'dotenv';
+import { buildPgSslOptions } from '../../server/sqlSslServer.ts';
 
 dotenv.config();
 
@@ -21,6 +22,13 @@ if (!password) {
   throw new Error('SQL_ADMIN_PASSWORD must be set in environment variables.');
 }
 
+const parsedPort = Number.parseInt(String(process.env.SQL_PORT || '5432'), 10);
+const port = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 5432;
+const ssl = buildPgSslOptions({
+  sslMode: process.env.SQL_SSL_MODE,
+  sslCa: process.env.SQL_SSL_CA,
+});
+
 export default defineConfig({
   schema: './src/db/schema.ts',
   out: './drizzle',
@@ -28,10 +36,14 @@ export default defineConfig({
   schemaFilter: ['public'],
   dbCredentials: {
     host: sqlHost,
+    port,
     user,
     password,
     database: sqlDbName,
-    ssl: false,
+    ssl: ssl === false ? false : {
+      rejectUnauthorized: Boolean(ssl.rejectUnauthorized),
+      ca: typeof ssl.ca === 'string' ? ssl.ca : undefined,
+    },
   },
   verbose: true,
 });

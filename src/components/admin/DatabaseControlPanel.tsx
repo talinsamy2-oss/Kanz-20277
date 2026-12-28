@@ -7,10 +7,12 @@ import {
   Copy,
   Database,
   Download,
+  ExternalLink,
   FileCheck2,
   FolderArchive,
   HardDrive,
   History,
+  Image as ImageIcon,
   Layers,
   RefreshCw,
   Server,
@@ -22,6 +24,18 @@ import {
 } from 'lucide-react';
 import type { PlatformUser } from '../../types/platform';
 import { notifySystem } from '../../utils/systemNotifications';
+import {
+  hasValidPemEnvelope,
+  normalizePemCertificate,
+} from '../../utils/sqlSslHelper';
+import {
+  buildConnectionProfileExport,
+  getDatabaseSetupTarget,
+  getMediaSetupTarget,
+  isSafeHttpsUrl,
+  parseConnectionProfileImport,
+  type MediaServerProvider,
+} from '../../utils/connectionProfileHelper';
 
 interface DatabaseControlPanelProps {
   currentUser: PlatformUser | null;
@@ -163,13 +177,49 @@ export const DatabaseControlPanel: React.FC<DatabaseControlPanelProps> = ({
     user: '',
     password: '',
     sslMode: 'disable',
+    sslCa: '',
+    clearSslCa: false,
   });
+  const [sqlCaInfo, setSqlCaInfo] = useState<{
+    hasSslCa: boolean;
+    sslCaSubject: string;
+    sslCaValidTo: string;
+    sslCaFingerprint: string;
+    sslCaExpired: boolean;
+  } | null>(null);
   const [testingSql, setTestingSql] = useState(false);
   const [savingSql, setSavingSql] = useState(false);
   const [sqlTestRes, setSqlTestRes] = useState<{ ok: boolean; message?: string; pingMs?: number } | null>(null);
 
   const [backupPath, setBackupPath] = useState('');
   const [savingBackupPath, setSavingBackupPath] = useState(false);
+
+  const [mediaForm, setMediaForm] = useState<{
+    provider: MediaServerProvider;
+    publicBaseUrl: string;
+    endpoint: string;
+    bucket: string;
+    region: string;
+    accessKeyId: string;
+    secretKey: string;
+    clearSecretKey: boolean;
+  }>({
+    provider: 'local',
+    publicBaseUrl: '',
+    endpoint: '',
+    bucket: '',
+    region: '',
+    accessKeyId: '',
+    secretKey: '',
+    clearSecretKey: false,
+  });
+  const [mediaMeta, setMediaMeta] = useState<{
+    hasSecretKey: boolean;
+    updatedAt: string;
+    updatedBy: string;
+    configured: boolean;
+  } | null>(null);
+  const [savingMedia, setSavingMedia] = useState(false);
 
   const getAuthHeaders = (): Record<string, string> => getAuthBearerHeaders();
 
@@ -186,7 +236,40 @@ export const DatabaseControlPanel: React.FC<DatabaseControlPanelProps> = ({
             database: d.config.database || '',
             user: d.config.user || '',
             sslMode: d.config.sslMode || 'disable',
+            sslCa: d.config.sslCa || '',
+            clearSslCa: false,
           }));
+          setSqlCaInfo({
+            hasSslCa: Boolean(d.config.hasSslCa),
+            sslCaSubject: d.config.sslCaSubject || '',
+            sslCaValidTo: d.config.sslCaValidTo || '',
+            sslCaFingerprint: d.config.sslCaFingerprint || '',
+            sslCaExpired: Boolean(d.config.sslCaExpired),
+          });
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/admin/database/media-config', { headers: getAuthHeaders(), credentials: 'include' })
+      .then(res => res.json())
+      .then(d => {
+        if (d.ok && d.config) {
+          setMediaForm({
+            provider: d.config.provider || 'local',
+            publicBaseUrl: d.config.publicBaseUrl || '',
+            endpoint: d.config.endpoint || '',
+            bucket: d.config.bucket || '',
+            region: d.config.region || '',
+            accessKeyId: d.config.accessKeyId || '',
+            secretKey: '',
+            clearSecretKey: false,
+          });
+          setMediaMeta({
+            hasSecretKey: Boolean(d.config.hasSecretKey),
+            updatedAt: d.config.updatedAt || '',
+            updatedBy: d.config.updatedBy || '',
+            configured: Boolean(d.config.configured),
+          });
         }
       })
       .catch(() => {});
@@ -266,12 +349,182 @@ export const DatabaseControlPanel: React.FC<DatabaseControlPanelProps> = ({
       if (!res.ok) {
         throw new Error(data.error || 'تعذر حفظ إعدادات قاعدة البيانات الخارجية.');
       }
+      if (data.config) {
+        setSqlCaInfo({
+          hasSslCa: Boolean(data.config.hasSslCa),
+          sslCaSubject: data.config.sslCaSubject || '',
+          sslCaValidTo: data.config.sslCaValidTo || '',
+          sslCaFingerprint: data.config.sslCaFingerprint || '',
+          sslCaExpired: Boolean(data.config.sslCaExpired),
+        });
+        setSqlForm(prev => ({
+          ...prev,
+          sslCa: data.config.sslCa || '',
+          clearSslCa: false,
+        }));
+      }
       setFeedback({ type: 'success', message: data.message || 'تم حفظ وتطبيق إعدادات قاعدة البيانات بنجاح.' });
       await fetchStatusAndSnapshots();
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message });
     } finally {
       setSavingSql(false);
+    }
+  };
+
+  const handleExportConnectionProfile = () => {
+    try {
+      const bundle = buildConnectionProfileExport({
+        sql: {
+          driver: sqlForm.driver,
+          host: sqlForm.host,
+          port: sqlForm.port,
+          database: sqlForm.database,
+          user: sqlForm.user,
+          sslMode: sqlForm.sslMode,
+          sslCa: sqlForm.sslCa,
+        },
+        media: {
+          provider: mediaForm.provider,
+          publicBaseUrl: mediaForm.publicBaseUrl,
+          endpoint: mediaForm.endpoint,
+          bucket: mediaForm.bucket,
+          region: mediaForm.region,
+          accessKeyId: mediaForm.accessKeyId,
+        },
+      });
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'kanz-connection-profile.json';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setFeedback({
+        type: 'success',
+        message: 'تم تصدير ملف إعدادات الاتصال (بدون كلمات المرور أو المفاتيح السرية حفاظاً على الأمان).',
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'تعذر تصدير ملف الإعدادات.' });
+    }
+  };
+
+  const handleImportConnectionProfile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 200_000) {
+      setFeedback({ type: 'error', message: 'حجم ملف الإعدادات أكبر من الحد المسموح (200 كيلوبايت).' });
+      return;
+    }
+    try {
+      const text = await file.text();
+      const parsed = parseConnectionProfileImport(text);
+      if (parsed.ok === false) {
+        setFeedback({ type: 'error', message: parsed.error });
+        return;
+      }
+      const { sql, media } = parsed.profile;
+      setSqlForm(prev => ({
+        ...prev,
+        driver: sql.driver,
+        host: sql.host,
+        port: sql.port,
+        database: sql.database,
+        user: sql.user,
+        sslMode: sql.sslMode,
+        sslCa: sql.sslCa,
+        clearSslCa: false,
+      }));
+      setMediaForm(prev => ({
+        ...prev,
+        provider: media.provider,
+        publicBaseUrl: media.publicBaseUrl,
+        endpoint: media.endpoint,
+        bucket: media.bucket,
+        region: media.region,
+        accessKeyId: media.accessKeyId,
+        clearSecretKey: false,
+      }));
+      setSqlTestRes(null);
+      setFeedback({
+        type: 'success',
+        message: 'تم استيراد بيانات الاتصال وسيرفر الوسائط في الحقول. أدخل كلمة المرور أو المفتاح السري عند الحاجة ثم اضغط حفظ.',
+      });
+    } catch {
+      setFeedback({ type: 'error', message: 'تعذر قراءة ملف JSON المحدد.' });
+    }
+  };
+
+  const handleSaveMediaConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingMedia(true);
+    setFeedback(null);
+    try {
+      if (!isSafeHttpsUrl(mediaForm.publicBaseUrl)) {
+        throw new Error('رابط العرض العام للصور والفيديوهات يجب أن يبدأ بـ https://');
+      }
+      if (!isSafeHttpsUrl(mediaForm.endpoint)) {
+        throw new Error('رابط نقطة الاتصال (Endpoint) يجب أن يبدأ بـ https://');
+      }
+      const res = await fetch('/api/admin/database/media-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        credentials: 'include',
+        body: JSON.stringify(mediaForm),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'تعذر حفظ إعدادات سيرفر الصور والفيديوهات.');
+      }
+      if (data.config) {
+        setMediaForm({
+          provider: data.config.provider || 'local',
+          publicBaseUrl: data.config.publicBaseUrl || '',
+          endpoint: data.config.endpoint || '',
+          bucket: data.config.bucket || '',
+          region: data.config.region || '',
+          accessKeyId: data.config.accessKeyId || '',
+          secretKey: '',
+          clearSecretKey: false,
+        });
+        setMediaMeta({
+          hasSecretKey: Boolean(data.config.hasSecretKey),
+          updatedAt: data.config.updatedAt || '',
+          updatedBy: data.config.updatedBy || '',
+          configured: Boolean(data.config.configured),
+        });
+      }
+      setFeedback({ type: 'success', message: data.message || 'تم حفظ إعدادات سيرفر الصور والفيديوهات بنجاح.' });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setSavingMedia(false);
+    }
+  };
+
+  const handleUploadSslCertFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const normalized = normalizePemCertificate(text);
+      if (!normalized) {
+        setFeedback({ type: 'error', message: 'الملف المختار لا يحتوي على شهادة PEM صالحة.' });
+        return;
+      }
+      setSqlForm(prev => ({
+        ...prev,
+        sslCa: normalized,
+        sslMode: prev.sslMode === 'disable' ? 'verify-ca' : prev.sslMode,
+        clearSslCa: false,
+      }));
+      setFeedback({ type: 'success', message: 'تم تحميل شهادة الاتصال. اضغط حفظ وتفعيل لاعتمادها.' });
+    } catch {
+      setFeedback({ type: 'error', message: 'تعذر قراءة ملف الشهادة المختار.' });
     }
   };
 
@@ -308,8 +561,9 @@ export const DatabaseControlPanel: React.FC<DatabaseControlPanelProps> = ({
     setFeedback(null);
     const start = performance.now();
     try {
-      const { testFirestoreConnection } = await import('../../firebase');
-      const firestoreOk = await testFirestoreConnection();
+      const { testFirestoreConnection, isFirebaseConfigured, firebaseConfigError } =
+        await import('../../firebase');
+      const firestoreOk = isFirebaseConfigured ? await testFirestoreConnection() : false;
       const headers = getAuthHeaders();
       const res = await fetch('/api/admin/database/status', { headers, credentials: 'include' });
       const end = performance.now();
@@ -321,10 +575,12 @@ export const DatabaseControlPanel: React.FC<DatabaseControlPanelProps> = ({
         setStatus(data);
       }
       setFeedback({
-        type: 'success',
-        message: `تم فحص الاتصال بنجاح. زمن الاستجابة: ${pingMs} مللي ثانية · فايربيس: ${
-          firestoreOk ? 'متصل بنجاح' : 'جاهز ومتصل بالمشروع'
-        }`,
+        type: isFirebaseConfigured ? 'success' : 'error',
+        message: isFirebaseConfigured
+          ? `تم فحص الاتصال بنجاح. زمن الاستجابة: ${pingMs} مللي ثانية · فايربيس: ${
+              firestoreOk ? 'متصل بنجاح' : 'تعذر الوصول مؤقتاً إلى Firestore'
+            }`
+          : `فحص الخادم نجح (${pingMs} مللي ثانية)، لكن فايربيس غير مهيأ: ${firebaseConfigError}`,
       });
     } catch (err) {
       setFeedback({
@@ -1097,7 +1353,7 @@ export const DatabaseControlPanel: React.FC<DatabaseControlPanelProps> = ({
 
       {/* Advanced External SQL Server Connection & Migration Panel */}
       <div hidden={activeTab !== 'connection'} className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-6 space-y-4 shadow-xs">
-        <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-3">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
               <Server className="w-5 h-5" />
@@ -1110,6 +1366,45 @@ export const DatabaseControlPanel: React.FC<DatabaseControlPanelProps> = ({
                 ربط التطبيق بأي سيرفر SQL خارجي مستقبلاً (PostgreSQL, MySQL, SQL Server) مع اختبار الاتصال الحي
               </p>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(() => {
+              const dbSetupTarget = getDatabaseSetupTarget(sqlForm.driver);
+              return (
+                <a
+                  href={dbSetupTarget.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-blue-50 border border-blue-200 hover:bg-blue-100 text-blue-800 text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{dbSetupTarget.label}</span>
+                </a>
+              );
+            })()}
+            <button
+              type="button"
+              onClick={handleExportConnectionProfile}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#FAF9F6] border border-[#D1CEC5] hover:border-[#0E7C5B] text-[#121619] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              title="تصدير إعدادات الاتصال بصيغة JSON بدون كلمات المرور"
+            >
+              <Download className="w-3.5 h-3.5 text-[#0E7C5B]" />
+              <span>تصدير الإعدادات (JSON)</span>
+            </button>
+            <label
+              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#FAF9F6] border border-[#D1CEC5] hover:border-[#0E7C5B] text-[#121619] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              title="استيراد إعدادات الاتصال من ملف JSON"
+            >
+              <UploadCloud className="w-3.5 h-3.5 text-blue-600" />
+              <span>استيراد الإعدادات (JSON)</span>
+              <input
+                type="file"
+                accept=".json,application/json"
+                onChange={handleImportConnectionProfile}
+                className="hidden"
+              />
+            </label>
           </div>
         </div>
 
@@ -1192,9 +1487,93 @@ export const DatabaseControlPanel: React.FC<DatabaseControlPanelProps> = ({
                 className="w-full px-3.5 py-2.5 text-xs bg-[#FAF9F6] border border-[#D1CEC5] rounded-xl focus:border-[#0E7C5B] focus:outline-hidden"
               >
                 <option value="disable">غير مفعل (Disable SSL)</option>
-                <option value="require">مطلوب (Require SSL)</option>
+                <option value="require">تشفير مطلوب (Require SSL)</option>
+                <option value="verify-ca">التحقق عبر شهادة الاتصال (Verify CA)</option>
+                <option value="verify-full">تحقق كامل من الشهادة والنطاق (Verify Full)</option>
               </select>
             </div>
+          </div>
+
+          {/* Connection CA Certificate (شهادة الاتصال PEM) */}
+          <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#E2DFD7] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <label className="text-xs font-bold text-[#121619] block">
+                  شهادة الاتصال (SSL Root / Project CA Certificate)
+                </label>
+                <p className="text-[11px] text-[#6B7280]">
+                  مطلوبة عند الربط الخارجي عبر SSL لخوادم Cloud SQL أو PostgreSQL السحابية بصيغة PEM.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="min-h-[34px] px-3 py-1.5 rounded-lg bg-white border border-[#D1CEC5] hover:border-[#0E7C5B] text-[#121619] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                  <UploadCloud className="w-3.5 h-3.5 text-[#0E7C5B]" />
+                  <span>رفع ملف PEM / CRT</span>
+                  <input
+                    type="file"
+                    accept=".pem,.crt,.cer,.txt"
+                    onChange={handleUploadSslCertFile}
+                    className="hidden"
+                  />
+                </label>
+                {(sqlForm.sslCa || sqlCaInfo?.hasSslCa) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSqlForm(prev => ({
+                        ...prev,
+                        sslCa: '',
+                        clearSslCa: true,
+                      }))
+                    }
+                    className="min-h-[34px] px-3 py-1.5 rounded-lg bg-white border border-red-200 hover:bg-red-50 text-red-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>إزالة الشهادة</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {sqlCaInfo?.hasSslCa && !sqlForm.clearSslCa && (
+              <div className={`p-2.5 rounded-lg border text-[11px] flex flex-wrap items-center justify-between gap-2 ${sqlCaInfo.sslCaExpired ? 'bg-red-50 border-red-200 text-red-800' : 'bg-emerald-50 border-emerald-200 text-emerald-900'}`}>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <FileCheck2 className="w-4 h-4 shrink-0 text-[#0E7C5B]" />
+                  <span className="font-bold truncate">
+                    شهادة محفوظة: {sqlCaInfo.sslCaSubject || 'Project CA'}
+                  </span>
+                </div>
+                <span className="font-mono-num text-[10px] text-[#4B5563]">
+                  صالحة حتى: {sqlCaInfo.sslCaValidTo}
+                </span>
+              </div>
+            )}
+
+            <textarea
+              rows={3}
+              dir="ltr"
+              value={sqlForm.sslCa}
+              onChange={e =>
+                setSqlForm(prev => ({
+                  ...prev,
+                  sslCa: e.target.value,
+                  clearSslCa: false,
+                }))
+              }
+              onBlur={() => {
+                const normalized = normalizePemCertificate(sqlForm.sslCa);
+                if (normalized && normalized !== sqlForm.sslCa) {
+                  setSqlForm(prev => ({ ...prev, sslCa: normalized }));
+                }
+              }}
+              placeholder="-----BEGIN CERTIFICATE----- ... -----END CERTIFICATE-----"
+              className="w-full px-3 py-2 text-[11px] leading-relaxed bg-white border border-[#D1CEC5] rounded-xl focus:border-[#0E7C5B] focus:outline-hidden font-mono-num"
+            />
+            {sqlForm.sslCa.trim().length > 0 && !hasValidPemEnvelope(sqlForm.sslCa) && (
+              <p className="text-[11px] font-bold text-red-600">
+                تأكد من لصق الشهادة كاملة بين علامتي BEGIN CERTIFICATE و END CERTIFICATE.
+              </p>
+            )}
           </div>
 
           {sqlTestRes && (
@@ -1222,6 +1601,190 @@ export const DatabaseControlPanel: React.FC<DatabaseControlPanelProps> = ({
             >
               <Server className="w-4 h-4" />
               <span>{savingSql ? 'جاري الحفظ والتطبيق...' : 'حفظ وتفعيل إعدادات الربط'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* External Images & Videos (Media / CDN) Server Connection Card */}
+      <div hidden={activeTab !== 'connection'} className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-6 space-y-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD7] pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-[#0E7C5B] flex items-center justify-center shrink-0">
+              <ImageIcon className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-sm sm:text-base text-[#121619]">
+                ربط سيرفر الصور والفيديوهات (External Media / CDN Server)
+              </h3>
+              <p className="text-xs text-[#6B7280]">
+                فصل صور المنتجات والفيديوهات عن قاعدة البيانات عبر خدمة تخزين سحابي سريعة (Cloudflare R2 أو Oracle Object Storage أو S3/CDN)
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(() => {
+              const mediaSetupTarget = getMediaSetupTarget(mediaForm.provider, mediaForm.publicBaseUrl);
+              return (
+                <a
+                  href={mediaSetupTarget.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-[#0E7C5B] text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{mediaSetupTarget.label}</span>
+                </a>
+              );
+            })()}
+            {mediaMeta?.configured && (
+              <span className="text-[11px] font-bold text-[#0E7C5B] bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg inline-flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>سيرفر وسائط مربوط</span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        <form onSubmit={handleSaveMediaConfig} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-[#121619] block">مزود تخزين الصور والفيديوهات:</label>
+              <select
+                value={mediaForm.provider}
+                onChange={e => setMediaForm({ ...mediaForm, provider: e.target.value as MediaServerProvider })}
+                className="w-full px-3.5 py-2.5 text-xs bg-[#FAF9F6] border border-[#D1CEC5] rounded-xl focus:border-[#0E7C5B] focus:outline-hidden"
+              >
+                <option value="local">تخزين السيرفر المحلي (Local)</option>
+                <option value="cloudflare_r2">Cloudflare R2 (موصى به)</option>
+                <option value="oracle_object_storage">Oracle Cloud Object Storage</option>
+                <option value="s3_compatible">S3-Compatible (MinIO / Wasabi / Backblaze)</option>
+                <option value="custom_cdn">خادم صور وفيديوهات مخصص (Custom CDN)</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5 sm:col-span-2 lg:col-span-2">
+              <label className="text-xs font-bold text-[#121619] block">رابط العرض العام (Public Base URL):</label>
+              <input
+                type="url"
+                dir="ltr"
+                value={mediaForm.publicBaseUrl}
+                onChange={e => setMediaForm({ ...mediaForm, publicBaseUrl: e.target.value })}
+                placeholder="https://media.kanz-yemen.com"
+                className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#D1CEC5] rounded-xl focus:border-[#0E7C5B] focus:outline-hidden font-mono-num"
+              />
+              {mediaForm.publicBaseUrl.trim() && !isSafeHttpsUrl(mediaForm.publicBaseUrl) && (
+                <p className="text-[11px] font-bold text-red-600">
+                  يجب أن يبدأ الرابط بـ https:// بدون بيانات دخول.
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5 sm:col-span-2 lg:col-span-2">
+              <label className="text-xs font-bold text-[#121619] block">رابط نقطة الاتصال (S3 / Upload Endpoint):</label>
+              <input
+                type="url"
+                dir="ltr"
+                value={mediaForm.endpoint}
+                onChange={e => setMediaForm({ ...mediaForm, endpoint: e.target.value })}
+                placeholder="https://<account-id>.r2.cloudflarestorage.com"
+                className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#D1CEC5] rounded-xl focus:border-[#0E7C5B] focus:outline-hidden font-mono-num"
+              />
+              {mediaForm.endpoint.trim() && !isSafeHttpsUrl(mediaForm.endpoint) && (
+                <p className="text-[11px] font-bold text-red-600">
+                  يجب أن يبدأ الرابط بـ https:// بدون بيانات دخول.
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-[#121619] block">اسم الحاوية (Bucket):</label>
+              <input
+                type="text"
+                dir="ltr"
+                value={mediaForm.bucket}
+                onChange={e => setMediaForm({ ...mediaForm, bucket: e.target.value })}
+                placeholder="kanz-media"
+                className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#D1CEC5] rounded-xl focus:border-[#0E7C5B] focus:outline-hidden font-mono-num"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-[#121619] block">المنطقة (Region):</label>
+              <input
+                type="text"
+                dir="ltr"
+                value={mediaForm.region}
+                onChange={e => setMediaForm({ ...mediaForm, region: e.target.value })}
+                placeholder="auto أو me-jeddah-1"
+                className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#D1CEC5] rounded-xl focus:border-[#0E7C5B] focus:outline-hidden font-mono-num"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-[#121619] block">مفتاح الوصول (Access Key ID):</label>
+              <input
+                type="text"
+                dir="ltr"
+                value={mediaForm.accessKeyId}
+                onChange={e => setMediaForm({ ...mediaForm, accessKeyId: e.target.value })}
+                placeholder="Access Key ID"
+                className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#D1CEC5] rounded-xl focus:border-[#0E7C5B] focus:outline-hidden font-mono-num"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-[#121619] block">المفتاح السري (Secret Key):</label>
+                {mediaMeta?.hasSecretKey && !mediaForm.clearSecretKey && (
+                  <button
+                    type="button"
+                    onClick={() => setMediaForm(prev => ({ ...prev, secretKey: '', clearSecretKey: true }))}
+                    className="text-[11px] font-bold text-red-600 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>إزالة</span>
+                  </button>
+                )}
+              </div>
+              <input
+                type="password"
+                dir="ltr"
+                value={mediaForm.secretKey}
+                onChange={e => setMediaForm(prev => ({ ...prev, secretKey: e.target.value, clearSecretKey: false }))}
+                placeholder={mediaMeta?.hasSecretKey && !mediaForm.clearSecretKey ? 'محفوظ — اتركه فارغاً لعدم التغيير' : 'أدخل Secret Key'}
+                className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#D1CEC5] rounded-xl focus:border-[#0E7C5B] focus:outline-hidden font-mono-num"
+              />
+              {mediaMeta?.hasSecretKey && !mediaForm.clearSecretKey && (
+                <p className="text-[11px] text-[#0E7C5B] font-medium">
+                  يوجد مفتاح سري محفوظ بأمان على السيرفر ولا يُصدَّر مع ملف JSON.
+                </p>
+              )}
+              {mediaForm.clearSecretKey && (
+                <p className="text-[11px] text-amber-700 font-medium">
+                  سيتم حذف المفتاح السري المحفوظ عند الضغط على حفظ.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <p className="text-[11px] text-[#6B7280] leading-relaxed bg-[#FAF9F6] border border-[#E2DFD7] rounded-xl p-3">
+            ملاحظة: يتم حفظ المفتاح السري على السيرفر فقط ولا يظهر أو يُصدَّر داخل ملفات JSON. يُنصح باستخدام Cloudflare R2 أو Oracle Object Storage بدلاً من روابط MediaFire المباشرة لضمان سرعة عرض الصور وتشغيل الفيديوهات داخل المتجر.
+          </p>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E2DFD7]">
+            <span className="text-[11px] text-[#6B7280]">
+              {mediaMeta?.updatedAt
+                ? `آخر تحديث: ${new Date(mediaMeta.updatedAt).toLocaleString('ar-YE')}${mediaMeta.updatedBy ? ` (${mediaMeta.updatedBy})` : ''}`
+                : 'لم يتم حفظ إعدادات سيرفر وسائط خارجي بعد'}
+            </span>
+            <button
+              type="submit"
+              disabled={savingMedia}
+              className="min-h-[40px] px-5 py-2 rounded-xl bg-[#0E7C5B] text-white hover:bg-[#0B6449] text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shadow-xs"
+            >
+              <HardDrive className="w-4 h-4" />
+              <span>{savingMedia ? 'جاري الحفظ...' : 'حفظ إعدادات سيرفر الوسائط'}</span>
             </button>
           </div>
         </form>

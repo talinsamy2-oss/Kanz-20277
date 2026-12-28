@@ -14,7 +14,7 @@ import type {
   PlatformUser,
   YemenGovernorate,
 } from '../types/platform';
-import { ORDER_STATUS_LABELS } from '../utils/commissionEngine';
+import { getOrderStatusLabel } from '../utils/commissionEngine';
 import type { StoreSortMode } from '../utils/craftEngine';
 
 interface StorefrontHiddenOptionsDrawerProps {
@@ -388,7 +388,7 @@ export const StorefrontHiddenOptionsDrawer: React.FC<
                           {ord.trackingCode}
                         </span>
                         <span className="text-[#4B5563]">
-                          {ORDER_STATUS_LABELS[ord.status]}
+                          {getOrderStatusLabel(ord)}
                         </span>
                       </button>
                     ))}

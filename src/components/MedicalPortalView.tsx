@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
 import {
   BadgeCheck,
   Briefcase,
@@ -885,6 +886,7 @@ export const MedicalPortalView: React.FC<MedicalPortalViewProps> = ({
 
   return (
     <div dir="rtl" className="max-w-[1320px] mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
+      <CharacterDialogueBanner section="medical" />
       {/* Header Banner */}
       <div className="bg-[#0F1419] text-white rounded-3xl p-5 sm:p-6 border border-white/10 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">

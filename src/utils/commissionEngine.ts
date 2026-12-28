@@ -4,6 +4,7 @@ import type {
   EscrowStage,
   OrderFinancials,
   OrderStatus,
+  PlatformOrder,
   WalletProvider,
 } from '../types/platform';
 
@@ -29,6 +30,47 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   delivered: 'تم التسليم والتسوية',
   cancelled: 'ملغي',
 };
+
+export const PICKUP_ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
+  pending_review: 'قيد المراجعة والضمان',
+  merchant_confirmed: 'قيد التجهيز للاستلام من المتجر',
+  awaiting_driver: 'جاهز للاستلام من المتجر',
+  driver_assigned: 'جاهز للاستلام من المتجر',
+  picked_up: 'تم التسليم في المتجر',
+  in_transit: 'جاهز للاستلام من المتجر',
+  delivered: 'تم الاستلام من المتجر والتسوية',
+  cancelled: 'ملغي',
+};
+
+export function isStorePickupOrder(
+  order?: Pick<PlatformOrder, 'fulfillmentMode' | 'dropoffAddress'> | null
+): boolean {
+  if (!order) return false;
+  if (order.fulfillmentMode === 'pickup') return true;
+  const addr = (order.dropoffAddress || '').trim();
+  return addr.startsWith('استلام مباشر من مقر المتجر');
+}
+
+export function getOrderStatusLabel(
+  orderOrStatus:
+    | OrderStatus
+    | Pick<PlatformOrder, 'status' | 'fulfillmentMode' | 'dropoffAddress'>,
+  fulfillmentMode?: 'delivery' | 'pickup'
+): string {
+  const status =
+    typeof orderOrStatus === 'string' ? orderOrStatus : orderOrStatus.status;
+  const isPickup =
+    fulfillmentMode === 'pickup' ||
+    (typeof orderOrStatus !== 'string' && isStorePickupOrder(orderOrStatus));
+  if (isPickup) {
+    return (
+      PICKUP_ORDER_STATUS_LABELS[status] ||
+      ORDER_STATUS_LABELS[status] ||
+      status
+    );
+  }
+  return ORDER_STATUS_LABELS[status] || status;
+}
 
 export const ESCROW_STAGE_LABELS: Record<EscrowStage, string> = {
   awaiting_payment_verification: 'بانتظار مطابقة حوالة العميل في الضمان',
@@ -194,10 +236,25 @@ const VALID_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   cancelled: [],
 };
 
+const PICKUP_VALID_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  pending_review: ['merchant_confirmed', 'awaiting_driver', 'cancelled'],
+  merchant_confirmed: ['awaiting_driver', 'delivered', 'cancelled'],
+  awaiting_driver: ['delivered', 'cancelled'],
+  driver_assigned: ['delivered', 'cancelled'],
+  picked_up: ['delivered'],
+  in_transit: ['delivered'],
+  delivered: [],
+  cancelled: [],
+};
+
 export function canTransitionOrderStatus(
   from: OrderStatus,
-  to: OrderStatus
+  to: OrderStatus,
+  fulfillmentMode: 'delivery' | 'pickup' = 'delivery'
 ): boolean {
+  if (fulfillmentMode === 'pickup') {
+    return PICKUP_VALID_TRANSITIONS[from]?.includes(to) ?? false;
+  }
   return VALID_TRANSITIONS[from]?.includes(to) ?? false;
 }
 

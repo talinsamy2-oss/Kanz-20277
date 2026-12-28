@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Building2,
@@ -33,6 +33,8 @@ import {
   formatRealEstateSpecsSummary,
   isRealEstateAdExpired,
 } from '../../utils/realEstateEngine';
+import { SimilarOffersSection } from '../ui/SimilarOffersSection';
+import { rankSimilarOffers } from '../../utils/similarOffers';
 import {
   CURRENCY_META,
   SUPPORTED_CURRENCY_CODES,
@@ -152,7 +154,27 @@ export const GuestRealEstateSection: React.FC<GuestRealEstateSectionProps> = ({
   }, [adminViewMode]);
   const [displayCurrency, setDisplayCurrency] = useState<SupportedCurrencyCode>('YER');
   const [selectedAd, setSelectedAd] = useState<RealEstateAd | null>(null);
+  const detailScrollRef = useRef<HTMLDivElement>(null);
   const [nearbyBusy, setNearbyBusy] = useState(false);
+
+  const similarAds = useMemo(() => {
+    if (!selectedAd) return [];
+    const activePool = ads.filter((a) => !isRealEstateAdExpired(a));
+    return rankSimilarOffers({
+      currentId: selectedAd.id,
+      items: activePool,
+      getId: (a) => a.id,
+      getTitle: (a) => a.title,
+      getCategory: (a) => a.category,
+      getGovernorate: (a) => a.governorate,
+      getPrice: (a) => a.price,
+      currentCategory: selectedAd.category,
+      currentGovernorate: selectedAd.governorate,
+      currentTitle: selectedAd.title,
+      currentPrice: selectedAd.price,
+      limit: 9,
+    });
+  }, [selectedAd, ads]);
 
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
     if (typeof window === 'undefined') return [];
@@ -817,7 +839,7 @@ export const GuestRealEstateSection: React.FC<GuestRealEstateSectionProps> = ({
               </div>
             </div>
 
-            <div className="overflow-y-auto p-5 space-y-4">
+            <div ref={detailScrollRef} className="overflow-y-auto p-5 space-y-4">
               <div className="aspect-[16/10] rounded-2xl overflow-hidden bg-[#121619]">
                 <GuestPropertyThumb
                   src={selectedAd.images?.[0]}
@@ -916,6 +938,34 @@ export const GuestRealEstateSection: React.FC<GuestRealEstateSectionProps> = ({
                   <span>طلب ناقل لنقل العفش</span>
                 </button>
               </div>
+
+              <SimilarOffersSection
+                scope="real_estate"
+                heading="عقارات مشابهة"
+                categoryKey={selectedAd.category}
+                categoryLabel={REAL_ESTATE_CATEGORY_LABELS[selectedAd.category]}
+                governorate={selectedAd.governorate}
+                items={similarAds.map((item) => ({
+                  id: item.id,
+                  title: item.title,
+                  image: item.images?.[0],
+                  category: item.category,
+                  governorate: item.governorate,
+                  price: item.price,
+                }))}
+                onSelectItem={(id) => {
+                  const next = ads.find((a) => a.id === id);
+                  if (next) {
+                    setSelectedAd(next);
+                    detailScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                }}
+                onHashtagClick={() => {
+                  setCategoryFilter(selectedAd.category);
+                  setGovFilter(selectedAd.governorate);
+                  setSelectedAd(null);
+                }}
+              />
             </div>
           </div>
         </div>

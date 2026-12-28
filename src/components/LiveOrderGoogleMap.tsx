@@ -15,6 +15,7 @@ import { MapPin, Navigation } from 'lucide-react';
 import type { PlatformOrder } from '../types/platform';
 import { getInterpolatedDriverPosition } from '../utils/accountingEngine';
 import { isValidGeoCoordinate } from '../utils/authPersistence';
+import { isStorePickupOrder } from '../utils/commissionEngine';
 
 interface LiveOrderGoogleMapProps {
   order: PlatformOrder;
@@ -170,7 +171,7 @@ const MapCanvasContent: React.FC<{
           />
         </AdvancedMarker>
 
-        {infoOpen && driverMarker && (
+        {infoOpen && driverMarker && !isStorePickupOrder(order) && (
           <InfoWindow
             anchor={driverMarker}
             onCloseClick={() => setInfoOpen(false)}
@@ -240,11 +241,15 @@ export const LiveOrderGoogleMap: React.FC<LiveOrderGoogleMapProps> = ({
           </div>
 
           <div className="space-y-0.5 text-left">
-            <div className="text-[11px] text-[#6B7280]">وجهة التسليم</div>
-            <div className="text-sm font-bold text-[#121619]">
-              {order.dropoffDistrict}
+            <div className="text-[11px] text-[#6B7280]">
+              {isStorePickupOrder(order) ? 'طريقة التسليم' : 'وجهة التسليم'}
             </div>
-            <div>{order.dropoffGovernorate}</div>
+            <div className="text-sm font-bold text-[#121619]">
+              {isStorePickupOrder(order) ? 'مباشر من مقر المتجر' : order.dropoffDistrict}
+            </div>
+            <div>
+              {isStorePickupOrder(order) ? 'بدون توصيل / بدون سائق' : order.dropoffGovernorate}
+            </div>
           </div>
         </div>
 
@@ -261,13 +266,21 @@ export const LiveOrderGoogleMap: React.FC<LiveOrderGoogleMapProps> = ({
           <span className="inline-flex items-center gap-1.5">
             <MapPin className="w-4 h-4 text-[#0E7C5B]" />
             <span>
-              {order.status === 'delivered'
-                ? 'تم الوصول إلى وجهة التسليم'
-                : order.status === 'cancelled'
-                  ? 'تم إيقاف مسار التوصيل'
-                  : hasLiveGps
-                    ? 'جاري تتبع موقع الكابتن على المسار'
-                    : `التقدم التقديري للمسار ${progressPct}%`}
+              {isStorePickupOrder(order)
+                ? order.status === 'delivered'
+                  ? 'تم استلام الطلب من مقر المتجر بنجاح'
+                  : order.status === 'cancelled'
+                    ? 'تم إلغاء الطلب'
+                    : order.status === 'awaiting_driver'
+                      ? 'الطلب جاهز للاستلام من مقر المتجر'
+                      : 'جاري تجهيز الطلب في مقر المتجر للاستلام المباشر'
+                : order.status === 'delivered'
+                  ? 'تم الوصول إلى وجهة التسليم'
+                  : order.status === 'cancelled'
+                    ? 'تم إيقاف مسار التوصيل'
+                    : hasLiveGps
+                      ? 'جاري تتبع موقع الكابتن على المسار'
+                      : `التقدم التقديري للمسار ${progressPct}%`}
             </span>
           </span>
         </div>

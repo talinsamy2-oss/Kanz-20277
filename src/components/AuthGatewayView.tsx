@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
+import { FloatingVoiceCharacter } from './common/FloatingVoiceCharacter';
 import {
   CheckCircle2,
   Eye,
@@ -726,8 +728,14 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
         }
         recaptchaVerifierRef.current = null;
       }
-      const [{ RecaptchaVerifier, signInWithPhoneNumber }, { auth }] =
+      const [{ RecaptchaVerifier, signInWithPhoneNumber }, { auth, isFirebaseConfigured }] =
         await Promise.all([import('firebase/auth'), import('../firebase')]);
+      if (!isFirebaseConfigured || !auth) {
+        setErrorMsg(
+          'مفتاح Firebase غير مهيأ حالياً لرسائل SMS. يمكنك إتمام التحقق مجاناً عبر واتساب أو تيليجرام.'
+        );
+        return;
+      }
       const verifier = new RecaptchaVerifier(auth, 'kanz-recaptcha-box', {
         size: 'invisible',
       });
@@ -748,10 +756,11 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
       if (
         code.includes('operation-not-allowed') ||
         code.includes('billing-not-enabled') ||
-        code.includes('unauthorized-domain')
+        code.includes('unauthorized-domain') ||
+        code.includes('invalid-api-key')
       ) {
         setErrorMsg(
-          'خدمة رسائل SMS المجانية عبر Firebase غير مفعلة لهذا النطاق في لوحة Firebase بعد. استخدم التحقق عبر واتساب أعلاه.'
+          'خدمة رسائل SMS عبر Firebase غير مهيأة بالكامل (مفتاح API أو النطاق). استخدم التحقق عبر واتساب أو تيليجرام.'
         );
       } else {
         setErrorMsg(
@@ -791,7 +800,9 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
       });
       const data = await res.json();
       const { auth } = await import('../firebase');
-      await auth.signOut().catch(() => undefined);
+      if (auth) {
+        await auth.signOut().catch(() => undefined);
+      }
       if (!res.ok) {
         setErrorMsg(data.error || 'تعذر التحقق من رمز الهاتف.');
         return;
@@ -1162,6 +1173,14 @@ export const AuthGatewayView: React.FC<AuthGatewayViewProps> = ({
               <ApkDownloadButton variant="dark" apkUrl={config.apkDownloadUrl} />
             </div>
           </header>
+          <div className="max-w-[1100px] w-full mx-auto px-4 sm:px-6 pt-4">
+            <CharacterDialogueBanner
+              section="auth"
+              variant="dark"
+              enableLocalFallbackReplies
+            />
+          </div>
+          <FloatingVoiceCharacter sectionOverride="auth" storageKey="kanz_floating_voice_auth_v1" />
         </>
       )}
 
