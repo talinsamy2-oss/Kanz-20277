@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,7 @@ import {
   DEFAULT_VSCODROID_REPO,
   buildVsCodroidQuickCommand,
   buildVsCodroidShellScript,
+  compareWorkspaceFileFingerprints,
   detectSensitiveSyncText,
   isSafeWorkspaceSyncPath,
   normalizeRepoInput,
@@ -19,7 +21,10 @@ import {
 } from './vscodroidSync';
 import { createPlatformApp } from '../../server/app';
 import { hashPassword } from '../../server/security';
-import { registerVsCodroidSyncRoutes } from '../../server/vscodroidSyncRoutes';
+import {
+  compareWorkspaceToGitMirror,
+  registerVsCodroidSyncRoutes,
+} from '../../server/vscodroidSyncRoutes';
 import type { PlatformUser } from '../types/platform';
 
 test('VsCodroid pure helpers: GitHub URL allowlist, branch sanitization, path confinement, and leak guard', () => {
@@ -65,6 +70,26 @@ test('VsCodroid pure helpers: GitHub URL allowlist, branch sanitization, path co
   assert.ok(detectSensitiveSyncText(['hash = "scr', 'ypt$1122$3344"'].join('')));
   assert.equal(detectSensitiveSyncText('export const title = "كنز اليمن";'), null);
 
+  assert.deepEqual(
+    compareWorkspaceFileFingerprints(
+      [
+        { filename: 'src/added.ts', blobSha: 'a' },
+        { filename: 'src/changed.ts', blobSha: 'new' },
+        { filename: 'src/same.ts', blobSha: 'same' },
+      ],
+      [
+        { filename: 'src/changed.ts', blobSha: 'old' },
+        { filename: 'src/remote-only.ts', blobSha: 'remote' },
+        { filename: 'src/same.ts', blobSha: 'same' },
+      ]
+    ),
+    [
+      { filename: 'src/added.ts', status: 'added' },
+      { filename: 'src/changed.ts', status: 'modified' },
+      { filename: 'src/remote-only.ts', status: 'remote_only' },
+    ]
+  );
+
   const cmd = buildVsCodroidQuickCommand(DEFAULT_VSCODROID_REPO, 'main');
   assert.ok(cmd.includes('https://github.com/talinsamy2-oss/Kanz-202.git'));
   assert.ok(cmd.includes('git push -u origin main'));
@@ -77,6 +102,117 @@ test('VsCodroid pure helpers: GitHub URL allowlist, branch sanitization, path co
   assert.ok(script.startsWith('#!/usr/bin/env bash'));
   assert.ok(script.includes('REMOTE_URL="https://github.com/talinsamy2-oss/Kanz-202.git"'));
   assert.ok(script.includes('https://kanz.example.com/api/vscodroid/webhook'));
+});
+
+test('workspace comparison detects added, modified, and remote-only files while excluding secrets', (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kanz-vscodroid-diff-'));
+  const remoteDir = path.join(tempRoot, 'remote');
+  const workspaceRoot = path.join(tempRoot, 'workspace');
+  fs.mkdirSync(remoteDir, { recursive: true });
+  fs.mkdirSync(workspaceRoot, { recursive: true });
+
+  const git = (args: string[]) => {
+    const result = spawnSync('git', ['-C', remoteDir, ...args], {
+      encoding: 'utf8',
+      shell: false,
+    });
+    assert.equal(result.status, 0, result.stderr || `git ${args.join(' ')} failed`);
+  };
+  const writeRemote = (relativePath: string, content: string) => {
+    const absolutePath = path.join(remoteDir, relativePath);
+    fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
+    fs.writeFileSync(absolutePath, content, 'utf8');
+  };
+
+  git(['init', '-b', 'main']);
+  git(['config', 'user.name', 'VsCodroid Test']);
+  git(['config', 'user.email', 'vscodroid-test@example.invalid']);
+  writeRemote('src/same.ts', 'export const same = true;\n');
+  writeRemote('src/changed.ts', 'export const value = "remote";\n');
+  writeRemote('src/remote-only.ts', 'export const remoteOnly = true;\n');
+  git(['add', '-A']);
+  git(['commit', '-m', 'fixture']);
+
+  const writeLocal = (relativePath: string, content: string) => {
+    const absolutePath = path.join(workspaceRoot, relativePath);
+    fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
+    fs.writeFileSync(absolutePath, content, 'utf8');
+  };
+  writeLocal('src/same.ts', 'export const same = true;\n');
+  writeLocal('src/changed.ts', 'export const value = "local";\n');
+  writeLocal('src/local-only.ts', 'export const localOnly = true;\n');
+  writeLocal('src/credential.ts', `const token = "${['gh', 'p_1234567890abcdefghijklmnop'].join('')}";\n`);
+  writeLocal('.env', 'GITHUB_TOKEN=must-not-appear\n');
+
+  try {
+    const result = compareWorkspaceToGitMirror({
+      workspaceRoot,
+      mirrorDir: remoteDir,
+      branch: 'main',
+    });
+    assert.deepEqual(result.files, [
+      { filename: 'src/changed.ts', status: 'modified' },
+      { filename: 'src/local-only.ts', status: 'added' },
+      { filename: 'src/remote-only.ts', status: 'remote_only' },
+    ]);
+    assert.equal(result.skippedFiles, 1);
+    assert.ok(!JSON.stringify(result).includes('must-not-appear'));
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('VsCodroid push preserves porcelain status columns for modified filenames', (t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kanz-vscodroid-push-'));
+  const remoteDir = path.join(tempRoot, 'remote.git');
+  const workspaceRoot = path.join(tempRoot, 'workspace');
+  const scriptPath = path.resolve(process.cwd(), 'scripts/vscode-sync.mjs');
+  const git = (cwd: string, args: string[]) => {
+    const result = spawnSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      shell: false,
+    });
+    assert.equal(result.status, 0, result.stderr || `git ${args.join(' ')} failed`);
+    return result;
+  };
+
+  try {
+    git(tempRoot, ['init', '--bare', '--initial-branch=main', remoteDir]);
+    git(tempRoot, ['clone', remoteDir, workspaceRoot]);
+    git(workspaceRoot, ['config', 'user.name', 'VsCodroid Test']);
+    git(workspaceRoot, ['config', 'user.email', 'vscodroid-test@example.invalid']);
+
+    const panelPath = path.join(workspaceRoot, 'src', 'panel.ts');
+    fs.mkdirSync(path.dirname(panelPath), { recursive: true });
+    fs.writeFileSync(panelPath, 'export const label = "old";\n', 'utf8');
+    git(workspaceRoot, ['add', 'src/panel.ts']);
+    git(workspaceRoot, ['commit', '-m', 'baseline']);
+    git(workspaceRoot, ['push', '-u', 'origin', 'main']);
+
+    fs.writeFileSync(panelPath, 'export const label = "new";\n', 'utf8');
+    const push = spawnSync(
+      process.execPath,
+      [scriptPath, 'push', '--remote', remoteDir, '--branch', 'main', '--message', 'sync test'],
+      {
+        cwd: workspaceRoot,
+        encoding: 'utf8',
+        shell: false,
+        env: { ...process.env, GITHUB_TOKEN: '', GIT_TERMINAL_PROMPT: '0' },
+      }
+    );
+    assert.equal(push.status, 0, push.stderr || push.stdout);
+
+    const remoteContent = git(tempRoot, [
+      '--git-dir',
+      remoteDir,
+      'show',
+      'main:src/panel.ts',
+    ]).stdout;
+    assert.equal(remoteContent, 'export const label = "new";\n');
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
 });
 
 test('VsCodroid routes enforce Admin RBAC, SSRF rejection, script download, and Webhook HMAC security', async (t) => {
@@ -120,6 +256,16 @@ test('VsCodroid routes enforce Admin RBAC, SSRF rejection, script download, and 
   // Unauthenticated access denied (including test endpoint)
   const unauthStatus = await fetch(`${baseUrl}/api/admin/vscodroid/status`);
   assert.equal(unauthStatus.status, 401);
+
+  const unauthDiff = await fetch(`${baseUrl}/api/admin/vscodroid/diff`, {
+    method: 'POST',
+  });
+  assert.equal(unauthDiff.status, 401);
+
+  const unauthProgress = await fetch(
+    `${baseUrl}/api/admin/vscodroid/progress/progress-test-123`
+  );
+  assert.equal(unauthProgress.status, 401);
 
   const unauthTest = await fetch(`${baseUrl}/api/admin/vscodroid/test`, {
     method: 'POST',
@@ -170,6 +316,12 @@ test('VsCodroid routes enforce Admin RBAC, SSRF rejection, script download, and 
   });
   assert.equal(bootRes.status, 200);
   const adminAuth = (await bootRes.json()) as { token: string };
+
+  const missingProgress = await fetch(
+    `${baseUrl}/api/admin/vscodroid/progress/progress-test-123`,
+    { headers: { Authorization: `Bearer ${adminAuth.token}` } }
+  );
+  assert.equal(missingProgress.status, 404);
 
   // Config and Test reject non-GitHub SSRF URLs and unsafe branch names
   const badCfg = await fetch(`${baseUrl}/api/admin/vscodroid/config`, {
