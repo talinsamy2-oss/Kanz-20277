@@ -1754,9 +1754,18 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
         pushRes.status !== 0 &&
         /fetch first|non-fast-forward|rejected/i.test(pushError)
       ) {
+        const remoteBranchRef = `refs/heads/${syncCfg.branch}`;
+        const trackingBranchRef = `refs/remotes/origin/${syncCfg.branch}`;
         const fetchRes = await runGitAsync(
-          ['-C', stageDir, 'fetch', '--depth=50', 'origin', `refs/heads/${syncCfg.branch}`],
-          { timeout: 45000, env }
+          [
+            '-C',
+            stageDir,
+            'fetch',
+            '--deepen=10',
+            'origin',
+            `+${remoteBranchRef}:${trackingBranchRef}`,
+          ],
+          { timeout: 90000, env }
         );
         if (fetchRes.status !== 0) {
           throw new Error(
