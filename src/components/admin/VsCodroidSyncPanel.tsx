@@ -110,6 +110,36 @@ interface RepoTestResult {
   error?: string;
 }
 
+interface WorkspaceDiffResponse {
+  ok: boolean;
+  repoUrl: string;
+  branch: string;
+  checkedAt: string;
+  localFileCount: number;
+  remoteFileCount: number;
+  skippedFiles: number;
+  remoteSha: string;
+  files: GitHubFileChange[];
+  counts: { added: number; modified: number; remoteOnly: number };
+}
+
+interface SyncOperationProgress {
+  id: string;
+  operation: 'pull' | 'push';
+  stage: string;
+  percent: number;
+  message: string;
+  completedFiles: number;
+  totalFiles: number;
+  done: boolean;
+  failed?: boolean;
+}
+
+interface ProgressPollingHandle {
+  progressId: string;
+  stop: () => void;
+}
+
 interface VsCodroidSyncPanelProps {
   currentUser: PlatformUser | null;
   onRefreshAppState?: () => void;
@@ -120,6 +150,7 @@ const FILE_STATUS_LABELS: Record<string, { label: string; cls: string }> = {
   modified: { label: 'معدل', cls: 'bg-[#FFF7ED] text-[#C2410C] border-[#FED7AA]' },
   removed: { label: 'محذوف', cls: 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]' },
   renamed: { label: 'معاد تسميته', cls: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]' },
+  remote_only: { label: 'بعيد فقط · محفوظ', cls: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]' },
 };
 
 function formatDateAr(iso?: string | null): string {
@@ -146,6 +177,9 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
   const [testingRepo, setTestingRepo] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [downloadingScript, setDownloadingScript] = useState(false);
+  const [workspaceDiff, setWorkspaceDiff] = useState<WorkspaceDiffResponse | null>(null);
+  const [checkingWorkspaceDiff, setCheckingWorkspaceDiff] = useState(false);
+  const [operationProgress, setOperationProgress] = useState<SyncOperationProgress | null>(null);
 
   const [repoInput, setRepoInput] = useState('');
   const [branchInput, setBranchInput] = useState('main');
@@ -160,6 +194,67 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
   const [copiedField, setCopiedField] = useState<'cmd' | 'webhook' | null>(null);
 
   const getAuthHeaders = (): Record<string, string> => getAuthBearerHeaders();
+
+  const startProgressPolling = (operation: 'pull' | 'push'): ProgressPollingHandle => {
+    const progressId =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+    let active = true;
+    setOperationProgress({
+      id: progressId,
+      operation,
+      stage: 'starting',
+      percent: 2,
+      message: operation === 'pull' ? 'جارٍ بدء السحب...' : 'جارٍ بدء الرفع...',
+      completedFiles: 0,
+      totalFiles: 0,
+      done: false,
+    });
+
+    const poll = async () => {
+      while (active) {
+        try {
+          const res = await fetch(
+            `/api/admin/vscodroid/progress/${encodeURIComponent(progressId)}`,
+            { headers: getAuthHeaders(), credentials: 'include' }
+          );
+          if (res.ok) {
+            const data = (await res.json()) as SyncOperationProgress;
+            if (active) setOperationProgress(data);
+            if (data.done) return;
+          }
+        } catch {
+          // The operation response remains authoritative if progress polling is interrupted.
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 450));
+      }
+    };
+    void poll();
+
+    return {
+      progressId,
+      stop: () => {
+        active = false;
+      },
+    };
+  };
+
+  const finishProgress = (handle: ProgressPollingHandle, message: string, failed = false) => {
+    handle.stop();
+    setOperationProgress((current) =>
+      current?.id === handle.progressId
+        ? {
+            ...current,
+            stage: failed ? 'failed' : 'complete',
+            percent: failed ? current.percent : 100,
+            message,
+            done: true,
+            failed,
+          }
+        : current
+    );
+  };
 
   const fetchStatus = useCallback(async (isManualCheck = false) => {
     if (isManualCheck) {
@@ -260,9 +355,11 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
   const handlePullAction = async (action: 'pull' | 'mark_baseline') => {
     setPullBusy(action);
     setFeedback(null);
+    let progressHandle: ProgressPollingHandle | null = null;
     try {
       const tokenOk = await persistPendingTokenIfNeeded();
       if (!tokenOk) return;
+      progressHandle = startProgressPolling('pull');
       const res = await fetch('/api/admin/vscodroid/pull', {
         method: 'POST',
         headers: {
@@ -270,7 +367,7 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
           ...getAuthHeaders(),
         },
         credentials: 'include',
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, progressId: progressHandle.progressId }),
       });
       const data = await parseSafeJson<
         PullResultSummary & {
@@ -288,6 +385,7 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
           type: 'error',
           message: errMsg,
         });
+        finishProgress(progressHandle, errMsg, true);
         if (errMsg.includes('GITHUB_TOKEN') || errMsg.includes('403')) {
           focusTokenField();
         }
@@ -301,12 +399,18 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
         type: 'success',
         message: data.message,
       });
+      finishProgress(progressHandle, data.message);
+      if (action === 'pull') setWorkspaceDiff(null);
     } catch {
+      if (progressHandle) {
+        finishProgress(progressHandle, 'انقطع الاتصال أثناء السحب.', true);
+      }
       setFeedback({
         type: 'error',
         message: 'حدث خطأ في الشبكة أثناء سحب التحديثات من VsCodroid.',
       });
     } finally {
+      progressHandle?.stop();
       setPullBusy(null);
     }
   };
@@ -314,9 +418,11 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
   const handlePushToRepo = async () => {
     setPullBusy('push');
     setFeedback(null);
+    let progressHandle: ProgressPollingHandle | null = null;
     try {
       const tokenOk = await persistPendingTokenIfNeeded();
       if (!tokenOk) return;
+      progressHandle = startProgressPolling('push');
       const res = await fetch('/api/admin/vscodroid/push', {
         method: 'POST',
         headers: {
@@ -327,6 +433,7 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
         body: JSON.stringify({
           commitMessage:
             pushCommitMessage.trim() || 'تحديث منصة كنز اليمن',
+          progressId: progressHandle.progressId,
         }),
       });
       const data = await parseSafeJson<
@@ -337,14 +444,16 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
         }
       >(res);
       if (!res.ok || !data) {
+        const errorMessage =
+          data?.error ||
+          (res.status === 502 || res.status === 504
+            ? 'انتهت مهلة الاتصال أثناء رفع التحديثات إلى المستودع — أعد المحاولة.'
+            : 'تعذر رفع التحديثات إلى المستودع حالياً.');
         setFeedback({
           type: 'error',
-          message:
-            data?.error ||
-            (res.status === 502 || res.status === 504
-              ? 'انتهت مهلة الاتصال أثناء رفع التحديثات إلى المستودع — أعد المحاولة.'
-              : 'تعذر رفع التحديثات إلى المستودع حالياً.'),
+          message: errorMessage,
         });
+        finishProgress(progressHandle, errorMessage, true);
         if (data?.requiresToken || data?.error?.includes('GITHUB_TOKEN')) {
           focusTokenField();
         }
@@ -358,13 +467,52 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
         type: 'success',
         message: data.message,
       });
+      finishProgress(progressHandle, data.message);
+      setWorkspaceDiff(null);
     } catch {
+      if (progressHandle) {
+        finishProgress(progressHandle, 'انقطع الاتصال أثناء الرفع.', true);
+      }
       setFeedback({
         type: 'error',
         message: 'حدث خطأ في الشبكة أثناء رفع التحديثات إلى المستودع.',
       });
     } finally {
+      progressHandle?.stop();
       setPullBusy(null);
+    }
+  };
+
+  const handleCheckWorkspaceDiff = async () => {
+    setCheckingWorkspaceDiff(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/admin/vscodroid/diff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        credentials: 'include',
+        body: JSON.stringify({}),
+      });
+      const data = (await parseSafeJson<WorkspaceDiffResponse & { error?: string }>(res));
+      if (!res.ok || !data) {
+        setFeedback({
+          type: 'error',
+          message: data?.error || 'تعذر فحص اختلاف الملفات مع المستودع.',
+        });
+        return;
+      }
+      setWorkspaceDiff(data);
+      const total = data.files.length;
+      setFeedback({
+        type: 'success',
+        message: total
+          ? `اكتمل الفحص: ${data.counts.added} جديد، ${data.counts.modified} معدل، ${data.counts.remoteOnly} موجود في GitHub فقط.`
+          : 'اكتمل الفحص: ملفات مساحة العمل مطابقة للملفات الآمنة في GitHub.',
+      });
+    } catch {
+      setFeedback({ type: 'error', message: 'تعذر الاتصال بالخادم لفحص اختلاف الملفات.' });
+    } finally {
+      setCheckingWorkspaceDiff(false);
     }
   };
 
@@ -585,6 +733,17 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
 
             <button
               type="button"
+              data-testid="vscodroid-diff-btn"
+              onClick={() => void handleCheckWorkspaceDiff()}
+              disabled={checkingWorkspaceDiff || pullBusy !== null || !status?.repoUrl}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold border border-[#D1CEC5] bg-white text-[#121619] hover:border-[#0E7C5B] disabled:opacity-60 cursor-pointer transition-colors"
+            >
+              <FileCode2 className={`w-4 h-4 ${checkingWorkspaceDiff ? 'animate-pulse' : ''}`} />
+              <span>{checkingWorkspaceDiff ? 'جارٍ مقارنة الملفات...' : 'فحص اختلاف الملفات'}</span>
+            </button>
+
+            <button
+              type="button"
               data-testid="vscodroid-baseline-btn"
               onClick={() => void handlePullAction('mark_baseline')}
               disabled={pullBusy !== null || !status?.repoUrl}
@@ -630,6 +789,45 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
             </button>
           </div>
         </div>
+
+        {pullBusy && operationProgress && (
+          <div
+            className={`rounded-xl border p-3.5 space-y-2 ${
+              operationProgress.failed
+                ? 'border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
+                : 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1E3A8A]'
+            }`}
+            data-testid="vscodroid-operation-progress"
+          >
+            <div className="flex items-center justify-between gap-3 text-xs font-bold">
+              <span className="flex items-center gap-2 min-w-0">
+                {!operationProgress.done && <Activity className="w-4 h-4 shrink-0 animate-pulse" />}
+                <span className="truncate">{operationProgress.message}</span>
+              </span>
+              <span className="font-mono shrink-0" dir="ltr">{operationProgress.percent}%</span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label="تقدم مزامنة المستودع"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={operationProgress.percent}
+              className="h-2.5 overflow-hidden rounded-full bg-white/80 border border-current/10"
+            >
+              <div
+                className={`h-full rounded-full transition-[width] duration-300 ${
+                  operationProgress.failed ? 'bg-red-500' : 'bg-[#0E7C5B]'
+                }`}
+                style={{ width: `${operationProgress.percent}%` }}
+              />
+            </div>
+            {operationProgress.totalFiles > 0 && (
+              <div className="text-[11px] font-semibold" dir="ltr">
+                {operationProgress.completedFiles} / {operationProgress.totalFiles} files
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Commit Message Bar for Repository Push */}
         <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center gap-2.5">
@@ -1042,6 +1240,63 @@ export const VsCodroidSyncPanel: React.FC<VsCodroidSyncPanelProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {workspaceDiff && (
+        <section
+          className="bg-white border border-[#E2DFD7] rounded-xl p-4 space-y-3"
+          data-testid="vscodroid-workspace-diff"
+          aria-label="اختلاف ملفات مساحة العمل مع المستودع"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h3 className="text-sm font-extrabold text-[#121619] flex items-center gap-2">
+                <FileCode2 className="w-4 h-4 text-[#0E7C5B]" />
+                مقارنة الملفات الفعلية مع GitHub
+              </h3>
+              <p className="mt-1 text-[11px] text-[#64748B]">
+                {workspaceDiff.localFileCount} محلي · {workspaceDiff.remoteFileCount} بعيد
+                {workspaceDiff.skippedFiles > 0 && ` · ${workspaceDiff.skippedFiles} مستبعد للحماية أو الحجم`}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+              <span className="px-2 py-1 rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] text-[#0E7C5B]">جديد {workspaceDiff.counts.added}</span>
+              <span className="px-2 py-1 rounded-lg border border-[#FED7AA] bg-[#FFF7ED] text-[#C2410C]">معدل {workspaceDiff.counts.modified}</span>
+              <span className="px-2 py-1 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]">بعيد فقط {workspaceDiff.counts.remoteOnly}</span>
+            </div>
+          </div>
+
+          {workspaceDiff.files.length > 0 ? (
+            <div className="max-h-72 overflow-y-auto space-y-1.5">
+              {workspaceDiff.files.map((file) => {
+                const badge = FILE_STATUS_LABELS[file.status];
+                return (
+                  <div
+                    key={`${file.status}:${file.filename}`}
+                    className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg border border-[#E2DFD7] bg-[#FAF9F6]"
+                  >
+                    <span className="min-w-0 truncate font-mono text-[11px] text-[#121619]" dir="ltr">
+                      {file.filename}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded border text-[10px] font-bold shrink-0 ${badge.cls}`}>
+                      {badge.label}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="rounded-lg border border-dashed border-[#D1CEC5] bg-[#FAF9F6] px-3 py-4 text-center text-xs text-[#64748B]">
+              الملفات المحلية متطابقة مع الملفات الآمنة في الفرع البعيد.
+            </div>
+          )}
+
+          {workspaceDiff.counts.remoteOnly > 0 && (
+            <p className="text-[11px] text-[#1D4ED8]">
+              ملفات «بعيد فقط» ستبقى في GitHub عند الدفع، ولن تُحذف تلقائيًا.
+            </p>
+          )}
+        </section>
       )}
 
       {/* Two-Column Details: Incoming Files/Commits + VsCodroid Push Setup */}
