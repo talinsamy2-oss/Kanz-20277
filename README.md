@@ -19,6 +19,18 @@ cp .env.example .env
    - `WHATSAPP_CLOUD_TOKEN` و`WHATSAPP_CLOUD_PHONE_NUMBER_ID` و`WHATSAPP_WEBHOOK_VERIFY_TOKEN` و`META_WHATSAPP_APP_SECRET`: لإرسال وتأكيد رسائل واتساب الرسمية مع التحقق من توقيع `X-Hub-Signature-256`.
    - `VITE_GOOGLE_MAPS_API_KEY`: مفتاح خرائط Google.
 
+### النطق العربي المجاني
+
+### صوت يمني عبر Azure (موصى به)
+
+- أضف `AZURE_SPEECH_KEY` و `AZURE_SPEECH_REGION` في البيئة. **سلسلة الأولوية:** Azure ar-YE (مريم/صالح) ← Gemini Neural ← Piper المحلي ← سحابة عربية ← متصفح.
+- SSML محسّن: وقفات طبيعية بعد الفواصل والجمل، معدل وإيقاع دافئ واضح، دون مبالغة لهجوية أو فصحى جامدة.
+- هذه الأصوات هي أفضل خيار يمني متاح رسمياً حالياً (Neural قياسي). لا تُسمَّ أصوات Piper الأردنية أو الفصحى «يمنية».
+
+- يستخدم التطبيق Gemini Neural عند تفعيله وتوفر المفتاح؛ أما `ENABLE_PIPER_RUNTIME_DOWNLOAD=true` فيتيح تحميل محرك Piper محلياً على خادم Linux x64 عند الإقلاع. لا يلزم مفتاح API لمحرك Piper، لكن يلزم اتصال HTTPS ومساحة قرابة 150 ميغابايت للتنزيل والتشغيل. عيّن المتغير في بيئة الخادم أو Secrets الخاصة بالاستضافة، ثم أعد تشغيل الخادم.
+- تحقق من `GET /api/ai/status` (للمستخدم المسجل) أو `GET /api/ai/tts/public/health`: يجب أن تصبح `localNeuralTtsAvailable` مساوية `true`. أول تنزيل قد يستغرق وقتاً؛ يُحمّل Piper نموذج `ar_JO-kareem-medium` العربي العام، وليس صوتاً يمنياً مستنسخاً أو لهجة يمنية مضمونة.
+- عند تشغيل Piper، يشغّل التطبيق ملف WAV العصبي من دون تغيير طبقة الصوت أو مؤثرات DSP التي كانت تجعل الصوت مصطنعاً. إذا لم يُثبت المحرك أو لم تتوفر البيئة المناسبة، يستخدم النظام البدائل المتاحة ثم صوت المتصفح.
+
 ---
 
 ## 2. تهيئة التشغيل الأول لحساب المدير
@@ -88,3 +100,14 @@ npx eslint firestore.rules
    - فعّل **Phone** في Firebase Console ضمن *Authentication -> Sign-in method* وأضف نطاق الاستضافة إلى *Authorized domains* ليتمكن المستخدم من استلام رمز SMS مجاني والتحقق منه عبر `/api/otp/firebase-phone-verify` مع مطابقة رقم الهاتف على الخادم.
 4. **وضع الرابط المباشر + لوحة الإدارة (دون أي مفاتيح خارجية)**:
    - يعمل تلقائياً في كل وقت: يرسل المستخدم رسالة التحدي عبر واتساب لرقم المنصة المعتمد، وتظهر في لوحة الإدارة (**الأمان والدردشة ← بريد التحقق عبر واتساب المباشر**) لاعتماد وتوثيق الرقم فوراً مع تحديث تلقائي لواجهة المستخدم كل بضع ثوانٍ.
+
+---
+
+## بناء تطبيق الأندرويد (APK)
+
+راجع الملف **[ANDROID.md](./ANDROID.md)** للتعليمات الكاملة.
+
+باختصار:
+- عبر GitHub Actions: Actions → Build Kanz Al-Yemen Android APK → Run workflow
+- محلياً: `./scripts/build-apk.sh https://your-domain.com`
+- الناتج: `public/kanz-al-yemen.apk` ويُخدم عبر `/api/app/download.apk`

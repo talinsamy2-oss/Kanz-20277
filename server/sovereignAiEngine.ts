@@ -75,11 +75,23 @@ function wrapTextLines(text: string, maxCharsPerLine: number, maxLines: number):
   return lines.slice(0, maxLines);
 }
 
-export function getSovereignModelSummary(db: PlatformDatabase) {
+export function getSovereignModelSummary(
+  db: PlatformDatabase,
+  voiceBankClipsCount = 0
+) {
   const trainingEntries = db.sovereignTrainingEntries || [];
   const activeRules = trainingEntries.filter((e) => e.active);
   const geminiTrainedRulesCount = trainingEntries.filter(
     (e) => e.id.startsWith('sov-gem-') || e.id.startsWith('sov-gemini-')
+  ).length;
+  const pronunciationsCount = (db.sovereignPronunciationRules || []).filter(
+    (r) => r.active
+  ).length;
+  const synonymsCount = (db.sovereignSynonymGroups || []).filter(
+    (g) => g.active
+  ).length;
+  const voiceScriptsCount = (db.sovereignVoiceLibrary || []).filter(
+    (s) => s.active
   ).length;
   const currencyCfg = sanitizeCurrencyConfig(
     db.config?.currencyConfig,
@@ -101,7 +113,10 @@ export function getSovereignModelSummary(db: PlatformDatabase) {
     reviewsCount +
     storageRequestsCount +
     repairedVoices.personas.length +
-    activeRules.length;
+    activeRules.length +
+    pronunciationsCount +
+    synonymsCount +
+    voiceScriptsCount;
 
   return {
     modelId: SOVEREIGN_MODEL_ID,
@@ -111,6 +126,16 @@ export function getSovereignModelSummary(db: PlatformDatabase) {
     trainingRulesTotal: trainingEntries.length,
     trainingRulesActive: activeRules.length,
     geminiTrainedRulesCount,
+    pronunciationsCount,
+    synonymsCount,
+    voiceScriptsCount,
+    voiceBankClipsCount: Math.max(
+      voiceBankClipsCount,
+      db.geminiMentorState?.totalVoiceClipsCached || 0
+    ),
+    mentorEnabled: db.geminiMentorState?.enabled ?? true,
+    mentorLastCycleAt: db.geminiMentorState?.lastCycleAt,
+    mentorTotalCycles: db.geminiMentorState?.totalCyclesCompleted || 0,
     personasCount: repairedVoices.personas.length,
     activePersonaName: activePersona?.name || 'عمّي صالح الصنعاني',
     storesCount: db.stores.length,
@@ -122,11 +147,11 @@ export function getSovereignModelSummary(db: PlatformDatabase) {
     enabledCurrencies: currencyCfg.enabledCurrencies,
     capabilities: [
       'فهم اللغة العربية واللهجات اليمنية محلياً (TF-IDF + N-Grams + مرادفات العملات والصوت)',
-      'ذاكرة معرفة وتدريب شاملة قابلة للتوسيع والتدريب المقطّر من قوقل جيمناي لايف',
+      'ذاكرة معرفة وتدريب شاملة قابلة للتوسيع والتدريب الدائم المقطّر من قوقل جيمناي',
       'ربط حي بقاعدة بيانات المتاجر والمنتجات والعمولات والشخصيات الصوتية والـ 22 محافظة',
       'دعم تعدد العملات وأسعار الصرف الحية (YER · SAR · USD · AED)',
       'صياغة أوصاف المنتجات والخدمات والسيناريوهات الإعلانية',
-      'تكامل مباشر مع 10 قوالب صوتية في Lahgtna-OmniVoice و8 شخصيات يمنية معايرة',
+      'قاموس نطق ومخارج حروف ومرادفات يمنية وبنك صوتي مخزّن على القرص لإعادة التشغيل الفوري',
       'توليد بوسترات PNG أو SVG احتياطية، ومقاطع MP4 عند توفر أدوات الوسائط المحلية',
     ],
   };

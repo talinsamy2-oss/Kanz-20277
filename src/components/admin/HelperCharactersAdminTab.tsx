@@ -236,17 +236,22 @@ export const HelperCharactersAdminTab: React.FC<HelperCharactersAdminTabProps> =
     <div
       dir="rtl"
       data-testid="helper-characters-admin-tab"
-      className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-5"
+      className="kanz-panel-elevated p-4 sm:p-5 space-y-5"
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#ECE9E1]">
-        <div className="space-y-1">
-          <h3 className="text-sm sm:text-base font-extrabold text-[#121619] flex items-center gap-2">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="kanz-chip kanz-chip-ai">شخصيات 3D تسويقية</span>
+            <span className="kanz-chip kanz-chip-live">صوت حي</span>
+            <span className="kanz-chip kanz-chip-muted">قواعد فورية</span>
+          </div>
+          <h3 className="text-sm sm:text-base font-extrabold text-[#121619] flex items-center gap-2 font-display">
             <Sparkles className="w-4 h-4 text-[#0E7C5B]" />
             <span>مركز التحكم الشامل بالشخصيات المساعدة 3D</span>
           </h3>
-          <p className="text-xs text-[#4B5563]">
-            تحكم كامل بالحجم والموضع والمظهر والتفاعل الصوتي المستمر وقواعد الرد الفوري وإحصائيات قاعدة البيانات لكل واجهات المنصة.
+          <p className="text-xs text-[#4B5563] leading-relaxed">
+            تحكم كامل بالحجم والموضع والمظهر والمزاج والحركة والتفاعل الصوتي المستمر وقواعد الرد الفوري وإحصائيات قاعدة البيانات — لكل واجهات المنصة دون إيقاف أي مسار حالي.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

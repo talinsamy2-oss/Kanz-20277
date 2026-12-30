@@ -13,6 +13,14 @@ import type {
   SovereignTrainingInput,
 } from './sovereignNlpCore';
 
+import type {
+  GeminiMentorState,
+  SovereignPronunciationRule,
+  SovereignSynonymGroup,
+  SovereignVoiceScriptEntry,
+} from './sovereignSpeechLexicon';
+import type { YemeniDialectRegion } from '../../types/platform';
+
 export const ADMIN_OPS_AI_DOMAIN = 'admin_ops' as const;
 
 export interface SovereignTrainingSummary {
@@ -23,11 +31,48 @@ export interface SovereignTrainingSummary {
   trainingRulesTotal: number;
   trainingRulesActive: number;
   geminiTrainedRulesCount?: number;
+  pronunciationsCount?: number;
+  synonymsCount?: number;
+  voiceScriptsCount?: number;
+  voiceBankClipsCount?: number;
+  mentorEnabled?: boolean;
+  mentorLastCycleAt?: string;
+  mentorTotalCycles?: number;
   personasCount?: number;
   activePersonaName?: string;
   storesCount?: number;
   productsCount?: number;
   capabilities: string[];
+}
+
+export interface GeminiMentorStatusResponse {
+  mentorState: GeminiMentorState;
+  cloudGeminiConfigured: boolean;
+  pronunciationRules: SovereignPronunciationRule[];
+  synonymGroups: SovereignSynonymGroup[];
+  voiceLibrary: SovereignVoiceScriptEntry[];
+  voiceBankStats: { clipsCount: number; totalBytes: number };
+  summary: SovereignTrainingSummary;
+}
+
+export interface GeminiMentorRunCycleResponse {
+  success: boolean;
+  status: 'success' | 'partial' | 'cooldown' | 'disabled';
+  modelUsed: string;
+  repliesAdded: number;
+  pronunciationsAdded: number;
+  synonymsAdded: number;
+  voiceScriptsAdded: number;
+  voiceClipsCached: number;
+  gapsResolved: number;
+  summaryAr: string;
+  mentorState: GeminiMentorState;
+  pronunciationRules: SovereignPronunciationRule[];
+  synonymGroups: SovereignSynonymGroup[];
+  voiceLibrary: SovereignVoiceScriptEntry[];
+  voiceBankStats: { clipsCount: number; totalBytes: number };
+  summary: SovereignTrainingSummary;
+  trainingEntries?: SovereignTrainingEntry[];
 }
 
 export interface PrivateAiStatusResponse {
@@ -418,6 +463,209 @@ export const adminOpsAiLib = {
       summary: data.summary,
       entries: extractEntries(data),
     };
+  },
+
+  async fetchGeminiMentorStatus(
+    signal?: AbortSignal
+  ): Promise<GeminiMentorStatusResponse> {
+    const res = await fetch('/api/ai/gemini-mentor/status', {
+      method: 'GET',
+      credentials: 'include',
+      signal,
+      headers: readAiClientAuthHeaders(),
+    });
+    const data = (await res.json().catch(() => ({}))) as Partial<GeminiMentorStatusResponse> & {
+      error?: string;
+    };
+    if (!res.ok || !data.mentorState) {
+      throw new Error(data.error || 'تعذر جلب حالة المدرب الدائم والمكتبات الصوتية.');
+    }
+    return data as GeminiMentorStatusResponse;
+  },
+
+  async updateGeminiMentorConfig(
+    patch: Partial<GeminiMentorState>
+  ): Promise<{ mentorState: GeminiMentorState; summary?: SovereignTrainingSummary }> {
+    const res = await fetch('/api/ai/gemini-mentor/config', {
+      method: 'PUT',
+      credentials: 'include',
+      headers: readAiClientAuthHeaders(),
+      body: JSON.stringify(patch),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      mentorState?: GeminiMentorState;
+      summary?: SovereignTrainingSummary;
+      error?: string;
+    };
+    if (!res.ok || !data.mentorState) {
+      throw new Error(data.error || 'تعذر حفظ إعدادات المدرب الدائم.');
+    }
+    return { mentorState: data.mentorState, summary: data.summary };
+  },
+
+  async runGeminiMentorCycle(options?: {
+    domainScope?: AiInterfaceDomain | 'all';
+    customFocusPrompt?: string;
+    synthesizeVoiceClips?: boolean;
+  }): Promise<GeminiMentorRunCycleResponse> {
+    const res = await fetch('/api/ai/gemini-mentor/run-cycle', {
+      method: 'POST',
+      credentials: 'include',
+      headers: readAiClientAuthHeaders(),
+      body: JSON.stringify(options || {}),
+    });
+    const data = (await res.json().catch(() => ({}))) as Partial<GeminiMentorRunCycleResponse> & {
+      error?: string;
+    };
+    if (!res.ok || !data.mentorState) {
+      throw new Error(data.error || 'تعذر تنفيذ دورة تطوير المدرب الدائم.');
+    }
+    return data as GeminiMentorRunCycleResponse;
+  },
+
+  async addPronunciationRule(
+    input: Partial<SovereignPronunciationRule>
+  ): Promise<SovereignPronunciationRule[]> {
+    const res = await fetch('/api/ai/sovereign-pronunciations', {
+      method: 'POST',
+      credentials: 'include',
+      headers: readAiClientAuthHeaders(),
+      body: JSON.stringify(input),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      pronunciationRules?: SovereignPronunciationRule[];
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || 'تعذر حفظ قاعدة النطق الصوتي.');
+    }
+    return Array.isArray(data.pronunciationRules) ? data.pronunciationRules : [];
+  },
+
+  async deletePronunciationRule(id: string): Promise<SovereignPronunciationRule[]> {
+    const res = await fetch(
+      `/api/ai/sovereign-pronunciations/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: readAiClientAuthHeaders(),
+      }
+    );
+    const data = (await res.json().catch(() => ({}))) as {
+      pronunciationRules?: SovereignPronunciationRule[];
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || 'تعذر حذف قاعدة النطق.');
+    }
+    return Array.isArray(data.pronunciationRules) ? data.pronunciationRules : [];
+  },
+
+  async previewPronunciation(
+    text: string,
+    dialect: YemeniDialectRegion
+  ): Promise<{ normalizedText: string; naturalTtsText: string }> {
+    const res = await fetch('/api/ai/sovereign-pronunciations/preview', {
+      method: 'POST',
+      credentials: 'include',
+      headers: readAiClientAuthHeaders(),
+      body: JSON.stringify({ text, dialect }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      normalizedText?: string;
+      naturalTtsText?: string;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || 'تعذر معاينة النطق.');
+    }
+    return {
+      normalizedText: String(data.normalizedText || text),
+      naturalTtsText: String(data.naturalTtsText || text),
+    };
+  },
+
+  async addSynonymGroup(
+    input: Partial<SovereignSynonymGroup>
+  ): Promise<SovereignSynonymGroup[]> {
+    const res = await fetch('/api/ai/sovereign-synonyms', {
+      method: 'POST',
+      credentials: 'include',
+      headers: readAiClientAuthHeaders(),
+      body: JSON.stringify(input),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      synonymGroups?: SovereignSynonymGroup[];
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || 'تعذر حفظ مجموعة المرادفات.');
+    }
+    return Array.isArray(data.synonymGroups) ? data.synonymGroups : [];
+  },
+
+  async deleteSynonymGroup(id: string): Promise<SovereignSynonymGroup[]> {
+    const res = await fetch(
+      `/api/ai/sovereign-synonyms/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: readAiClientAuthHeaders(),
+      }
+    );
+    const data = (await res.json().catch(() => ({}))) as {
+      synonymGroups?: SovereignSynonymGroup[];
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || 'تعذر حذف مجموعة المرادفات.');
+    }
+    return Array.isArray(data.synonymGroups) ? data.synonymGroups : [];
+  },
+
+  async addVoiceScript(
+    input: Partial<SovereignVoiceScriptEntry> & { synthesizeClip?: boolean }
+  ): Promise<{
+    voiceLibrary: SovereignVoiceScriptEntry[];
+    voiceBankStats?: { clipsCount: number; totalBytes: number };
+  }> {
+    const res = await fetch('/api/ai/sovereign-voice-scripts', {
+      method: 'POST',
+      credentials: 'include',
+      headers: readAiClientAuthHeaders(),
+      body: JSON.stringify(input),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      voiceLibrary?: SovereignVoiceScriptEntry[];
+      voiceBankStats?: { clipsCount: number; totalBytes: number };
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || 'تعذر حفظ النص الصوتي.');
+    }
+    return {
+      voiceLibrary: Array.isArray(data.voiceLibrary) ? data.voiceLibrary : [],
+      voiceBankStats: data.voiceBankStats,
+    };
+  },
+
+  async deleteVoiceScript(id: string): Promise<SovereignVoiceScriptEntry[]> {
+    const res = await fetch(
+      `/api/ai/sovereign-voice-scripts/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: readAiClientAuthHeaders(),
+      }
+    );
+    const data = (await res.json().catch(() => ({}))) as {
+      voiceLibrary?: SovereignVoiceScriptEntry[];
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || 'تعذر حذف النص الصوتي.');
+    }
+    return Array.isArray(data.voiceLibrary) ? data.voiceLibrary : [];
   },
 
   askOpsAdvisor(params: {

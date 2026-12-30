@@ -10,23 +10,22 @@ import {
 } from '@google/genai';
 import type express from 'express';
 import {
-  clearSavedGeminiApiKey,
-  getGeminiApiKeyStatus,
-  saveGeminiApiKey,
-} from './loadEnv';
-import {
+  DEFAULT_AI_ASSISTANT_SETTINGS,
   YEMENI_DIALECT_LABELS,
   buildCatalogSummaryForAi,
+  buildGenderMatchedTtsStyle,
   buildTtsStyleDirective,
   parseAiAssistantJson,
   repairAndUpgradeAiAssistantSettings,
   resolveActiveAiPersona,
+  resolveSpeechEngineOrder,
   sanitizeAiConversationHistory,
   sanitizeAiPromptText,
   splitArabicTextForTts,
   validateAiImageAttachment,
   type AiAssistantMode,
 } from '../src/utils/kanzAiHelpers';
+import { DEFAULT_HELPER_CHARACTERS_CONFIG } from '../src/utils/helperCharactersConfig';
 import { YEMEN_GOVERNORATES } from '../src/data/yemenLocations';
 import {
   isValidGeneratedMediaFilename,
@@ -77,11 +76,27 @@ import {
   synthesizeLocalPiperWav,
 } from './localNeuralTts';
 import {
+  getAzureSpeechStatus,
+  isAzureSpeechConfigured,
+  synthesizeAzureYeWav,
+} from './azureNeuralTts';
+import {
   mergeTrainedRulesBatch,
+  registerDynamicSovereignSynonyms,
   sanitizeSovereignTrainingInput,
   validateImportedTrainingEntries,
   type SovereignTrainingInput,
 } from '../src/lib/ai/sovereignNlpCore';
+import {
+  mergePronunciationRules,
+  mergeSynonymGroups,
+  mergeVoiceScripts,
+  sanitizeGeminiMentorState,
+  sanitizePronunciationRule,
+  sanitizeSynonymGroup,
+  sanitizeVoiceScriptEntry,
+  syncRuntimeSpeechLexicon,
+} from '../src/lib/ai/sovereignSpeechLexicon';
 import { mergeSovereignTrainingPack } from '../src/lib/ai/sovereignTrainingPacks';
 import type { HealthcareFacility, JobListing } from '../src/utils/communityHubEngine';
 import {
@@ -95,6 +110,15 @@ import {
   SOVEREIGN_MODEL_ID,
 } from './sovereignAiEngine';
 import {
+  distillCloudInteractionIntoSovereign,
+  getSovereignVoiceBankStats,
+  getSovereignVoiceClipFromDisk,
+  runGeminiMentorTrainingCycle,
+  saveSovereignVoiceClipToDisk,
+  startGeminiMentorScheduler,
+} from './geminiMentorEngine';
+import {
+  formatNaturalArabicForTts,
   formatReplyForVoiceSpeech,
   runLahgtnaVoiceCalibrationAudit,
 } from '../src/lib/ai/lahgtnaOmniVoiceCore';
@@ -141,7 +165,7 @@ interface RegisterAiRoutesDeps {
   app: express.Express;
   db: PlatformDatabase;
   withDbLock?: <T>(fn: () => T | Promise<T>) => Promise<T>;
-  saveDb?: () => void;
+  saveDb?: () => void | Promise<void>;
   requireActiveActor: (
     req: express.Request,
     res: express.Response
@@ -162,6 +186,8 @@ interface RegisterAiRoutesDeps {
     severity?: 'info' | 'warning' | 'critical'
   ) => void;
   mediaDir?: string;
+  voiceBankDir?: string;
+  disableBackgroundScheduler?: boolean;
   getCommunitySnapshot?: () => Promise<{
     facilities: HealthcareFacility[];
     jobs: JobListing[];
@@ -630,6 +656,8 @@ export function registerAiRoutes({
   checkRateLimit,
   appendAudit,
   mediaDir,
+  voiceBankDir,
+  disableBackgroundScheduler,
   getCommunitySnapshot,
 }: RegisterAiRoutesDeps): void {
   const runLocked = async <T>(fn: () => T | Promise<T>): Promise<T> => {
@@ -641,65 +669,68 @@ export function registerAiRoutes({
   const resolvedMediaDir = path.resolve(
     mediaDir || path.resolve(process.cwd(), 'data', 'generated-media')
   );
+  const resolvedVoiceBankDir = path.resolve(
+    voiceBankDir || path.resolve(process.cwd(), 'data', 'sovereign-voice-bank')
+  );
 
-  app.get('/api/ai/gemini-key', (req, res) => {
-    const actor = requireActiveActor(req, res);
-    if (!actor) return;
-    if (
-      actor.role !== 'admin' &&
-      !hasPermission(actor, 'admin_dashboard') &&
-      !hasPermission(actor, 'manage_security')
-    ) {
-      res.status(403).json({ error: 'عرض حالة مفتاح Gemini مخصص للإدارة فقط.' });
-      return;
+  const geminiTtsCooldownUntil = new Map<string, number>();
+  const isGeminiTtsRateLimited = (err: unknown): boolean => {
+    const raw = err instanceof Error ? err.message : String(err || '');
+    return /429|resource_exhausted|rate limit|quota|limit:\s*0/i.test(raw);
+  };
+
+  interface ServerTtsCacheEntry {
+    clips: string[];
+    mimeType: string;
+    engine: string;
+    ttsModel?: string;
+    localNeural?: boolean;
+    fallbackReason?: string;
+    expiresAt: number;
+  }
+  const SERVER_TTS_CACHE_MAX = 160;
+  const SERVER_TTS_CACHE_TTL_MS = 60 * 60_000;
+  const serverTtsAudioCache = new Map<string, ServerTtsCacheEntry>();
+
+  function getGeminiTtsHealthStatus(useServerGeminiTts: boolean): {
+    geminiTtsStatus: 'ready' | 'cooldown' | 'disabled' | 'unconfigured';
+    flashRemainingSec: number;
+    liteRemainingSec: number;
+    serverCacheCount: number;
+  } {
+    const aiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
+    const now = Date.now();
+    const flashRem = Math.max(
+      0,
+      Math.ceil(((geminiTtsCooldownUntil.get('gemini-3.8-flash-tts') || 0) - now) / 1000)
+    );
+    const liteRem = Math.max(
+      0,
+      Math.ceil(((geminiTtsCooldownUntil.get('gemini-3.8-flash-lite-tts') || 0) - now) / 1000)
+    );
+    let geminiTtsStatus: 'ready' | 'cooldown' | 'disabled' | 'unconfigured' = 'ready';
+    if (!aiConfigured) {
+      geminiTtsStatus = 'unconfigured';
+    } else if (!useServerGeminiTts) {
+      geminiTtsStatus = 'disabled';
+    } else if (flashRem > 0 && liteRem > 0) {
+      geminiTtsStatus = 'cooldown';
     }
-    res.json(getGeminiApiKeyStatus());
-  });
+    return {
+      geminiTtsStatus,
+      flashRemainingSec: flashRem,
+      liteRemainingSec: liteRem,
+      serverCacheCount: serverTtsAudioCache.size,
+    };
+  }
 
-  app.put('/api/ai/gemini-key', async (req, res) => {
-    const actor = requireActiveActor(req, res);
-    if (!actor) return;
-    if (
-      actor.role !== 'admin' &&
-      !hasPermission(actor, 'admin_dashboard') &&
-      !hasPermission(actor, 'manage_security')
-    ) {
-      res.status(403).json({ error: 'تعديل مفتاح Gemini مخصص للإدارة فقط.' });
-      return;
-    }
-
-    const body = (req.body || {}) as { apiKey?: unknown; clearApiKey?: boolean };
-    const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-    if (
-      !body.clearApiKey &&
-      (apiKey.length < 20 || apiKey.length > 512 || /[\u0000-\u001f\u007f]/.test(apiKey))
-    ) {
-      res.status(400).json({ error: 'أدخل مفتاح Google Gemini صالحاً.' });
-      return;
-    }
-
-    try {
-      await runLocked(() => {
-        if (body.clearApiKey) clearSavedGeminiApiKey();
-        else saveGeminiApiKey(apiKey);
-
-        const currentSettings = repairAndUpgradeAiAssistantSettings(
-          db.config?.aiAssistantSettings
-        ).settings;
-        db.config = {
-          ...db.config,
-          aiAssistantSettings: {
-            ...currentSettings,
-            useServerGeminiTts: getGeminiApiKeyStatus().configured,
-          },
-        };
-        saveDb?.();
-      });
-      res.json(getGeminiApiKeyStatus());
-    } catch {
-      res.status(500).json({ error: 'تعذر حفظ مفتاح Gemini بأمان على الخادم.' });
-    }
-  });
+  function resolveFallbackReason(useServerGeminiTts: boolean): string {
+    const h = getGeminiTtsHealthStatus(useServerGeminiTts);
+    if (h.geminiTtsStatus === 'unconfigured') return 'gemini_unconfigured';
+    if (h.geminiTtsStatus === 'disabled') return 'gemini_disabled';
+    if (h.geminiTtsStatus === 'cooldown') return 'gemini_quota_cooldown';
+    return 'gemini_unavailable';
+  }
 
   app.get('/api/ai/status', (req, res) => {
     const actor = requireActiveActor(req, res);
@@ -714,12 +745,26 @@ export function registerAiRoutes({
     const aiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
     const voiceCalibration = runLahgtnaVoiceCalibrationAudit();
     const localNeuralTts = getLocalNeuralTtsStatus();
+    const azureSpeech = getAzureSpeechStatus();
+    const geminiHealth = getGeminiTtsHealthStatus(settings.useServerGeminiTts !== false);
     res.json({
       aiConfigured,
-      geminiTtsAvailable: aiConfigured && settings.useServerGeminiTts !== false,
+      geminiTtsAvailable:
+        aiConfigured &&
+        settings.useServerGeminiTts !== false &&
+        geminiHealth.geminiTtsStatus === 'ready',
+      geminiTtsStatus: geminiHealth.geminiTtsStatus,
+      flashRemainingSec: geminiHealth.flashRemainingSec,
+      liteRemainingSec: geminiHealth.liteRemainingSec,
+      serverCacheCount: geminiHealth.serverCacheCount,
+      diskVoiceBankClipsCount: getSovereignVoiceBankStats(resolvedVoiceBankDir).clipsCount,
       localNeuralTtsAvailable: localNeuralTts.available,
       localNeuralTtsModel: localNeuralTts.modelId,
       localNeuralTtsLabel: localNeuralTts.engineLabelAr,
+      localNeuralTtsAutoDownloadEnabled: localNeuralTts.autoDownloadEnabled,
+      azureSpeechAvailable: azureSpeech.available,
+      azureSpeechVoice: azureSpeech.defaultVoice,
+      azureSpeechLabel: azureSpeech.engineLabelAr,
       privateModelEnabled: privateState.publicConfig.enabled,
       privateModelConfigured: Boolean(
         privateState.publicConfig.baseUrl && privateState.publicConfig.modelId
@@ -737,22 +782,80 @@ export function registerAiRoutes({
         engine: 'Lahgtna-OmniVoice',
         calibration: voiceCalibration,
       },
-      sovereignSummary: getSovereignModelSummary(db),
+      sovereignSummary: getSovereignModelSummary(
+        db,
+        getSovereignVoiceBankStats(resolvedVoiceBankDir).clipsCount
+      ),
     });
   });
 
   app.get('/api/ai/tts/public/health', (_req, res) => {
     const { settings } = resolveActiveAiPersona(db.config?.aiAssistantSettings);
     const localNeuralTts = getLocalNeuralTtsStatus();
+    const azureSpeech = getAzureSpeechStatus();
     const aiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
+    const geminiHealth = getGeminiTtsHealthStatus(settings.useServerGeminiTts !== false);
     res.json({
       aiConfigured,
-      geminiTtsAvailable: aiConfigured && settings.useServerGeminiTts !== false,
+      geminiTtsAvailable:
+        aiConfigured &&
+        settings.useServerGeminiTts !== false &&
+        geminiHealth.geminiTtsStatus === 'ready',
+      geminiTtsStatus: geminiHealth.geminiTtsStatus,
+      flashRemainingSec: geminiHealth.flashRemainingSec,
+      liteRemainingSec: geminiHealth.liteRemainingSec,
+      serverCacheCount: geminiHealth.serverCacheCount,
+      diskVoiceBankClipsCount: getSovereignVoiceBankStats(resolvedVoiceBankDir).clipsCount,
       localNeuralTtsAvailable: localNeuralTts.available,
       localNeuralTtsModel: localNeuralTts.modelId,
+      localNeuralTtsLabel: localNeuralTts.engineLabelAr,
+      localNeuralTtsAutoDownloadEnabled: localNeuralTts.autoDownloadEnabled,
+      azureSpeechAvailable: azureSpeech.available,
+      azureSpeechVoice: azureSpeech.defaultVoice,
+      azureSpeechLabel: azureSpeech.engineLabelAr,
       arabicFallbackAvailable: true,
       ttsModel: settings.ttsModel || 'gemini-3.8-flash-tts',
       speechEngine: settings.speechEngine || 'auto_hybrid',
+    });
+  });
+
+  app.post('/api/ai/tts/reset', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (
+      actor.role !== 'admin' &&
+      !hasPermission(actor, 'admin_dashboard')
+    ) {
+      res.status(403).json({
+        error: 'إعادة ضبط إعدادات الصوت مخصصة للإدارة فقط.',
+      });
+      return;
+    }
+    const cleanSettings = {
+      ...DEFAULT_AI_ASSISTANT_SETTINGS,
+      personas: DEFAULT_AI_ASSISTANT_SETTINGS.personas.map((p) => ({ ...p })),
+      helperCharactersConfig: { ...DEFAULT_HELPER_CHARACTERS_CONFIG, sectionOverrides: {} },
+    };
+    await runLocked(async () => {
+      db.config.aiAssistantSettings = cleanSettings;
+      serverTtsAudioCache.clear();
+      appendAudit(
+        actor.name,
+        actor.role,
+        'إعادة ضبط شاملة لإعدادات الصوت ومسح الذاكرة المؤقتة',
+        'تم تصفير الإعدادات السابقة واعتماد الإعدادات العملية المجانية الافتراضية',
+        'info'
+      );
+      await saveDb?.();
+    });
+    const geminiHealth = getGeminiTtsHealthStatus(true);
+    res.json({
+      success: true,
+      aiAssistantSettings: cleanSettings,
+      health: {
+        ...geminiHealth,
+        localNeuralTtsAvailable: getLocalNeuralTtsStatus().available,
+      },
     });
   });
 
@@ -769,7 +872,10 @@ export function registerAiRoutes({
       envPrivateKeyConfigured: state.envKeyPresent,
       cloudGeminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
       trainingEntries: db.sovereignTrainingEntries || [],
-      trainingSummary: getSovereignModelSummary(db),
+      trainingSummary: getSovereignModelSummary(
+        db,
+        getSovereignVoiceBankStats(resolvedVoiceBankDir).clipsCount
+      ),
     });
   });
 
@@ -1057,7 +1163,10 @@ export function registerAiRoutes({
       overwriteExisting?: boolean;
       customTrainingRequest?: string;
     };
-    const customTrainingRequest = typeof body.customTrainingRequest === 'string' ? body.customTrainingRequest.trim() : '';
+    const customTrainingRequest =
+      typeof body.customTrainingRequest === 'string'
+        ? body.customTrainingRequest.trim()
+        : '';
     const validDomains = new Set<string>([
       'all',
       'storefront',
@@ -1072,132 +1181,22 @@ export function registerAiRoutes({
         ? (body.domainScope as AiInterfaceDomain | 'all')
         : 'all';
 
-    // Step 1: Build rich live platform context for Gemini distillation
-    const repairedVoicesInfo = repairAndUpgradeAiAssistantSettings(
-      db.config?.aiAssistantSettings
-    );
-    const liveDistilledRules = buildLiveCatalogDistilledRules(db);
-    let geminiDistilledRules: SovereignTrainingInput[] = [];
-    let source: 'gemini_live_distilled' | 'live_catalog_curriculum' = 'live_catalog_curriculum';
-    let modelUsed = SOVEREIGN_MODEL_ID;
-    let geminiErrorNote = '';
-
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
-    if (apiKey) {
-      try {
-        const ai = new GoogleGenAI({
-          apiKey,
-          httpOptions: {
-            headers: {
-              'User-Agent': 'aistudio-build',
-            },
-          },
-        });
-        const targetModel = resolveGeminiModel();
-        const catalogSnapshot = buildCatalogSummaryForAi({
-          stores: db.stores,
-          products: db.products,
-          realEstateAds: db.realEstateAds || [],
-          harajListings: db.harajListings || [],
-          maxPerGroup: 10,
-        });
-        const currencyCfg = sanitizeCurrencyConfig(
-          db.config?.currencyConfig,
-          DEFAULT_CURRENCY_CONFIG
-        );
-        const trainingPrompt = [
-          'أنت مدرب الذكاء الاصطناعي السيادي لمنصة «كنز اليمن» (Kanz Al-Yemen)، وتنقل خبرة وقدرات «قوقل جيمناي لايف» إلى قاعدة المعرفة المحلية للنموذج السيادي المستقل.',
-          `النطاق المطلوب: ${domainScope === 'all' ? 'جميع واجهات المنصة (all, storefront, merchant_catalog, craftsman_services, business_erp, media_studio, admin_ops)' : domainScope}.`,
-          `الشخصيات الصوتية الثماني المعتمدة: ${repairedVoicesInfo.settings.personas.map((p) => `${p.name} (${p.dialect}, ${p.gender})`).join(' | ')}`,
-          `العملات وأسعار الصرف: ${JSON.stringify(currencyCfg.ratesToBaseYer)}`,
-          `إحصاءات المنصة الحية: ${db.stores.length} متاجر، ${db.products.length} منتجات، 22 محافظة يمنية، ضمان فحص الصندوق 24 ساعة، نقل مباشر وحراج وعقارات وكنز أعمال ووضع ميسّر ومساعد لايف بأدواته التنفيذية.`,
-          `ملخص الكتالوج: ${JSON.stringify(catalogSnapshot)}`,
-          customTrainingRequest ? `طلب التدريب الخاص الجديد المقدم من الإدارة:\n${customTrainingRequest}\nيجب تضمين قواعد تدريبية إضافية مخصصة تلبي هذا الطلب بدقة في النتائج.` : '',
-          'أنتج مصفوفة JSON صالحة تحتوي على 10 قواعد تدريبية جديدة ومخصصة باللغة العربية وبنكهة يمنية واضحة (بدون تكرار بديهي)، بحيث يلتزم كل عنصر بالشكل التالي:',
-          '[',
-          '  {',
-          '    "domain": "all | storefront | merchant_catalog | craftsman_services | business_erp | media_studio | admin_ops",',
-          '    "questionOrPrompt": "سؤال حقيقي قد يطرحه العميل أو التاجر أو الحرفي أو المدير",',
-          '    "triggerKeywords": ["كلمة1", "كلمة2", "كلمة3", "كلمة4"],',
-          '    "suggestedTitle": "عنوان عربي موجز للقاعدة",',
-          '    "answerTemplate": "إجابة عربية عملية مفصلة مستندة لبيانات كنز اليمن وقدرات جيمناي لايف",',
-          '    "promoHint": "نصيحة أو عرض ترويجي قصير اختياري",',
-          '    "priority": 90',
-          '  }',
-          ']',
-        ].filter(Boolean).join('\n');
-
-        let timerId: ReturnType<typeof setTimeout> | undefined;
-        const response = await Promise.race([
-          ai.models.generateContent({
-            model: targetModel,
-            contents: trainingPrompt,
-            config: {
-              responseMimeType: 'application/json',
-              temperature: 0.35,
-            },
-          }),
-          new Promise<never>((_, reject) => {
-            timerId = setTimeout(() => {
-              reject(new Error('GEMINI_TRAIN_TIMEOUT'));
-            }, 10_000);
-          }),
-        ]).finally(() => {
-          if (timerId) clearTimeout(timerId);
-        });
-
-        const rawJson = (response.text || '').trim();
-        const fenced = rawJson.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-        const parsedArray = JSON.parse(fenced);
-        if (Array.isArray(parsedArray) && parsedArray.length > 0) {
-          geminiDistilledRules = parsedArray
-            .slice(0, 14)
-            .map((item) => {
-              const sanitized = sanitizeSovereignTrainingInput(item);
-              return sanitized.valid ? sanitized.entry : null;
-            })
-            .filter((item): item is NonNullable<typeof item> => Boolean(item))
-            .map((e) => ({
-              domain: domainScope !== 'all' ? domainScope : e.domain,
-              questionOrPrompt: e.questionOrPrompt,
-              triggerKeywords: e.triggerKeywords,
-              suggestedTitle: e.suggestedTitle,
-              answerTemplate: e.answerTemplate,
-              promoHint: e.promoHint,
-              priority: Math.max(82, Math.min(98, e.priority || 88)),
-              active: true,
-            }));
-          if (geminiDistilledRules.length > 0) {
-            source = 'gemini_live_distilled';
-            modelUsed = targetModel;
-          }
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : '';
-        geminiErrorNote = /429|resource_exhausted|quota|limit/i.test(msg)
-          ? 'تم بلوغ حد حصة Gemini السحابية، فتم استخدام منهج الكتالوج الحي والتدريب المقطّر المحلي فوراً بدون توقف.'
-          : 'تعذر الوصول الفوري لسحابة Gemini، فتم تنفيذ التدريب من المنهج الحي المحلي داخل قاعدة البيانات.';
-      }
-    } else {
-      geminiErrorNote = 'تم التدريب الشامل من المنهج الحي للكتالوج والشخصيات والعمليات لعدم ضبط مفتاح Gemini السحابي.';
-    }
-
-    let packAddedCount = 0;
-    let addedCount = 0;
-    let updatedCount = 0;
+    // First distill live platform catalog curriculum rules
+    let catalogAddedCount = 0;
+    let catalogUpdatedCount = 0;
     let personasRepaired = 0;
+    const liveDistilledRules = buildLiveCatalogDistilledRules(db);
 
     await runLocked(() => {
-      // Repair voice personas if needed
       const voiceRepair = repairAndUpgradeAiAssistantSettings(
         db.config?.aiAssistantSettings
       );
       if (voiceRepair.repairedCount > 0 || voiceRepair.addedBuiltInsCount > 0) {
         db.config.aiAssistantSettings = voiceRepair.settings;
-        personasRepaired = voiceRepair.repairedCount + voiceRepair.addedBuiltInsCount;
+        personasRepaired =
+          voiceRepair.repairedCount + voiceRepair.addedBuiltInsCount;
       }
 
-      // Sync built-in expanded comprehensive pack first
       const packMerge = mergeSovereignTrainingPack({
         existing: Array.isArray(db.sovereignTrainingEntries)
           ? db.sovereignTrainingEntries
@@ -1205,42 +1204,401 @@ export function registerAiRoutes({
         domainFilter: domainScope === 'all' ? undefined : domainScope,
         overwriteBuiltIn: Boolean(body.overwriteExisting),
       });
-      packAddedCount = packMerge.addedCount;
 
-      // Merge live curriculum + Gemini distilled rules cleanly without duplicates
-      const combinedNewRules = [...liveDistilledRules, ...geminiDistilledRules];
-      const batchResult = mergeTrainedRulesBatch({
+      const currMerge = mergeTrainedRulesBatch({
         existing: packMerge.entries,
-        incoming: combinedNewRules,
-        idPrefix: source === 'gemini_live_distilled' ? 'sov-gem' : 'sov-curr',
+        incoming: liveDistilledRules,
+        idPrefix: 'sov-curr',
         overwriteMatchedQuestions: Boolean(body.overwriteExisting),
       });
 
-      db.sovereignTrainingEntries = batchResult.entries;
-      addedCount = batchResult.addedCount + packMerge.addedCount;
-      updatedCount = batchResult.updatedCount + packMerge.updatedCount;
-
-      appendAudit(
-        actor.name,
-        actor.role,
-        `تدريب شامل للنموذج السيادي (${source === 'gemini_live_distilled' ? 'من قوقل جيمناي لايف' : 'منهج حي محلي'})`,
-        `إضافة: ${addedCount} · تحديث: ${updatedCount} · إصلاح شخصيات: ${personasRepaired}`,
-        'info'
-      );
-      saveDb?.();
+      db.sovereignTrainingEntries = currMerge.entries;
+      catalogAddedCount = currMerge.addedCount + packMerge.addedCount;
+      catalogUpdatedCount = currMerge.updatedCount + packMerge.updatedCount;
     });
+
+    // Next execute the permanent Gemini Mentor cycle (Interactions API JSON schema + all 4 libraries + voice bank)
+    const cycleResult = await runGeminiMentorTrainingCycle({
+      db,
+      trigger: 'manual',
+      domainScope,
+      customFocusPrompt: customTrainingRequest || undefined,
+      synthesizeVoiceClips: true,
+      voiceBankDir: resolvedVoiceBankDir,
+      withDbLock,
+      saveDb,
+      resolveGeminiModel,
+      synthesizeGeminiVoiceClip: synthesizeGeminiSpeech,
+      appendAudit,
+      actor,
+    });
+
+    const source: 'gemini_live_distilled' | 'live_catalog_curriculum' =
+      cycleResult.status === 'success'
+        ? 'gemini_live_distilled'
+        : 'live_catalog_curriculum';
 
     res.json({
       success: true,
       source,
-      modelUsed,
-      addedCount,
-      updatedCount,
-      packAddedCount,
+      modelUsed:
+        cycleResult.status === 'success'
+          ? cycleResult.modelUsed
+          : SOVEREIGN_MODEL_ID,
+      addedCount: catalogAddedCount + cycleResult.repliesAdded,
+      updatedCount: catalogUpdatedCount,
+      packAddedCount: catalogAddedCount,
       personasRepaired,
-      geminiErrorNote: geminiErrorNote || undefined,
-      summary: getSovereignModelSummary(db),
+      pronunciationsAdded: cycleResult.pronunciationsAdded,
+      synonymsAdded: cycleResult.synonymsAdded,
+      voiceScriptsAdded: cycleResult.voiceScriptsAdded,
+      voiceClipsCached: cycleResult.voiceClipsCached,
+      mentorState: cycleResult.mentorState,
+      geminiErrorNote:
+        cycleResult.status !== 'success' ? cycleResult.summaryAr : undefined,
+      summary: getSovereignModelSummary(
+        db,
+        cycleResult.voiceBankStats.clipsCount
+      ),
       entries: db.sovereignTrainingEntries || [],
+    });
+  });
+
+  const requireMentorAdmin = (
+    req: express.Request,
+    res: express.Response
+  ): PlatformUser | null => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return null;
+    if (
+      actor.role !== 'admin' &&
+      actor.role !== 'staff' &&
+      !hasPermission(actor, 'admin_dashboard') &&
+      !hasPermission(actor, 'manage_security')
+    ) {
+      res.status(403).json({
+        error: 'إدارة مدرب Gemini ومكتبات النطق والمرادفات مخصصة للإدارة فقط.',
+      });
+      return null;
+    }
+    return actor;
+  };
+
+  app.get('/api/ai/gemini-mentor/status', (req, res) => {
+    const actor = requireMentorAdmin(req, res);
+    if (!actor) return;
+    const mentorState = sanitizeGeminiMentorState(db.geminiMentorState);
+    const voiceBankStats = getSovereignVoiceBankStats(resolvedVoiceBankDir);
+    res.json({
+      mentorState,
+      cloudGeminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      pronunciationRules: db.sovereignPronunciationRules || [],
+      synonymGroups: db.sovereignSynonymGroups || [],
+      voiceLibrary: db.sovereignVoiceLibrary || [],
+      voiceBankStats,
+      summary: getSovereignModelSummary(db, voiceBankStats.clipsCount),
+    });
+  });
+
+  app.put('/api/ai/gemini-mentor/config', async (req, res) => {
+    const actor = requireMentorAdmin(req, res);
+    if (!actor) return;
+
+    const current = sanitizeGeminiMentorState(db.geminiMentorState);
+    const incoming = (req.body || {}) as Partial<typeof current>;
+    const nextState = sanitizeGeminiMentorState({
+      ...current,
+      enabled:
+        typeof incoming.enabled === 'boolean'
+          ? incoming.enabled
+          : current.enabled,
+      autoTrainFromGaps:
+        typeof incoming.autoTrainFromGaps === 'boolean'
+          ? incoming.autoTrainFromGaps
+          : current.autoTrainFromGaps,
+      autoDistillCloudReplies:
+        typeof incoming.autoDistillCloudReplies === 'boolean'
+          ? incoming.autoDistillCloudReplies
+          : current.autoDistillCloudReplies,
+      autoSynthesizeVoiceBank:
+        typeof incoming.autoSynthesizeVoiceBank === 'boolean'
+          ? incoming.autoSynthesizeVoiceBank
+          : current.autoSynthesizeVoiceBank,
+      intervalMinutes:
+        typeof incoming.intervalMinutes === 'number'
+          ? incoming.intervalMinutes
+          : current.intervalMinutes,
+      targetDialects: Array.isArray(incoming.targetDialects)
+        ? incoming.targetDialects
+        : current.targetDialects,
+    });
+
+    await runLocked(async () => {
+      db.geminiMentorState = nextState;
+      appendAudit(
+        actor.name,
+        actor.role,
+        nextState.enabled
+          ? 'تفعيل وضع المدرب الدائم لـ Gemini'
+          : 'إيقاف جدولة المدرب الدائم لـ Gemini',
+        `كل ${nextState.intervalMinutes} دقيقة · بنك الصوت: ${nextState.autoSynthesizeVoiceBank ? 'مفعل' : 'متوقف'}`,
+        'info'
+      );
+      await saveDb?.();
+    });
+
+    const voiceBankStats = getSovereignVoiceBankStats(resolvedVoiceBankDir);
+    res.json({
+      success: true,
+      mentorState: nextState,
+      summary: getSovereignModelSummary(db, voiceBankStats.clipsCount),
+    });
+  });
+
+  app.post('/api/ai/gemini-mentor/run-cycle', async (req, res) => {
+    const actor = requireMentorAdmin(req, res);
+    if (!actor) return;
+    if (!checkRateLimit(req, res, 'ai-gemini-mentor-cycle', 10, 60_000, actor.id)) {
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      domainScope?: AiInterfaceDomain | 'all';
+      customFocusPrompt?: string;
+      synthesizeVoiceClips?: boolean;
+    };
+
+    const result = await runGeminiMentorTrainingCycle({
+      db,
+      trigger: 'manual',
+      domainScope: body.domainScope || 'all',
+      customFocusPrompt: body.customFocusPrompt,
+      synthesizeVoiceClips: body.synthesizeVoiceClips !== false,
+      voiceBankDir: resolvedVoiceBankDir,
+      withDbLock,
+      saveDb,
+      resolveGeminiModel,
+      synthesizeGeminiVoiceClip: synthesizeGeminiSpeech,
+      appendAudit,
+      actor,
+    });
+
+    res.json({
+      ...result,
+      summary: getSovereignModelSummary(db, result.voiceBankStats.clipsCount),
+      trainingEntries: db.sovereignTrainingEntries || [],
+    });
+  });
+
+  app.post('/api/ai/sovereign-pronunciations', async (req, res) => {
+    const actor = requireMentorAdmin(req, res);
+    if (!actor) return;
+    const rule = sanitizePronunciationRule({
+      ...(req.body || {}),
+      source: 'admin',
+    });
+    if (!rule) {
+      res.status(400).json({
+        error: 'يرجى إدخال الكلمة أو الاختصار (حرفين على الأقل) والنطق الصحيح.',
+      });
+      return;
+    }
+    await runLocked(async () => {
+      const merged = mergePronunciationRules([rule], db.sovereignPronunciationRules || []);
+      db.sovereignPronunciationRules = merged.rules;
+      syncRuntimeSpeechLexicon(db.sovereignPronunciationRules);
+      appendAudit(
+        actor.name,
+        actor.role,
+        `إضافة قاعدة نطق صوتية (${rule.pattern} -> ${rule.replacement})`,
+        rule.dialect,
+        'info'
+      );
+      await saveDb?.();
+    });
+    res.json({
+      success: true,
+      rule,
+      pronunciationRules: db.sovereignPronunciationRules || [],
+    });
+  });
+
+  app.delete('/api/ai/sovereign-pronunciations/:id', async (req, res) => {
+    const actor = requireMentorAdmin(req, res);
+    if (!actor) return;
+    const id = sanitizePlainText(String(req.params.id || ''), 80);
+    await runLocked(async () => {
+      db.sovereignPronunciationRules = (
+        db.sovereignPronunciationRules || []
+      ).filter((r) => r.id !== id);
+      syncRuntimeSpeechLexicon(db.sovereignPronunciationRules);
+      await saveDb?.();
+    });
+    res.json({
+      success: true,
+      pronunciationRules: db.sovereignPronunciationRules || [],
+    });
+  });
+
+  app.post('/api/ai/sovereign-pronunciations/preview', (req, res) => {
+    const actor = requireMentorAdmin(req, res);
+    if (!actor) return;
+    const body = (req.body || {}) as { text?: string; dialect?: string };
+    const text = sanitizeAiPromptText(body.text, 400);
+    if (!text) {
+      res.status(400).json({ error: 'أدخل نصاً لاختبار النطق عليه.' });
+      return;
+    }
+    const validDialects = new Set<YemeniDialectRegion>([
+      'sanaani',
+      'adeni',
+      'taizi',
+      'hadhrami',
+      'yemeni_balanced',
+    ]);
+    const dialect =
+      typeof body.dialect === 'string' &&
+      validDialects.has(body.dialect as YemeniDialectRegion)
+        ? (body.dialect as YemeniDialectRegion)
+        : 'yemeni_balanced';
+    res.json({
+      originalText: text,
+      dialect,
+      normalizedText: formatReplyForVoiceSpeech(text, dialect, 400),
+      naturalTtsText: formatNaturalArabicForTts(text, 400, dialect),
+    });
+  });
+
+  app.post('/api/ai/sovereign-synonyms', async (req, res) => {
+    const actor = requireMentorAdmin(req, res);
+    if (!actor) return;
+    const group = sanitizeSynonymGroup({
+      ...(req.body || {}),
+      source: 'admin',
+    });
+    if (!group) {
+      res.status(400).json({
+        error: 'يرجى إدخال كلمتين مترادفتين على الأقل لتوسيع الفهم الدلالي.',
+      });
+      return;
+    }
+    await runLocked(async () => {
+      const merged = mergeSynonymGroups([group], db.sovereignSynonymGroups || []);
+      db.sovereignSynonymGroups = merged.groups;
+      registerDynamicSovereignSynonyms(db.sovereignSynonymGroups);
+      appendAudit(
+        actor.name,
+        actor.role,
+        `إضافة مجموعة مرادفات دلالية (${group.labelAr})`,
+        group.terms.join('، '),
+        'info'
+      );
+      await saveDb?.();
+    });
+    res.json({
+      success: true,
+      group,
+      synonymGroups: db.sovereignSynonymGroups || [],
+    });
+  });
+
+  app.delete('/api/ai/sovereign-synonyms/:id', async (req, res) => {
+    const actor = requireMentorAdmin(req, res);
+    if (!actor) return;
+    const id = sanitizePlainText(String(req.params.id || ''), 80);
+    await runLocked(async () => {
+      db.sovereignSynonymGroups = (db.sovereignSynonymGroups || []).filter(
+        (g) => g.id !== id
+      );
+      registerDynamicSovereignSynonyms(db.sovereignSynonymGroups);
+      await saveDb?.();
+    });
+    res.json({
+      success: true,
+      synonymGroups: db.sovereignSynonymGroups || [],
+    });
+  });
+
+  app.post('/api/ai/sovereign-voice-scripts', async (req, res) => {
+    const actor = requireMentorAdmin(req, res);
+    if (!actor) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const script = sanitizeVoiceScriptEntry({
+      ...body,
+      source: 'admin',
+    });
+    if (!script) {
+      res.status(400).json({
+        error: 'يرجى إدخال عبارة صوتية واضحة (4 أحرف على الأقل).',
+      });
+      return;
+    }
+
+    const spokenTtsText =
+      formatNaturalArabicForTts(script.textAr, 240, script.dialect) || script.textAr;
+
+    if (body.synthesizeClip === true && process.env.GEMINI_API_KEY?.trim()) {
+      const styleDirective = buildGenderMatchedTtsStyle({
+        voiceName: script.voiceName,
+        dialect: script.dialect,
+        personaGender:
+          script.voiceName === 'Kore' || script.voiceName === 'Zephyr'
+            ? 'female'
+            : 'male',
+        personaStylePrompt: script.stylePrompt,
+      });
+      const synth = await synthesizeGeminiSpeech({
+        text: spokenTtsText,
+        ttsModel:
+          db.config?.aiAssistantSettings?.ttsModel || 'gemini-3.8-flash-tts',
+        voiceName: script.voiceName,
+        styleDirective,
+      }).catch(() => null);
+      if (synth) {
+        const meta = saveSovereignVoiceClipToDisk(resolvedVoiceBankDir, {
+          ttsText: spokenTtsText,
+          voiceName: script.voiceName,
+          dialect: script.dialect,
+          speechRate: 1.0,
+          audioBase64: synth.wavData,
+          mimeType: 'audio/wav',
+          engine: 'gemini_neural',
+          ttsModel: synth.modelUsed,
+        });
+        if (meta) {
+          script.cachedClipKey = meta.key;
+          script.audioEngine = synth.modelUsed;
+        }
+      }
+    }
+
+    await runLocked(async () => {
+      const merged = mergeVoiceScripts([script], db.sovereignVoiceLibrary || []);
+      db.sovereignVoiceLibrary = merged.scripts;
+      await saveDb?.();
+    });
+
+    res.json({
+      success: true,
+      script,
+      voiceLibrary: db.sovereignVoiceLibrary || [],
+      voiceBankStats: getSovereignVoiceBankStats(resolvedVoiceBankDir),
+    });
+  });
+
+  app.delete('/api/ai/sovereign-voice-scripts/:id', async (req, res) => {
+    const actor = requireMentorAdmin(req, res);
+    if (!actor) return;
+    const id = sanitizePlainText(String(req.params.id || ''), 80);
+    await runLocked(async () => {
+      db.sovereignVoiceLibrary = (db.sovereignVoiceLibrary || []).filter(
+        (s) => s.id !== id
+      );
+      await saveDb?.();
+    });
+    res.json({
+      success: true,
+      voiceLibrary: db.sovereignVoiceLibrary || [],
     });
   });
 
@@ -1262,7 +1620,7 @@ export function registerAiRoutes({
     let repairedCount = 0;
     let addedBuiltInsCount = 0;
 
-    await runLocked(() => {
+    await runLocked(async () => {
       const result = repairAndUpgradeAiAssistantSettings(
         db.config?.aiAssistantSettings
       );
@@ -1276,7 +1634,7 @@ export function registerAiRoutes({
         `مصحّحة: ${repairedCount} · مضافة: ${addedBuiltInsCount}`,
         'info'
       );
-      saveDb?.();
+      await saveDb?.();
     });
 
     res.json({
@@ -1285,7 +1643,10 @@ export function registerAiRoutes({
       addedBuiltInsCount,
       aiAssistantSettings: db.config.aiAssistantSettings,
       calibration: runLahgtnaVoiceCalibrationAudit(),
-      sovereignSummary: getSovereignModelSummary(db),
+      sovereignSummary: getSovereignModelSummary(
+        db,
+        getSovereignVoiceBankStats(resolvedVoiceBankDir).clipsCount
+      ),
     });
   });
 
@@ -1624,23 +1985,7 @@ export function registerAiRoutes({
     });
   });
 
-  const geminiTtsCooldownUntil = new Map<string, number>();
-  const isGeminiTtsRateLimited = (err: unknown): boolean => {
-    const raw = err instanceof Error ? err.message : String(err || '');
-    return /429|resource_exhausted|rate limit|quota|limit:\s*0/i.test(raw);
-  };
-
-  interface ServerTtsCacheEntry {
-    clips: string[];
-    mimeType: string;
-    engine: string;
-    ttsModel?: string;
-    localNeural?: boolean;
-    expiresAt: number;
-  }
-  const SERVER_TTS_CACHE_MAX = 120;
-  const SERVER_TTS_CACHE_TTL_MS = 30 * 60_000;
-  const serverTtsAudioCache = new Map<string, ServerTtsCacheEntry>();
+  // (geminiTtsCooldownUntil & serverTtsAudioCache are declared above status routes)
 
   function getCachedServerTts(key: string): ServerTtsCacheEntry | null {
     const hit = serverTtsAudioCache.get(key);
@@ -1668,24 +2013,26 @@ export function registerAiRoutes({
 
   async function synthesizeGeminiSpeech(params: {
     text: string;
-    ttsModel: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts';
+    ttsModel: string;
     voiceName: GeminiPrebuiltVoiceName;
     styleDirective: string;
-  }): Promise<string | null> {
+  }): Promise<{ wavData: string; modelUsed: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts' } | null> {
     const client = getAudioAiClient();
     if (!client) return null;
     const now = Date.now();
-    const candidateModels: ('gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts')[] =
-      params.ttsModel === 'gemini-3.8-flash-tts'
-        ? ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']
-        : ['gemini-3.8-flash-lite-tts'];
+    const candidates: Array<'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts'> =
+      params.ttsModel === 'gemini-3.8-flash-lite-tts'
+        ? ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts']
+        : ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
 
-    for (const modelId of candidateModels) {
+    for (const modelId of candidates) {
       const blockedUntil = geminiTtsCooldownUntil.get(modelId) || 0;
       if (now < blockedUntil) continue;
+
       let fastTimer: ReturnType<typeof setTimeout> | null = null;
       try {
-        const reqSignal = AbortSignal.timeout(6_500);
+        const timeoutMs = modelId === 'gemini-3.8-flash-lite-tts' ? 10_000 : 12_000;
+        const reqSignal = AbortSignal.timeout(timeoutMs);
         const sdkPromise = client.interactions.create(
           {
             model: modelId,
@@ -1696,7 +2043,9 @@ export function registerAiRoutes({
                 annotations: [
                   {
                     type: 'speech_metadata',
-                    style: params.styleDirective,
+                    style:
+                      params.styleDirective ||
+                      'Calm, warm, natural Arabic voice, relaxed everyday pacing.',
                   },
                 ],
               },
@@ -1706,18 +2055,21 @@ export function registerAiRoutes({
               speech_config: [
                 {
                   language: 'ar-XA',
-                  voice: params.voiceName,
+                  voice: params.voiceName || 'Charon',
                 },
               ],
             },
             store: false,
           } as Parameters<typeof client.interactions.create>[0],
-          { timeout: 6_500, maxRetries: 0, signal: reqSignal } as Parameters<
+          { timeout: timeoutMs, maxRetries: 0, signal: reqSignal } as Parameters<
             typeof client.interactions.create
           >[1]
         );
         const timeoutPromise = new Promise<never>((_, reject) => {
-          fastTimer = setTimeout(() => reject(new Error('GEMINI_TTS_FAST_TIMEOUT')), 7_000);
+          fastTimer = setTimeout(
+            () => reject(new Error('GEMINI_TTS_TIMEOUT')),
+            timeoutMs + 500
+          );
         });
         const interaction = await Promise.race([sdkPromise, timeoutPromise]);
         if (fastTimer) clearTimeout(fastTimer);
@@ -1725,23 +2077,31 @@ export function registerAiRoutes({
           interaction as unknown as { output_audio?: { data?: string } }
         )?.output_audio?.data;
         if (typeof wavData === 'string' && wavData.length > 64) {
-          return wavData;
+          return { wavData, modelUsed: modelId };
         }
       } catch (err) {
         if (fastTimer) clearTimeout(fastTimer);
+        const msg = err instanceof Error ? err.message : '';
         if (isGeminiTtsRateLimited(err)) {
-          const until = Date.now() + 15 * 60_000;
-          geminiTtsCooldownUntil.set('gemini-3.8-flash-tts', until);
-          geminiTtsCooldownUntil.set('gemini-3.8-flash-lite-tts', until);
-          break;
+          // Cool down only this rate-limited model for a brief 15s window instead of 10 minutes
+          geminiTtsCooldownUntil.set(modelId, Date.now() + 15_000);
+        } else if (msg !== 'GEMINI_TTS_TIMEOUT' && !/abort|timeout/i.test(msg)) {
+          geminiTtsCooldownUntil.set(modelId, Date.now() + 10_000);
         }
-        // Briefly cooldown transient 503/timeout/unsupported errors to avoid stalls on subsequent turns
-        geminiTtsCooldownUntil.set(modelId, Date.now() + 120_000);
-        continue;
       }
     }
     return null;
   }
+
+  startGeminiMentorScheduler({
+    db,
+    voiceBankDir: resolvedVoiceBankDir,
+    withDbLock,
+    saveDb,
+    resolveGeminiModel,
+    synthesizeGeminiVoiceClip: synthesizeGeminiSpeech,
+    disabled: Boolean(disableBackgroundScheduler),
+  });
 
   async function synthesizeArabicCloudSpeech(text: string): Promise<string[]> {
     const chunks = splitArabicTextForTts(text, 180);
@@ -1791,6 +2151,8 @@ export function registerAiRoutes({
       stylePrompt?: string;
       ttsModel?: string;
       speechRate?: number;
+      section?: string;
+      preferGeminiNeural?: boolean;
     };
 
     const rawText = sanitizeAiPromptText(body.text, 650);
@@ -1825,9 +2187,27 @@ export function registerAiRoutes({
       'hadhrami',
       'yemeni_balanced',
     ]);
+    const validSections = new Set<string>([
+      'storefront',
+      'transport',
+      'haraj',
+      'real_estate',
+      'healthcare',
+      'jobs',
+      'tracking',
+      'driver',
+      'merchant',
+      'business',
+      'craftsman',
+      'medical',
+      'doctor',
+      'admin',
+      'easy_mode',
+      'auth',
+      'pending',
+    ]);
 
     const resolvedVoice: GeminiPrebuiltVoiceName =
-      isAdminOrStaff &&
       typeof body.voiceName === 'string' &&
       validVoices.has(body.voiceName as GeminiPrebuiltVoiceName)
         ? (body.voiceName as GeminiPrebuiltVoiceName)
@@ -1839,13 +2219,24 @@ export function registerAiRoutes({
         ? (body.dialect as YemeniDialectRegion)
         : dialect;
 
+    const resolvedSection =
+      typeof body.section === 'string' && validSections.has(body.section)
+        ? body.section
+        : undefined;
+
     const resolvedRate =
       typeof body.speechRate === 'number' && Number.isFinite(body.speechRate)
         ? Math.min(1.35, Math.max(0.7, Number(body.speechRate.toFixed(2))))
         : persona.speechRate ?? 1.0;
 
-    const ttsText =
-      formatReplyForVoiceSpeech(rawText, resolvedDialect, 640) || rawText;
+    const callerDisablesGemini = body.preferGeminiNeural === false;
+    const effectiveGeminiEnabled =
+      settings.useServerGeminiTts !== false && !callerDisablesGemini;
+    const useGeminiEngine =
+      effectiveGeminiEnabled && Boolean(process.env.GEMINI_API_KEY?.trim());
+    const ttsText = useGeminiEngine
+      ? formatNaturalArabicForTts(rawText, 640, resolvedDialect) || rawText
+      : formatReplyForVoiceSpeech(rawText, resolvedDialect, 640) || rawText;
 
     const resolvedTtsModel: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts' =
       body.ttsModel === 'gemini-3.8-flash-lite-tts' ||
@@ -1853,15 +2244,26 @@ export function registerAiRoutes({
         ? body.ttsModel
         : settings.ttsModel || 'gemini-3.8-flash-tts';
 
-    const styleDirective = buildTtsStyleDirective({
-      dialect: resolvedDialect,
-      personaStylePrompt:
-        isAdminOrStaff && typeof body.stylePrompt === 'string'
-          ? body.stylePrompt
-          : persona.ttsStylePrompt,
-    });
+    const styleDirective =
+      isAdminOrStaff && typeof body.stylePrompt === 'string' && body.stylePrompt.trim()
+        ? buildTtsStyleDirective({
+            dialect: resolvedDialect,
+            personaStylePrompt: body.stylePrompt,
+          })
+        : buildGenderMatchedTtsStyle({
+            voiceName: resolvedVoice,
+            dialect: resolvedDialect,
+            personaGender: persona.gender,
+            personaStylePrompt: persona.ttsStylePrompt,
+            section: resolvedSection,
+          });
 
-    const ttsCacheKey = `${ttsText}|${resolvedTtsModel}|${resolvedVoice}|${resolvedDialect}|${resolvedRate}|${settings.useServerGeminiTts !== false ? 'g' : 'c'}`;
+    const ttsStyleKey = crypto
+      .createHash('sha256')
+      .update(`${persona.id}|${persona.gender}|${styleDirective}`)
+      .digest('hex')
+      .slice(0, 16);
+    const ttsCacheKey = `v7|${ttsText}|${resolvedTtsModel}|${resolvedVoice}|${resolvedDialect}|${resolvedSection || 'default'}|${resolvedRate}|${ttsStyleKey}|${useGeminiEngine ? 'g' : 'c'}`;
     const cachedHit = getCachedServerTts(ttsCacheKey);
     if (cachedHit) {
       res.json({
@@ -1871,6 +2273,7 @@ export function registerAiRoutes({
         engine: cachedHit.engine,
         ttsModel: cachedHit.ttsModel,
         localNeural: cachedHit.localNeural,
+        fallbackReason: cachedHit.fallbackReason,
         voiceName: resolvedVoice,
         dialect: resolvedDialect,
         personaName: persona.name,
@@ -1880,69 +2283,161 @@ export function registerAiRoutes({
       return;
     }
 
-    if (settings.useServerGeminiTts !== false && process.env.GEMINI_API_KEY?.trim()) {
-      try {
-        const geminiWav = await synthesizeGeminiSpeech({
-          text: ttsText,
-          ttsModel: resolvedTtsModel,
-          voiceName: resolvedVoice,
-          styleDirective,
-        });
-        if (geminiWav) {
-          setCachedServerTts(ttsCacheKey, {
-            clips: [geminiWav],
-            mimeType: 'audio/wav',
-            engine: 'gemini_neural',
-            ttsModel: resolvedTtsModel,
-          });
-          res.json({
-            audioBase64: geminiWav,
-            clips: [geminiWav],
-            mimeType: 'audio/wav',
-            engine: 'gemini_neural',
-            ttsModel: resolvedTtsModel,
+    if (!callerDisablesGemini) {
+      const naturalCandidate =
+        formatNaturalArabicForTts(rawText, 640, resolvedDialect) || rawText;
+      const diskCandidates = Array.from(
+        new Set([ttsText, naturalCandidate, rawText].filter(Boolean))
+      );
+      const rateCandidates = Array.from(new Set([resolvedRate, 1.0]));
+      let diskClip: ReturnType<typeof getSovereignVoiceClipFromDisk> = null;
+      for (const candidateText of diskCandidates) {
+        for (const candidateRate of rateCandidates) {
+          diskClip = getSovereignVoiceClipFromDisk(resolvedVoiceBankDir, {
+            ttsText: candidateText,
             voiceName: resolvedVoice,
             dialect: resolvedDialect,
-            personaName: persona.name,
-            speechRate: resolvedRate,
+            speechRate: candidateRate,
           });
-          return;
+          if (diskClip) break;
         }
-      } catch {
-        // Fall through cleanly to Arabic cloud speech synthesis
+        if (diskClip) break;
       }
-    }
-
-    // Always-free unlimited local Arabic Neural WAV engine (Piper ONNX on server)
-    try {
-      const localWav = await synthesizeLocalPiperWav({
-        text: ttsText,
-        speechRate: resolvedRate,
-      });
-      if (localWav) {
+      if (diskClip) {
         setCachedServerTts(ttsCacheKey, {
-          clips: [localWav],
-          mimeType: 'audio/wav',
-          engine: 'piper_neural_local',
-          ttsModel: LOCAL_PIPER_MODEL_ID,
-          localNeural: true,
+          clips: diskClip.clips,
+          mimeType: diskClip.mimeType,
+          engine: diskClip.engine,
+          ttsModel: diskClip.ttsModel,
         });
         res.json({
-          audioBase64: localWav,
-          clips: [localWav],
-          mimeType: 'audio/wav',
-          engine: 'piper_neural_local',
-          ttsModel: LOCAL_PIPER_MODEL_ID,
-          localNeural: true,
+          audioBase64: diskClip.clips[0],
+          clips: diskClip.clips,
+          mimeType: diskClip.mimeType,
+          engine: diskClip.engine,
+          ttsModel: diskClip.ttsModel,
           voiceName: resolvedVoice,
           dialect: resolvedDialect,
           personaName: persona.name,
           speechRate: resolvedRate,
+          cached: true,
+          diskBank: true,
         });
         return;
       }
-    } catch {
-      // Fall through cleanly to Arabic cloud speech synthesis
+    }
+
+    const engineOrder = resolveSpeechEngineOrder(settings);
+
+    let synthesizedResult: {
+      audioBase64: string;
+      clips: string[];
+      mimeType: string;
+      engine: string;
+      ttsModel?: string;
+    } | null = null;
+
+    for (const eng of engineOrder) {
+      if (synthesizedResult) break;
+      if (eng === 'azure' && isAzureSpeechConfigured()) {
+        try {
+          const azureResult = await synthesizeAzureYeWav({
+            text: ttsText,
+            speechRate: resolvedRate,
+            gender: persona?.gender === 'male' ? 'male' : persona?.gender === 'female' ? 'female' : null,
+          });
+          if (azureResult?.wavBase64) {
+            synthesizedResult = {
+              audioBase64: azureResult.wavBase64,
+              clips: [azureResult.wavBase64],
+              mimeType: 'audio/wav',
+              engine: 'azure_ye_neural',
+              ttsModel: azureResult.voiceUsed,
+            };
+          }
+        } catch {}
+      } else if (eng === 'gemini' && effectiveGeminiEnabled && process.env.GEMINI_API_KEY?.trim()) {
+        try {
+          const geminiResult = await synthesizeGeminiSpeech({
+            text: ttsText,
+            ttsModel: resolvedTtsModel,
+            voiceName: resolvedVoice,
+            styleDirective,
+          });
+          if (geminiResult?.wavData) {
+            synthesizedResult = {
+              audioBase64: geminiResult.wavData,
+              clips: [geminiResult.wavData],
+              mimeType: 'audio/wav',
+              engine: 'gemini_neural',
+              ttsModel: geminiResult.modelUsed,
+            };
+          }
+        } catch {}
+      } else if (eng === 'piper') {
+        try {
+          const localWav = await synthesizeLocalPiperWav({
+            text: ttsText,
+            speechRate: resolvedRate,
+          });
+          if (localWav) {
+            synthesizedResult = {
+              audioBase64: localWav,
+              clips: [localWav],
+              mimeType: 'audio/wav',
+              engine: 'piper_neural_local',
+              ttsModel: LOCAL_PIPER_MODEL_ID,
+            };
+          }
+        } catch {}
+      }
+    }
+
+    if (synthesizedResult) {
+      setCachedServerTts(ttsCacheKey, {
+        clips: synthesizedResult.clips,
+        mimeType: synthesizedResult.mimeType,
+        engine: synthesizedResult.engine,
+        ttsModel: synthesizedResult.ttsModel,
+        localNeural: synthesizedResult.engine === 'piper_neural_local',
+      });
+      const savedDisk = saveSovereignVoiceClipToDisk(resolvedVoiceBankDir, {
+        ttsText,
+        voiceName: resolvedVoice,
+        dialect: resolvedDialect,
+        speechRate: resolvedRate,
+        audioBase64: synthesizedResult.audioBase64,
+        mimeType: (synthesizedResult.mimeType === 'audio/mpeg' ? 'audio/mpeg' : 'audio/wav') as ('audio/wav' | 'audio/mpeg'),
+        engine: synthesizedResult.engine,
+        ttsModel: synthesizedResult.ttsModel || 'default-model',
+      });
+      if (savedDisk) {
+        void runLocked(async () => {
+          const mentor = sanitizeGeminiMentorState(db.geminiMentorState);
+          const diskStats = getSovereignVoiceBankStats(resolvedVoiceBankDir);
+          db.geminiMentorState = {
+            ...mentor,
+            totalVoiceClipsCached: Math.max(
+              mentor.totalVoiceClipsCached,
+              diskStats.clipsCount
+            ),
+          };
+          await saveDb?.();
+        });
+      }
+      res.json({
+        audioBase64: synthesizedResult.audioBase64,
+        clips: synthesizedResult.clips,
+        mimeType: synthesizedResult.mimeType,
+        engine: synthesizedResult.engine,
+        ttsModel: synthesizedResult.ttsModel,
+        voiceName: resolvedVoice,
+        dialect: resolvedDialect,
+        personaName: persona.name,
+        speechRate: resolvedRate,
+        localNeural: synthesizedResult.engine === 'piper_neural_local',
+      });
+      return;
     }
 
     try {
@@ -1951,16 +2446,21 @@ export function registerAiRoutes({
         throw new Error('Empty audio synthesis payload');
       }
 
+      const fallbackReason = resolveFallbackReason(effectiveGeminiEnabled);
       setCachedServerTts(ttsCacheKey, {
         clips,
         mimeType: 'audio/mpeg',
         engine: 'arabic_cloud_tts',
+        ttsModel: resolvedTtsModel,
+        fallbackReason,
       });
       res.json({
         audioBase64: clips[0],
         clips,
         mimeType: 'audio/mpeg',
         engine: 'arabic_cloud_tts',
+        ttsModel: resolvedTtsModel,
+        fallbackReason,
         voiceName: resolvedVoice,
         dialect: resolvedDialect,
         personaName: persona.name,
@@ -1986,6 +2486,8 @@ export function registerAiRoutes({
       voiceName?: string;
       ttsModel?: string;
       speechRate?: number;
+      section?: string;
+      preferGeminiNeural?: boolean;
     };
     const rawText = sanitizeAiPromptText(body.text, 240);
     if (rawText.length < 2) {
@@ -2009,6 +2511,25 @@ export function registerAiRoutes({
       'hadhrami',
       'yemeni_balanced',
     ]);
+    const validSections = new Set<string>([
+      'storefront',
+      'transport',
+      'haraj',
+      'real_estate',
+      'healthcare',
+      'jobs',
+      'tracking',
+      'driver',
+      'merchant',
+      'business',
+      'craftsman',
+      'medical',
+      'doctor',
+      'admin',
+      'easy_mode',
+      'auth',
+      'pending',
+    ]);
     const resolvedVoice: GeminiPrebuiltVoiceName =
       typeof body.voiceName === 'string' &&
       validVoices.has(body.voiceName as GeminiPrebuiltVoiceName)
@@ -2019,6 +2540,10 @@ export function registerAiRoutes({
       validDialects.has(body.dialect as YemeniDialectRegion)
         ? (body.dialect as YemeniDialectRegion)
         : defaultDialect || 'yemeni_balanced';
+    const resolvedSection =
+      typeof body.section === 'string' && validSections.has(body.section)
+        ? body.section
+        : undefined;
     const resolvedTtsModel: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts' =
       body.ttsModel === 'gemini-3.8-flash-lite-tts' ||
       body.ttsModel === 'gemini-3.8-flash-tts'
@@ -2029,13 +2554,27 @@ export function registerAiRoutes({
         ? Math.min(1.3, Math.max(0.75, Number(body.speechRate.toFixed(2))))
         : persona.speechRate ?? 1.0;
 
-    const ttsText =
-      formatReplyForVoiceSpeech(rawText, resolvedDialect, 240) || rawText;
-    const styleDirective = buildTtsStyleDirective({
+    const callerDisablesGemini = body.preferGeminiNeural === false;
+    const effectiveGeminiEnabled =
+      settings.useServerGeminiTts !== false && !callerDisablesGemini;
+    const useGeminiEngine =
+      effectiveGeminiEnabled && Boolean(process.env.GEMINI_API_KEY?.trim());
+    const ttsText = useGeminiEngine
+      ? formatNaturalArabicForTts(rawText, 240, resolvedDialect) || rawText
+      : formatReplyForVoiceSpeech(rawText, resolvedDialect, 240) || rawText;
+    const styleDirective = buildGenderMatchedTtsStyle({
+      voiceName: resolvedVoice,
       dialect: resolvedDialect,
+      personaGender: persona.gender,
       personaStylePrompt: persona.ttsStylePrompt,
+      section: resolvedSection,
     });
-    const publicCacheKey = `pub|${ttsText}|${resolvedTtsModel}|${resolvedVoice}|${resolvedDialect}|${resolvedRate}|${settings.useServerGeminiTts !== false ? 'g' : 'c'}`;
+    const publicStyleKey = crypto
+      .createHash('sha256')
+      .update(`${persona.id}|${persona.gender}|${styleDirective}`)
+      .digest('hex')
+      .slice(0, 16);
+    const publicCacheKey = `pub_v7|${ttsText}|${resolvedTtsModel}|${resolvedVoice}|${resolvedDialect}|${resolvedSection || 'default'}|${resolvedRate}|${publicStyleKey}|${useGeminiEngine ? 'g' : 'c'}`;
     const cachedHit = getCachedServerTts(publicCacheKey);
     if (cachedHit) {
       res.json({
@@ -2045,6 +2584,7 @@ export function registerAiRoutes({
         engine: cachedHit.engine,
         ttsModel: cachedHit.ttsModel || resolvedTtsModel,
         localNeural: cachedHit.localNeural,
+        fallbackReason: cachedHit.fallbackReason,
         voiceName: resolvedVoice,
         dialect: resolvedDialect,
         speechRate: resolvedRate,
@@ -2053,67 +2593,158 @@ export function registerAiRoutes({
       return;
     }
 
-    if (settings.useServerGeminiTts !== false && process.env.GEMINI_API_KEY?.trim()) {
-      try {
-        const geminiWav = await synthesizeGeminiSpeech({
-          text: ttsText,
-          ttsModel: resolvedTtsModel,
-          voiceName: resolvedVoice,
-          styleDirective,
-        });
-        if (geminiWav) {
-          setCachedServerTts(publicCacheKey, {
-            clips: [geminiWav],
-            mimeType: 'audio/wav',
-            engine: 'gemini_neural',
-            ttsModel: resolvedTtsModel,
-          });
-          res.json({
-            audioBase64: geminiWav,
-            clips: [geminiWav],
-            mimeType: 'audio/wav',
-            engine: 'gemini_neural',
-            ttsModel: resolvedTtsModel,
+    if (!callerDisablesGemini) {
+      const naturalCandidate =
+        formatNaturalArabicForTts(rawText, 240, resolvedDialect) || rawText;
+      const diskCandidates = Array.from(
+        new Set([ttsText, naturalCandidate, rawText].filter(Boolean))
+      );
+      const rateCandidates = Array.from(new Set([resolvedRate, 1.0]));
+      let diskClip: ReturnType<typeof getSovereignVoiceClipFromDisk> = null;
+      for (const candidateText of diskCandidates) {
+        for (const candidateRate of rateCandidates) {
+          diskClip = getSovereignVoiceClipFromDisk(resolvedVoiceBankDir, {
+            ttsText: candidateText,
             voiceName: resolvedVoice,
             dialect: resolvedDialect,
-            speechRate: resolvedRate,
+            speechRate: candidateRate,
           });
-          return;
+          if (diskClip) break;
         }
-      } catch {
-        // Fall through instantaneously to Arabic Cloud TTS
+        if (diskClip) break;
       }
-    }
-
-    // Always-free unlimited local Arabic Neural WAV engine (Piper ONNX on server)
-    try {
-      const localWav = await synthesizeLocalPiperWav({
-        text: ttsText,
-        speechRate: resolvedRate,
-      });
-      if (localWav) {
+      if (diskClip) {
         setCachedServerTts(publicCacheKey, {
-          clips: [localWav],
-          mimeType: 'audio/wav',
-          engine: 'piper_neural_local',
-          ttsModel: LOCAL_PIPER_MODEL_ID,
-          localNeural: true,
+          clips: diskClip.clips,
+          mimeType: diskClip.mimeType,
+          engine: diskClip.engine,
+          ttsModel: diskClip.ttsModel,
         });
         res.json({
-          audioBase64: localWav,
-          clips: [localWav],
-          mimeType: 'audio/wav',
-          engine: 'piper_neural_local',
-          ttsModel: LOCAL_PIPER_MODEL_ID,
-          localNeural: true,
+          audioBase64: diskClip.clips[0],
+          clips: diskClip.clips,
+          mimeType: diskClip.mimeType,
+          engine: diskClip.engine,
+          ttsModel: diskClip.ttsModel,
           voiceName: resolvedVoice,
           dialect: resolvedDialect,
           speechRate: resolvedRate,
+          cached: true,
+          diskBank: true,
         });
         return;
       }
-    } catch {
-      // Fall through cleanly to Arabic Cloud TTS
+    }
+
+    const engineOrder = resolveSpeechEngineOrder(settings);
+
+    let pubSynthesizedResult: {
+      audioBase64: string;
+      clips: string[];
+      mimeType: string;
+      engine: string;
+      ttsModel?: string;
+    } | null = null;
+
+    for (const eng of engineOrder) {
+      if (pubSynthesizedResult) break;
+      if (eng === 'azure' && isAzureSpeechConfigured()) {
+        try {
+          const azureResult = await synthesizeAzureYeWav({
+            text: ttsText,
+            speechRate: resolvedRate,
+          });
+          if (azureResult?.wavBase64) {
+            pubSynthesizedResult = {
+              audioBase64: azureResult.wavBase64,
+              clips: [azureResult.wavBase64],
+              mimeType: 'audio/wav',
+              engine: 'azure_ye_neural',
+              ttsModel: azureResult.voiceUsed,
+            };
+          }
+        } catch {}
+      } else if (eng === 'gemini' && effectiveGeminiEnabled && process.env.GEMINI_API_KEY?.trim()) {
+        try {
+          const geminiResult = await synthesizeGeminiSpeech({
+            text: ttsText,
+            ttsModel: resolvedTtsModel,
+            voiceName: resolvedVoice,
+            styleDirective,
+          });
+          if (geminiResult?.wavData) {
+            pubSynthesizedResult = {
+              audioBase64: geminiResult.wavData,
+              clips: [geminiResult.wavData],
+              mimeType: 'audio/wav',
+              engine: 'gemini_neural',
+              ttsModel: geminiResult.modelUsed,
+            };
+          }
+        } catch {}
+      } else if (eng === 'piper') {
+        try {
+          const localWav = await synthesizeLocalPiperWav({
+            text: ttsText,
+            speechRate: resolvedRate,
+          });
+          if (localWav) {
+            pubSynthesizedResult = {
+              audioBase64: localWav,
+              clips: [localWav],
+              mimeType: 'audio/wav',
+              engine: 'piper_neural_local',
+              ttsModel: LOCAL_PIPER_MODEL_ID,
+            };
+          }
+        } catch {}
+      }
+    }
+
+    if (pubSynthesizedResult) {
+      setCachedServerTts(publicCacheKey, {
+        clips: pubSynthesizedResult.clips,
+        mimeType: pubSynthesizedResult.mimeType,
+        engine: pubSynthesizedResult.engine,
+        ttsModel: pubSynthesizedResult.ttsModel,
+        localNeural: pubSynthesizedResult.engine === 'piper_neural_local',
+      });
+      const savedDisk = saveSovereignVoiceClipToDisk(resolvedVoiceBankDir, {
+        ttsText,
+        voiceName: resolvedVoice,
+        dialect: resolvedDialect,
+        speechRate: resolvedRate,
+        audioBase64: pubSynthesizedResult.audioBase64,
+        mimeType: (pubSynthesizedResult.mimeType === 'audio/mpeg' ? 'audio/mpeg' : 'audio/wav') as ('audio/wav' | 'audio/mpeg'),
+        engine: pubSynthesizedResult.engine,
+        ttsModel: pubSynthesizedResult.ttsModel || 'default-model',
+      });
+      if (savedDisk) {
+        void runLocked(async () => {
+          const mentor = sanitizeGeminiMentorState(db.geminiMentorState);
+          const diskStats = getSovereignVoiceBankStats(resolvedVoiceBankDir);
+          db.geminiMentorState = {
+            ...mentor,
+            totalVoiceClipsCached: Math.max(
+              mentor.totalVoiceClipsCached,
+              diskStats.clipsCount
+            ),
+          };
+          await saveDb?.();
+        });
+      }
+      res.json({
+        audioBase64: pubSynthesizedResult.audioBase64,
+        clips: pubSynthesizedResult.clips,
+        mimeType: pubSynthesizedResult.mimeType,
+        engine: pubSynthesizedResult.engine,
+        ttsModel: pubSynthesizedResult.ttsModel,
+        voiceName: resolvedVoice,
+        dialect: resolvedDialect,
+        speechRate: resolvedRate,
+        localNeural: pubSynthesizedResult.engine === 'piper_neural_local',
+      });
+      return;
     }
 
     try {
@@ -2122,11 +2753,13 @@ export function registerAiRoutes({
         res.status(400).json({ error: 'النص المطلوب نطقه غير صالح.' });
         return;
       }
+      const fallbackReason = resolveFallbackReason(effectiveGeminiEnabled);
       setCachedServerTts(publicCacheKey, {
         clips,
         mimeType: 'audio/mpeg',
         engine: 'arabic_cloud_tts',
         ttsModel: resolvedTtsModel,
+        fallbackReason,
       });
       res.json({
         audioBase64: clips[0],
@@ -2134,6 +2767,7 @@ export function registerAiRoutes({
         mimeType: 'audio/mpeg',
         engine: 'arabic_cloud_tts',
         ttsModel: resolvedTtsModel,
+        fallbackReason,
         voiceName: resolvedVoice,
         dialect: resolvedDialect,
         speechRate: resolvedRate,
@@ -2693,6 +3327,21 @@ export function registerAiRoutes({
       const rawText = response.text || '';
       const parsed = parseAiAssistantJson(rawText);
 
+      // Passively distill real Gemini Q&A into Sovereign Knowledge Base when Permanent Mentor mode is enabled
+      void runLocked(async () => {
+        const distilled = distillCloudInteractionIntoSovereign({
+          db,
+          prompt: cleanPrompt,
+          reply: parsed.reply,
+          interfaceDomain,
+          generatedTitle: parsed.generatedTitle,
+          promoHint: parsed.promoOfferText,
+        });
+        if (distilled.learned) {
+          await saveDb?.();
+        }
+      });
+
       appendAudit(
         actor.name,
         actor.role,
@@ -2916,4 +3565,3 @@ export function registerAiRoutes({
     fs.createReadStream(filePath).pipe(res);
   });
 }
-

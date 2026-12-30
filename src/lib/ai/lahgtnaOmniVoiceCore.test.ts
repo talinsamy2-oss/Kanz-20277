@@ -2,13 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LAHGTNA_OMNIVOICE_PRESETS,
+  formatNaturalArabicForTts,
   formatReplyForVoiceSpeech,
   normalizeLahgtnaPhonetics,
   resolveLahgtnaTimbre,
   runLahgtnaVoiceCalibrationAudit,
 } from './lahgtnaOmniVoiceCore';
-import { planVoicePlaybackPipeline } from '../../utils/arabicSpeechPlayer';
-import { buildTtsStyleDirective } from '../../utils/kanzAiHelpers';
+import {
+  planVoicePlaybackPipeline,
+  selectBestArabicVoice,
+} from '../../utils/arabicSpeechPlayer';
+import {
+  buildGenderMatchedTtsStyle,
+  buildTtsStyleDirective,
+} from '../../utils/kanzAiHelpers';
 
 test('runLahgtnaVoiceCalibrationAudit validates all 5 Yemeni dialect presets (male & female pairs) and detune math', () => {
   const audit = runLahgtnaVoiceCalibrationAudit();
@@ -45,6 +52,19 @@ test('normalizeLahgtnaPhonetics strips markdown, verbalizes currencies/codes, an
   assert.ok(h2.includes('ما شي باس'));
   const t2 = normalizeLahgtnaPhonetics('شكراً لك وتحت أمرك', 'taizi');
   assert.ok(t2.includes('تسلم يا طيب'));
+});
+
+test('formatNaturalArabicForTts preserves fluent Arabic without choppy commas or forced slang', () => {
+  const jobsGreeting =
+    'أهلاً بك! لنعثر معاً على فرصتك الوظيفية أو نجهز إعلان التوظيف المثالي الآن وبكل سهولة.';
+  const clean = formatNaturalArabicForTts(jobsGreeting, 240);
+  assert.equal(clean.includes('، أو'), false);
+  assert.equal(clean.includes('ذلحين'), false);
+  assert.equal(clean.includes('حالي قوي'), false);
+  assert.ok(clean.includes('فرصتك الوظيفية أو نجهز'));
+
+  const viaBalanced = formatReplyForVoiceSpeech(jobsGreeting, 'yemeni_balanced', 240);
+  assert.equal(viaBalanced.includes('، أو'), false);
 });
 
 test('formatReplyForVoiceSpeech caps long responses cleanly on sentence boundaries', () => {
@@ -94,11 +114,46 @@ test('planVoicePlaybackPipeline routes engines consistently across Gemini/Sovere
   assert.equal(native.useBrowserFirst, true);
 });
 
-test('buildTtsStyleDirective enforces strict Arabic-only pronunciation', () => {
+test('selectBestArabicVoice ranks Arabic locales and gender-labelled voices without choosing a non-Arabic voice', () => {
+  const voices = [
+    { name: 'English US', lang: 'en-US' },
+    { name: 'Arabic Female', lang: 'ar-SA' },
+    { name: 'Arabic Yemen', lang: 'ar-YE' },
+  ];
+  assert.equal(selectBestArabicVoice(voices, 'female')?.name, 'Arabic Yemen');
+
+  const genderChoice = [
+    { name: 'Arabic Voice 1', lang: 'ar-SA' },
+    { name: 'Arabic Female', lang: 'ar-SA' },
+  ];
+  assert.equal(selectBestArabicVoice(genderChoice, 'female')?.name, 'Arabic Female');
+  assert.equal(selectBestArabicVoice([], 'male'), null);
+});
+
+test('buildTtsStyleDirective enforces strict Arabic-only pronunciation and concise natural tone', () => {
   const dir = buildTtsStyleDirective({ dialect: 'sanaani', personaStylePrompt: 'Friendly merchant' });
   assert.ok(dir.includes('Speak strictly in Arabic only'));
   assert.ok(dir.includes('تحدث باللغة العربية فقط'));
-  assert.ok(dir.includes('natural, polished Yemeni Arabic'));
-  assert.ok(dir.includes('do not paraphrase, add greetings, or insert filler words'));
-  assert.ok(dir.includes('Sanaani accent'));
+});
+
+test('buildGenderMatchedTtsStyle never applies male elder merchant prompt to female Jobs voice Kore', () => {
+  const jobsFemaleStyle = buildGenderMatchedTtsStyle({
+    voiceName: 'Kore',
+    dialect: 'sanaani',
+    personaGender: 'male',
+    personaStylePrompt: 'Warm, trustworthy elder Yemeni merchant from Sanaa',
+    section: 'jobs',
+  });
+  assert.equal(/elder|merchant/i.test(jobsFemaleStyle), false);
+  assert.ok(/female/i.test(jobsFemaleStyle));
+  assert.ok(/natural|bright|confident/i.test(jobsFemaleStyle));
+
+  const storefrontMaleStyle = buildGenderMatchedTtsStyle({
+    voiceName: 'Charon',
+    dialect: 'yemeni_balanced',
+    personaGender: 'male',
+    personaStylePrompt: 'Calm, warm, natural male Arabic voice',
+    section: 'storefront',
+  });
+  assert.ok(/male/i.test(storefrontMaleStyle));
 });

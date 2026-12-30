@@ -22,7 +22,8 @@
     "db:migrate": "drizzle-kit migrate --config src/db/drizzle.config.ts",
     "db:push": "drizzle-kit push --config src/db/drizzle.config.ts",
     "vscode:verify": "npm run lint && npm test && npm run build && npm run check:bundle",
-    "check:bundle": "node -e \"const fs=require('node:fs');const path=require('node:path');const bad=['legacy-admin-identifier','legacy-admin-email','INITIAL_USERS','scrypt$','x-actor-id','googleVerified'];function walk(dir){for(const entry of fs.readdirSync(dir,{withFileTypes:true})){const file=path.join(dir,entry.name);if(entry.isDirectory()){walk(file);}else if(/\\\\.(js|html|css|json)$/.test(entry.name)){const content=fs.readFileSync(file,'utf8');for(const marker of bad){if(content.includes(marker)){console.error('LEAK:',marker,'in',file);process.exit(1);}}}}}walk('dist');console.log('Bundle clean');\""
+    "check:bundle": "node -e \"const fs=require('node:fs');const path=require('node:path');const bad=['legacy-admin-identifier','legacy-admin-email','INITIAL_USERS','scrypt$','x-actor-id','googleVerified'];function walk(dir){for(const entry of fs.readdirSync(dir,{withFileTypes:true})){const file=path.join(dir,entry.name);if(entry.isDirectory()){walk(file);}else if(/\\\\.(js|html|css|json)$/.test(entry.name)){const content=fs.readFileSync(file,'utf8');for(const marker of bad){if(content.includes(marker)){console.error('LEAK:',marker,'in',file);process.exit(1);}}}}}walk('dist');console.log('Bundle clean');\"",
+    "android:apk": "bash scripts/build-apk.sh"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

@@ -246,7 +246,7 @@ export function registerHelperCharacterRoutes(deps: HelperCharacterRouteDeps): v
           helperCharactersConfig: sanitized,
         };
       }
-      saveDb?.();
+      await saveDb?.();
     };
     if (withDbLock) {
       await withDbLock(runSave);

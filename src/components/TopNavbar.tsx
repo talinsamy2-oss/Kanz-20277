@@ -19,6 +19,7 @@ import {
 } from '../utils/roleArchitecture';
 import { mergeSiteContent, sanitizeSafeMediaUrl } from '../utils/siteContentEngine';
 import { ApkDownloadButton } from './PWAInstallButton';
+import { AndroidApkNavButton } from './AndroidApkDownloadModal';
 import { preloadSectionBundle } from '../utils/sectionLoader';
 import { PORTAL_LABELS } from '../utils/arabicTextHelper';
 
@@ -266,6 +267,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = React.memo(({
               <span>خدمات ذكية</span>
             </button>
           )}
+          <AndroidApkNavButton isAdmin={currentUser?.role === 'admin' || currentUser?.role === 'staff'} />
           <ApkDownloadButton apkUrl={apkDownloadUrl} compactMobile />
           <button
             type="button"

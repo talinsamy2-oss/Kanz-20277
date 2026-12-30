@@ -16,8 +16,8 @@
   "iconUrl": "https://ais-pre-mwuo763yag756raxdwqw72-1012547033472.europe-west2.run.app/pwa-512x512.png",
   "maskableIconUrl": "https://ais-pre-mwuo763yag756raxdwqw72-1012547033472.europe-west2.run.app/pwa-maskable-512x512.png",
   "splashScreenFadeOutDuration": 300,
-  "appVersionName": "1.0.0",
-  "appVersionCode": 1,
+  "appVersionName": "1.1.0",
+  "appVersionCode": 2,
   "shortcuts": [
     {
       "name": "تتبع الطلبات",
@@ -36,6 +36,12 @@
       "shortName": "الوظائف",
       "url": "/?section=jobs",
       "chosenIconUrl": "https://ais-pre-mwuo763yag756raxdwqw72-1012547033472.europe-west2.run.app/pwa-192x192.png"
+    },
+    {
+      "name": "المتاجر",
+      "shortName": "المتاجر",
+      "url": "/",
+      "chosenIconUrl": "https://ais-pre-mwuo763yag756raxdwqw72-1012547033472.europe-west2.run.app/pwa-192x192.png"
     }
   ],
   "generatorApp": "bubblewrap-cli",
@@ -44,9 +50,14 @@
   "features": {
     "locationDelegation": {
       "enabled": true
+    },
+    "playBilling": {
+      "enabled": false
     }
   },
   "isChromeOSOnly": false,
   "isMetaQuest": false,
-  "webManifestUrl": "https://ais-pre-mwuo763yag756raxdwqw72-1012547033472.europe-west2.run.app/manifest.webmanifest"
+  "webManifestUrl": "https://ais-pre-mwuo763yag756raxdwqw72-1012547033472.europe-west2.run.app/manifest.webmanifest",
+  "additionalTrustedOrigins": [],
+  "retainedData": []
 }

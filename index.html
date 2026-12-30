@@ -58,13 +58,25 @@
         const origWs = window.WebSocket;
         const WrappedWebSocket = function(url, protocols) {
           try {
-            const ws = new origWs(url, protocols);
+            const ws =
+              protocols !== undefined
+                ? new origWs(url, protocols)
+                : new origWs(url);
             ws.addEventListener('error', (e) => {
               try { e.preventDefault?.(); } catch {}
             });
             return ws;
           } catch {
             return {
+              url: String(url || ''),
+              protocol: '',
+              extensions: '',
+              bufferedAmount: 0,
+              binaryType: 'blob',
+              onopen: null,
+              onclose: null,
+              onmessage: null,
+              onerror: null,
               send: () => {},
               close: () => {},
               addEventListener: () => {},

@@ -6,20 +6,37 @@ import type {
 } from '../types/platform';
 import { getAuthSessionToken } from '../services/localAppStorage';
 import {
+  formatNaturalArabicForTts,
   formatReplyForVoiceSpeech,
   runLahgtnaVoiceCalibrationAudit,
   resolveLahgtnaTimbre,
   type VoiceCalibrationAuditResult,
 } from '../lib/ai/lahgtnaOmniVoiceCore';
-import { getLocalCachedAudioEntry, setLocalCachedAudio } from './localAudioCache';
+import {
+  clearLocalAudioCache,
+  getLocalCachedAudioEntry,
+  setLocalCachedAudio,
+} from './localAudioCache';
 
 export interface AiTtsCapabilities {
   aiConfigured: boolean;
   ttsModel: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts';
   arabicFallbackAvailable: boolean;
   geminiTtsAvailable?: boolean;
+  geminiTtsStatus?: 'ready' | 'cooldown' | 'disabled' | 'unconfigured';
+  flashRemainingSec?: number;
+  liteRemainingSec?: number;
+  serverCacheCount?: number;
+  diskVoiceBankClipsCount?: number;
+  speechEngine?: string;
   localNeuralTtsAvailable?: boolean;
   localNeuralTtsModel?: string;
+  localNeuralTtsLabel?: string;
+  localNeuralTtsAutoDownloadEnabled?: boolean;
+  /** Official Yemeni Azure neural (ar-YE). Only true when key+region configured. */
+  azureSpeechAvailable?: boolean;
+  azureSpeechVoice?: string;
+  azureSpeechLabel?: string;
   checkedAt: number;
 }
 
@@ -36,11 +53,13 @@ export interface ArabicSpeechRequest {
   speechEngine?: VoiceSpeechEngine; // 'lahgtna_omnivoice' | 'auto_hybrid' | 'native_neural' | 'dsp_acoustic'
   preferGeminiNeural?: boolean;
   publicFallbackOnly?: boolean;
+  section?: string;
   signal?: AbortSignal;
   onStart?: (
     engine:
       | 'lahgtna_omnivoice'
       | 'gemini_neural'
+      | 'azure_ye_neural'
       | 'piper_neural_local'
       | 'arabic_cloud_tts'
       | 'browser_speech'
@@ -54,12 +73,17 @@ export interface ArabicSpeechResult {
   engine:
     | 'lahgtna_omnivoice'
     | 'gemini_neural'
+    | 'azure_ye_neural'
     | 'piper_neural_local'
     | 'arabic_cloud_tts'
     | 'browser_speech'
     | 'dsp_acoustic';
   clipsCount: number;
   durationSeconds: number;
+  ttsModel?: string;
+  cached?: boolean;
+  fallbackReason?: string;
+  latencyMs?: number;
 }
 
 export interface VoiceBrowserCapabilities {
@@ -80,28 +104,41 @@ export interface VoiceLibraryDiagnosticReport {
 }
 
 export function getStoredVoiceSpeed(): number {
-  if (typeof window === 'undefined') return 1.0;
+  if (typeof window === 'undefined') return 1.08;
   try {
-    const raw = window.localStorage.getItem('kanz_voice_speed_pref');
+    const raw = window.localStorage.getItem('kanz_voice_speed_v2');
     if (raw) {
       const val = parseFloat(raw);
-      if (Number.isFinite(val) && val >= 0.65 && val <= 1.4) {
+      if (Number.isFinite(val) && val >= 0.7 && val <= 1.35) {
         return Number(val.toFixed(2));
       }
     }
   } catch {
     // ignore
   }
-  return 1.0;
+  return 1.08;
 }
 
 export function setStoredVoiceSpeed(speed: number): void {
   if (typeof window === 'undefined') return;
   try {
-    const safe = Math.min(1.4, Math.max(0.65, Number(speed.toFixed(2))));
-    window.localStorage.setItem('kanz_voice_speed_pref', safe.toString());
+    const safe = Math.min(1.35, Math.max(0.7, Number(speed.toFixed(2))));
+    window.localStorage.setItem('kanz_voice_speed_v2', safe.toString());
   } catch {
     // ignore
+  }
+}
+
+export function clearVoicePreferencesAndCache(): void {
+  clearLocalAudioCache();
+  resetAiCapabilitiesCache();
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem('kanz_voice_speed_pref');
+      window.localStorage.removeItem('kanz_voice_speed_v2');
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -140,12 +177,6 @@ export function planVoicePlaybackPipeline(req: ArabicSpeechRequest): {
     req.dialect
   );
 
-  const cleanedText = formatReplyForVoiceSpeech(
-    req.text,
-    req.dialect || 'yemeni_balanced',
-    620
-  );
-
   const engine = req.speechEngine || 'lahgtna_omnivoice';
   const useBrowserFirst = engine === 'native_neural';
   const forceDspAcoustic = engine === 'dsp_acoustic';
@@ -153,6 +184,10 @@ export function planVoicePlaybackPipeline(req: ArabicSpeechRequest): {
     !forceDspAcoustic &&
     !useBrowserFirst &&
     req.preferGeminiNeural !== false;
+
+  const cleanedText = useUnifiedGeminiOrFallback
+    ? formatNaturalArabicForTts(req.text, 620)
+    : formatReplyForVoiceSpeech(req.text, req.dialect || 'yemeni_balanced', 620);
 
   return {
     cleanedText,
@@ -210,8 +245,19 @@ export async function checkAiTtsCapabilities(
         ttsModel?: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts';
         arabicFallbackAvailable?: boolean;
         geminiTtsAvailable?: boolean;
+        geminiTtsStatus?: 'ready' | 'cooldown' | 'disabled' | 'unconfigured';
+        flashRemainingSec?: number;
+        liteRemainingSec?: number;
+        serverCacheCount?: number;
+        diskVoiceBankClipsCount?: number;
+        speechEngine?: string;
         localNeuralTtsAvailable?: boolean;
         localNeuralTtsModel?: string;
+        localNeuralTtsLabel?: string;
+        localNeuralTtsAutoDownloadEnabled?: boolean;
+        azureSpeechAvailable?: boolean;
+        azureSpeechVoice?: string;
+        azureSpeechLabel?: string;
       };
       const caps: AiTtsCapabilities = {
         aiConfigured: Boolean(data.aiConfigured),
@@ -221,11 +267,33 @@ export async function checkAiTtsCapabilities(
             : 'gemini-3.8-flash-tts',
         arabicFallbackAvailable: data.arabicFallbackAvailable !== false,
         geminiTtsAvailable: Boolean(data.geminiTtsAvailable ?? data.aiConfigured),
+        geminiTtsStatus: data.geminiTtsStatus,
+        flashRemainingSec:
+          typeof data.flashRemainingSec === 'number' ? data.flashRemainingSec : undefined,
+        liteRemainingSec:
+          typeof data.liteRemainingSec === 'number' ? data.liteRemainingSec : undefined,
+        serverCacheCount:
+          typeof data.serverCacheCount === 'number' ? data.serverCacheCount : undefined,
+        diskVoiceBankClipsCount:
+          typeof data.diskVoiceBankClipsCount === 'number'
+            ? data.diskVoiceBankClipsCount
+            : undefined,
+        speechEngine: typeof data.speechEngine === 'string' ? data.speechEngine : undefined,
         localNeuralTtsAvailable: Boolean(data.localNeuralTtsAvailable),
         localNeuralTtsModel:
           typeof data.localNeuralTtsModel === 'string'
             ? data.localNeuralTtsModel
             : undefined,
+        localNeuralTtsLabel:
+          typeof data.localNeuralTtsLabel === 'string'
+            ? data.localNeuralTtsLabel
+            : undefined,
+        localNeuralTtsAutoDownloadEnabled: Boolean(data.localNeuralTtsAutoDownloadEnabled),
+        azureSpeechAvailable: Boolean(data.azureSpeechAvailable),
+        azureSpeechVoice:
+          typeof data.azureSpeechVoice === 'string' ? data.azureSpeechVoice : undefined,
+        azureSpeechLabel:
+          typeof data.azureSpeechLabel === 'string' ? data.azureSpeechLabel : undefined,
         checkedAt: Date.now(),
       };
       cachedCapabilities = caps;
@@ -355,8 +423,8 @@ export async function runVoiceLibraryDiagnostics(): Promise<VoiceLibraryDiagnost
     },
     checkedAt: new Date().toISOString(),
     summaryAr: overallOk
-      ? `المكتبات الصوتية تعمل بنجاح (${calibration.presetCount} قوالب لهجة · معالج DSP جاهز${serverCaps.localNeuralTtsAvailable || serverEngineObserved === 'piper_neural_local' ? ' · مكتبة Piper العصبية المحلية مجانية دائماً وتستجيب فعلياً' : ''}${serverCaps.geminiTtsAvailable ? ' + Gemini Neural' : ''}).`
-      : 'يرجى مراجعة إعدادات الصوت في المتصفح أو الخادم.',
+      ? `مسار النطق متاح. إعدادات المعالجة واللهجات (${calibration.presetCount}) لا تعني وجود تسجيلات أو أصوات يمنية مستقلة.${serverCaps.localNeuralTtsAvailable || serverEngineObserved === 'piper_neural_local' ? ' محرك Piper العربي العام مثبت (ليس صوتاً يمنياً مستنسخاً).' : ` ${serverCaps.localNeuralTtsLabel || 'محرك Piper المحلي غير مثبت.'}`}${(serverCaps as any).azureSpeechAvailable ? ' صوت Azure اليمني (ar-YE) متاح.' : (serverCaps.geminiTtsAvailable ? ' Gemini Neural متاح عند ضبط المفتاح.' : '')}`
+      : 'لم ينجح اختبار النطق؛ راجع محرك الصوت العربي وإعدادات الخادم.',
   };
 }
 
@@ -467,23 +535,6 @@ function base64ToBlobUrl(base64: string, mimeType: string): {
       revoke: () => {},
     };
   }
-}
-
-function resolveSynthesizedEngine(
-  engine?: string,
-  localNeural?: boolean,
-  mimeType?: string
-): ArabicSpeechResult['engine'] {
-  if (engine === 'gemini_neural') return 'gemini_neural';
-  if (
-    engine === 'piper_neural_local' ||
-    localNeural ||
-    (engine === 'sovereign_yemeni_tts' && mimeType === 'audio/wav')
-  ) {
-    return 'piper_neural_local';
-  }
-  if (engine === 'dsp_acoustic' || engine === 'lahgtna_omnivoice') return engine;
-  return 'arabic_cloud_tts';
 }
 
 /**
@@ -669,6 +720,123 @@ async function playAudioClipsWithDsp(params: {
 }
 
 /**
+ * Transparent flat Web Audio playback for pristine Gemini 3.8 Neural WAV audio.
+ * Zero EQ filters, zero compression, zero pitch detune — used only if HTMLAudioElement is blocked.
+ */
+async function playNeutralWavFallback(params: {
+  clips: string[];
+  playbackRate: number;
+  signal?: AbortSignal;
+  onStart?: () => void;
+  onEnded?: () => void;
+}): Promise<number> {
+  const ctx = getOrCreateAudioContext();
+  if (!ctx) {
+    throw new Error('Web Audio API is not supported in this browser.');
+  }
+  if (ctx.state === 'suspended') {
+    await Promise.race([
+      ctx.resume().catch(() => undefined),
+      new Promise<void>((r) => window.setTimeout(r, 350)),
+    ]);
+  }
+  if (ctx.state !== 'running') {
+    throw new Error('AudioContext is suspended.');
+  }
+
+  let totalDuration = 0;
+  // Keep neural WAV at natural 1.0x pitch/speed unless user clearly sped up/slowed down
+  const effectiveRate =
+    Math.abs((params.playbackRate || 1.0) - 1.0) < 0.05
+      ? 1.0
+      : Math.min(1.12, Math.max(0.92, params.playbackRate));
+
+  const decodedBuffers = await Promise.all(
+    params.clips.map(async (clip) => {
+      if (params.signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      const rawBuf = base64ToArrayBuffer(clip);
+      return ctx.decodeAudioData(rawBuf.slice(0));
+    })
+  );
+
+  for (let i = 0; i < decodedBuffers.length; i += 1) {
+    if (params.signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    const audioBuffer = decodedBuffers[i];
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const source = ctx.createBufferSource();
+      source.buffer = audioBuffer;
+      source.playbackRate.value = effectiveRate;
+      source.connect(ctx.destination);
+
+      let watchdogTimer: number | null = null;
+      const cleanup = () => {
+        if (watchdogTimer !== null) {
+          window.clearTimeout(watchdogTimer);
+          watchdogTimer = null;
+        }
+        try {
+          source.stop();
+          source.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+      const finishOk = () => {
+        if (settled) return;
+        settled = true;
+        totalDuration += audioBuffer.duration / effectiveRate;
+        resolve();
+      };
+      const onAbort = () => {
+        cleanup();
+        if (!settled) {
+          settled = true;
+          reject(new DOMException('Aborted', 'AbortError'));
+        }
+      };
+      source.onended = () => {
+        cleanup();
+        finishOk();
+      };
+      params.signal?.addEventListener('abort', onAbort, { once: true });
+      const expectedMs = Math.max(
+        3500,
+        Math.round(((audioBuffer.duration || 3) / effectiveRate) * 1000) + 2500
+      );
+      watchdogTimer = window.setTimeout(() => {
+        cleanup();
+        finishOk();
+      }, expectedMs);
+      try {
+        source.start(0);
+        if (i === 0) params.onStart?.();
+      } catch (err) {
+        cleanup();
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      }
+    });
+  }
+
+  params.onEnded?.();
+  return totalDuration;
+}
+
+function resolveNeuralPlaybackRate(rate?: number): number {
+  const safe = typeof rate === 'number' && Number.isFinite(rate) ? rate : 1.0;
+  // Snap near-1.0 speeds to exact 1.0 so Gemini Neural WAV plays with zero resampling artifacts
+  if (Math.abs(safe - 1.0) < 0.05) return 1.0;
+  return Math.min(1.15, Math.max(0.9, safe));
+}
+
+/**
  * Fallback audio element player when Web Audio DSP cannot decode or AudioContext stays suspended.
  * Reuses the pre-unlocked shared HTMLAudioElement when idle so Chrome/Safari iFrame playback works after async fetches.
  */
@@ -694,19 +862,8 @@ async function playAudioClipsFallback(params: {
     audio.muted = false;
     audio.src = url;
     audio.preload = 'auto';
-    const pitchPreservingAudio = audio as unknown as {
-      preservesPitch?: boolean;
-      webkitPreservesPitch?: boolean;
-    };
-    if ('preservesPitch' in pitchPreservingAudio) {
-      pitchPreservingAudio.preservesPitch = true;
-      audio.playbackRate = Math.min(1.3, Math.max(0.75, params.playbackRate || 1.0));
-    } else if ('webkitPreservesPitch' in pitchPreservingAudio) {
-      pitchPreservingAudio.webkitPreservesPitch = true;
-      audio.playbackRate = Math.min(1.3, Math.max(0.75, params.playbackRate || 1.0));
-    } else {
-      audio.playbackRate = 1.0;
-    }
+    audio.preservesPitch = true;
+    audio.playbackRate = Math.min(1.3, Math.max(0.75, params.playbackRate || 1.0));
     params.onAudioElement?.(audio);
 
     try {
@@ -773,6 +930,33 @@ async function playAudioClipsFallback(params: {
   return totalDuration;
 }
 
+export function selectBestArabicVoice<T extends { name: string; lang: string }>(
+  voices: T[],
+  gender: VoiceGender
+): T | null {
+  if (voices.length === 0) return null;
+  const preferredNames =
+    gender === 'male'
+      ? ['male', 'masculine', 'kareem', 'hamed', 'naayf', 'shakir', 'maged', 'tarik']
+      : ['female', 'feminine', 'hoda', 'laila', 'mariam', 'zariyah', 'salma'];
+  const score = (voice: T) => {
+    const lang = voice.lang.toLowerCase().replace('_', '-');
+    const name = voice.name.toLowerCase();
+    const localeScore = lang.startsWith('ar-ye')
+      ? 10
+      : lang.startsWith('ar-sa') || lang.startsWith('ar-jo')
+        ? 6
+        : lang.startsWith('ar-eg') || lang.startsWith('ar-ae')
+          ? 4
+          : lang.startsWith('ar')
+            ? 2
+            : 0;
+    const genderScore = preferredNames.some((word) => name.includes(word)) ? 3 : 0;
+    return localeScore + genderScore;
+  };
+  return voices.reduce((best, voice) => (score(voice) > score(best) ? voice : best));
+}
+
 async function resolveBrowserArabicVoices(): Promise<SpeechSynthesisVoice[]> {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
   const filterArabic = (list: SpeechSynthesisVoice[]) =>
@@ -795,7 +979,8 @@ async function resolveBrowserArabicVoices(): Promise<SpeechSynthesisVoice[]> {
       resolve(filterArabic(window.speechSynthesis.getVoices()));
     };
     window.speechSynthesis.addEventListener?.('voiceschanged', finish);
-    window.setTimeout(finish, 350);
+    // Android/WebView often loads voice metadata asynchronously; 350 ms was too short.
+    window.setTimeout(finish, 1500);
   });
 }
 
@@ -820,21 +1005,8 @@ async function tryBrowserArabicSpeech(params: {
     return false;
   }
 
-  const isMale = params.gender === 'male';
-  const maleKeywords = ['naayf', 'shakir', 'maged', 'tarik', 'hamed', 'male', 'ar-ye', 'ar-sa'];
-  const femaleKeywords = ['hoda', 'laila', 'mariam', 'zariyah', 'salma', 'female', 'ar-xa'];
-
-  let matchedVoice = arVoices.find((v) => {
-    const nameLower = v.name.toLowerCase();
-    if (isMale) {
-      return maleKeywords.some((kw) => nameLower.includes(kw));
-    }
-    return femaleKeywords.some((kw) => nameLower.includes(kw));
-  });
-
-  if (!matchedVoice) {
-    matchedVoice = arVoices[0];
-  }
+  const matchedVoice = selectBestArabicVoice(arVoices, params.gender);
+  if (!matchedVoice) return false;
 
   try {
     window.speechSynthesis.cancel();
@@ -845,34 +1017,26 @@ async function tryBrowserArabicSpeech(params: {
     utterance.pitch = Math.min(1.4, Math.max(0.55, params.pitch));
     utterance.rate = Math.min(1.3, Math.max(0.7, params.rate || 1.0));
 
-    return await new Promise<boolean>((resolve) => {
-      let settled = false;
-      let watchdog: number | null = null;
-      const finish = (spoke: boolean) => {
-        if (settled) return;
-        settled = true;
-        if (watchdog !== null) window.clearTimeout(watchdog);
-        params.signal?.removeEventListener('abort', onAbort);
+    utterance.onstart = () => params.onStart?.();
+    utterance.onend = () => {
+      if (activeBrowserUtterance === utterance) activeBrowserUtterance = null;
+      params.onEnded?.();
+    };
+    utterance.onerror = () => {
+      if (activeBrowserUtterance === utterance) activeBrowserUtterance = null;
+      params.onEnded?.();
+    };
+    params.signal?.addEventListener(
+      'abort',
+      () => {
         if (activeBrowserUtterance === utterance) activeBrowserUtterance = null;
-        params.onEnded?.();
-        resolve(spoke);
-      };
-      const onAbort = () => {
         window.speechSynthesis.cancel();
-        finish(false);
-      };
-
-      utterance.onstart = () => params.onStart?.();
-      utterance.onend = () => finish(true);
-      utterance.onerror = () => finish(false);
-      params.signal?.addEventListener('abort', onAbort, { once: true });
-      watchdog = window.setTimeout(() => {
-        window.speechSynthesis.cancel();
-        finish(false);
-      }, 90_000);
-      window.speechSynthesis.speak(utterance);
-      window.speechSynthesis.resume?.();
-    });
+      },
+      { once: true }
+    );
+    window.speechSynthesis.speak(utterance);
+    window.speechSynthesis.resume?.();
+    return true;
   } catch {
     activeBrowserUtterance = null;
     return false;
@@ -913,53 +1077,123 @@ export async function playArabicSpeech(
   }
 
   const engineMode = req.speechEngine || 'lahgtna_omnivoice';
-  const cacheKey = `tts_v4_ar_${cleanedText}_${req.voiceName || 'Charon'}_${req.dialect || 'yemeni_balanced'}_${resolvedGender}_${engineMode}_${req.ttsModel || 'gemini-3.8-flash-tts'}_${timbre.speechRate}`;
+  const preferGemFlag = req.preferGeminiNeural === false ? 'nogem' : 'gem';
+  const cacheKey = `tts_v6_ar_${cleanedText}_${req.voiceName || 'Charon'}_${req.dialect || 'yemeni_balanced'}_${req.section || 'default'}_${resolvedGender}_${engineMode}_${preferGemFlag}_${req.ttsModel || 'gemini-3.8-flash-tts'}_${timbre.speechRate}`;
   const cachedEntry = getLocalCachedAudioEntry(cacheKey);
   const localClips = cachedEntry?.base64 ? [cachedEntry.base64] : [];
 
   if (localClips.length > 0 && cachedEntry) {
-    const cachedEngine = resolveSynthesizedEngine(
-      cachedEntry.engine,
-      undefined,
-      cachedEntry.mimeType
-    );
+    const cachedIsGemini = cachedEntry.engine === 'gemini_neural';
+    const cachedIsAzure = cachedEntry.engine === 'azure_ye_neural';
+    const cachedIsLocalPiper =
+      cachedEntry.engine === 'piper_neural_local' ||
+      (cachedEntry.engine === 'sovereign_yemeni_tts' && cachedEntry.mimeType === 'audio/wav');
+    const startedEngine: ArabicSpeechResult['engine'] = cachedIsAzure
+      ? 'azure_ye_neural'
+      : cachedIsGemini
+        ? 'gemini_neural'
+        : cachedIsLocalPiper
+          ? 'piper_neural_local'
+          : plan.forceDspAcoustic
+            ? 'dsp_acoustic'
+            : 'lahgtna_omnivoice';
     const cachedPlaybackRate =
-      cachedEngine === 'piper_neural_local' ? 1.0 : timbre.speechRate;
-    if (plan.forceDspAcoustic) {
-      try {
-        const durationSeconds = await playAudioClipsWithDsp({
-          clips: localClips,
-          playbackRate: cachedPlaybackRate,
-          pitch: timbre.pitch,
-          gender: resolvedGender,
-          detuneCents: timbre.detuneCents,
-          bassWarmthGainDb: timbre.bassWarmthGainDb,
-          lowShelfFreqHz: timbre.lowShelfFreqHz,
-          highDampingGainDb: timbre.highDampingGainDb,
-          presenceGainDb: timbre.presenceGainDb,
-          signal: req.signal,
-          onStart: () => req.onStart?.('dsp_acoustic'),
-          onEnded: req.onEnded,
-        });
-        return { engine: 'dsp_acoustic', clipsCount: 1, durationSeconds };
-      } catch (err) {
-        if ((err as { name?: string })?.name === 'AbortError') throw err;
-      }
-    }
+      cachedIsAzure || cachedIsLocalPiper
+        ? 1.0
+        : cachedIsGemini
+          ? resolveNeuralPlaybackRate(timbre.speechRate)
+          : timbre.speechRate;
     try {
-      const durationSeconds = await playAudioClipsFallback({
+      if (cachedIsAzure || cachedIsGemini || cachedIsLocalPiper || !plan.forceDspAcoustic) {
+        // Play cached studio WAV or fallback MP3 directly via native <audio> without harsh EQ/compressor coloration
+        const cleanEngine: ArabicSpeechResult['engine'] = cachedIsAzure
+          ? 'azure_ye_neural'
+          : cachedIsGemini
+            ? 'gemini_neural'
+            : cachedIsLocalPiper
+              ? 'piper_neural_local'
+              : 'arabic_cloud_tts';
+        const durationSeconds = await playAudioClipsFallback({
+          clips: localClips,
+          mimeType:
+            cachedEntry.mimeType ||
+            (cachedIsAzure || cachedIsGemini || cachedIsLocalPiper ? 'audio/wav' : 'audio/mpeg'),
+          playbackRate: cachedPlaybackRate,
+          signal: req.signal,
+          onStart: () => req.onStart?.(cleanEngine),
+          onAudioElement: req.onAudioElement,
+        });
+        req.onEnded?.();
+        return {
+          engine: cleanEngine,
+          clipsCount: 1,
+          durationSeconds,
+          cached: true,
+          latencyMs: 0,
+        };
+      }
+      const durationSeconds = await playAudioClipsWithDsp({
         clips: localClips,
-        mimeType: cachedEntry.mimeType || 'audio/mpeg',
         playbackRate: cachedPlaybackRate,
+        pitch: timbre.pitch,
+        gender: resolvedGender,
+        detuneCents: timbre.detuneCents,
+        bassWarmthGainDb: timbre.bassWarmthGainDb,
+        lowShelfFreqHz: timbre.lowShelfFreqHz,
+        highDampingGainDb: timbre.highDampingGainDb,
+        presenceGainDb: timbre.presenceGainDb,
+        skipPitchDetune: false,
         signal: req.signal,
-        onStart: () => req.onStart?.(cachedEngine),
-        onAudioElement: req.onAudioElement,
+        onStart: () => req.onStart?.(startedEngine),
+        onEnded: req.onEnded,
       });
-      req.onEnded?.();
-      return { engine: cachedEngine, clipsCount: 1, durationSeconds };
+      return {
+        engine: startedEngine,
+        clipsCount: 1,
+        durationSeconds,
+      };
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') throw err;
-      // Fall through to network fetch if cached audio cannot be played.
+      try {
+        if (cachedIsGemini || (!plan.forceDspAcoustic && !cachedIsLocalPiper)) {
+          const cleanEngine: ArabicSpeechResult['engine'] = cachedIsGemini
+            ? 'gemini_neural'
+            : 'arabic_cloud_tts';
+          const durationSeconds = await playNeutralWavFallback({
+            clips: localClips,
+            playbackRate: cachedPlaybackRate,
+            signal: req.signal,
+            onStart: () => req.onStart?.(cleanEngine),
+            onEnded: req.onEnded,
+          });
+          return {
+            engine: cleanEngine,
+            clipsCount: 1,
+            durationSeconds,
+          };
+        }
+        const fbEngine: ArabicSpeechResult['engine'] = cachedIsLocalPiper
+          ? 'piper_neural_local'
+          : 'arabic_cloud_tts';
+        const durationSeconds = await playAudioClipsFallback({
+          clips: localClips,
+          mimeType:
+            cachedEntry.mimeType || (cachedIsLocalPiper ? 'audio/wav' : 'audio/mpeg'),
+          playbackRate: cachedPlaybackRate,
+          signal: req.signal,
+          onStart: () => req.onStart?.(fbEngine),
+          onAudioElement: req.onAudioElement,
+        });
+        req.onEnded?.();
+        return {
+          engine: fbEngine,
+          clipsCount: 1,
+          durationSeconds,
+        };
+      } catch (fbErr) {
+        if ((fbErr as { name?: string })?.name === 'AbortError') throw fbErr;
+        // Fall through to network fetch if both players fail on cached entry
+      }
     }
   }
 
@@ -974,6 +1208,9 @@ export async function playArabicSpeech(
     clips?: string[];
     mimeType?: string;
     engine?: string;
+    ttsModel?: string;
+    cached?: boolean;
+    fallbackReason?: string;
     localNeural?: boolean;
     error?: string;
   };
@@ -995,8 +1232,12 @@ export async function playArabicSpeech(
             voiceName: req.voiceName,
             dialect: req.dialect,
             stylePrompt: req.stylePrompt,
+            section: req.section,
             ttsModel: req.ttsModel || 'gemini-3.8-flash-tts',
             speechRate: timbre.speechRate,
+            ...(typeof req.preferGeminiNeural === 'boolean'
+              ? { preferGeminiNeural: req.preferGeminiNeural }
+              : {}),
           }),
         });
         const data = (await res.json().catch(() => ({}))) as TtsJsonPayload;
@@ -1013,6 +1254,7 @@ export async function playArabicSpeech(
       }
     };
 
+    const reqStartedAt = performance.now();
     let result = req.publicFallbackOnly
       ? await requestTts('/api/ai/tts/public', 240)
       : await requestTts(resolvedEndpoint);
@@ -1030,59 +1272,130 @@ export async function playArabicSpeech(
         result = await requestTts('/api/ai/tts/public', 240);
       }
     }
+    const fetchLatencyMs = Math.round(performance.now() - reqStartedAt);
 
     if (result.ok && result.clips.length > 0) {
       const { data, clips } = result;
       const isGeminiNeuralAudio = data.engine === 'gemini_neural';
+      const isAzureYeNeural = data.engine === 'azure_ye_neural';
       const isLocalPiperNeural =
         data.engine === 'piper_neural_local' || Boolean(data.localNeural);
-      const synthesizedEngine = resolveSynthesizedEngine(
-        data.engine,
-        isLocalPiperNeural,
-        data.mimeType
-      );
       if (clips.length === 1) {
         setLocalCachedAudio(cacheKey, clips[0], {
-          engine: data.engine || synthesizedEngine,
+          engine: data.engine || 'sovereign_yemeni_tts',
           mimeType:
             data.mimeType ||
-            (isGeminiNeuralAudio || isLocalPiperNeural ? 'audio/wav' : 'audio/mpeg'),
+            (isAzureYeNeural || isGeminiNeuralAudio || isLocalPiperNeural
+              ? 'audio/wav'
+              : 'audio/mpeg'),
         });
       }
-      const livePlaybackRate = isLocalPiperNeural ? 1.0 : timbre.speechRate;
-      if (plan.forceDspAcoustic) {
+      const livePlaybackRate =
+        isAzureYeNeural || isLocalPiperNeural
+          ? 1.0
+          : isGeminiNeuralAudio
+            ? resolveNeuralPlaybackRate(timbre.speechRate)
+            : timbre.speechRate;
+      if (isAzureYeNeural || isGeminiNeuralAudio || isLocalPiperNeural || !plan.forceDspAcoustic) {
+        // Play studio WAV or cloud fallback MP3 directly via native <audio> without harsh detune/EQ distortion
+        const cleanEngine: ArabicSpeechResult['engine'] = isAzureYeNeural
+          ? 'azure_ye_neural'
+          : isGeminiNeuralAudio
+            ? 'gemini_neural'
+            : isLocalPiperNeural
+              ? 'piper_neural_local'
+              : 'arabic_cloud_tts';
         try {
-          const durationSeconds = await playAudioClipsWithDsp({
+          const durationSeconds = await playAudioClipsFallback({
+            clips,
+            mimeType:
+              data.mimeType ||
+              (isAzureYeNeural || isGeminiNeuralAudio || isLocalPiperNeural
+                ? 'audio/wav'
+                : 'audio/mpeg'),
+            playbackRate: livePlaybackRate,
+            signal: req.signal,
+            onStart: () => req.onStart?.(cleanEngine),
+            onAudioElement: req.onAudioElement,
+          });
+          req.onEnded?.();
+          return {
+            engine: cleanEngine,
+            clipsCount: clips.length,
+            durationSeconds,
+            ttsModel: data.ttsModel,
+            cached: Boolean(data.cached),
+            fallbackReason: data.fallbackReason,
+            latencyMs: fetchLatencyMs,
+          };
+        } catch (elErr) {
+          if ((elErr as { name?: string })?.name === 'AbortError') throw elErr;
+          const durationSeconds = await playNeutralWavFallback({
             clips,
             playbackRate: livePlaybackRate,
-            pitch: timbre.pitch,
-            gender: resolvedGender,
-            detuneCents: timbre.detuneCents,
-            bassWarmthGainDb: timbre.bassWarmthGainDb,
-            lowShelfFreqHz: timbre.lowShelfFreqHz,
-            highDampingGainDb: timbre.highDampingGainDb,
-            presenceGainDb: timbre.presenceGainDb,
             signal: req.signal,
-            onStart: () => req.onStart?.('dsp_acoustic'),
+            onStart: () => req.onStart?.(cleanEngine),
             onEnded: req.onEnded,
           });
-          return { engine: 'dsp_acoustic', clipsCount: clips.length, durationSeconds };
-        } catch (dspErr) {
-          if ((dspErr as { name?: string })?.name === 'AbortError') throw dspErr;
+          return {
+            engine: cleanEngine,
+            clipsCount: clips.length,
+            durationSeconds,
+            ttsModel: data.ttsModel,
+            cached: Boolean(data.cached),
+            fallbackReason: data.fallbackReason,
+            latencyMs: fetchLatencyMs,
+          };
         }
       }
-      const durationSeconds = await playAudioClipsFallback({
-        clips,
-        mimeType:
-          data.mimeType ||
-          (isGeminiNeuralAudio || isLocalPiperNeural ? 'audio/wav' : 'audio/mpeg'),
-        playbackRate: livePlaybackRate,
-        signal: req.signal,
-        onStart: () => req.onStart?.(synthesizedEngine),
-        onAudioElement: req.onAudioElement,
-      });
-      req.onEnded?.();
-      return { engine: synthesizedEngine, clipsCount: clips.length, durationSeconds };
+      try {
+        const startedEngine: ArabicSpeechResult['engine'] = isLocalPiperNeural
+          ? 'piper_neural_local'
+          : plan.forceDspAcoustic
+            ? 'dsp_acoustic'
+            : 'lahgtna_omnivoice';
+
+        const durationSeconds = await playAudioClipsWithDsp({
+          clips,
+          playbackRate: livePlaybackRate,
+          pitch: timbre.pitch,
+          gender: resolvedGender,
+          detuneCents: timbre.detuneCents,
+          bassWarmthGainDb: timbre.bassWarmthGainDb,
+          lowShelfFreqHz: timbre.lowShelfFreqHz,
+          highDampingGainDb: timbre.highDampingGainDb,
+          presenceGainDb: timbre.presenceGainDb,
+          skipPitchDetune: false,
+          signal: req.signal,
+          onStart: () => req.onStart?.(startedEngine),
+          onEnded: req.onEnded,
+        });
+        return {
+          engine: startedEngine,
+          clipsCount: clips.length,
+          durationSeconds,
+        };
+      } catch (dspErr) {
+        if ((dspErr as { name?: string })?.name === 'AbortError') throw dspErr;
+        const fallbackEngine: ArabicSpeechResult['engine'] = isLocalPiperNeural
+          ? 'piper_neural_local'
+          : 'arabic_cloud_tts';
+        const durationSeconds = await playAudioClipsFallback({
+          clips,
+          mimeType:
+            data.mimeType || (isLocalPiperNeural ? 'audio/wav' : 'audio/mpeg'),
+          playbackRate: livePlaybackRate,
+          signal: req.signal,
+          onStart: () => req.onStart?.(fallbackEngine),
+          onAudioElement: req.onAudioElement,
+        });
+        req.onEnded?.();
+        return {
+          engine: fallbackEngine,
+          clipsCount: clips.length,
+          durationSeconds,
+        };
+      }
     }
   } catch (err) {
     if ((err as { name?: string })?.name === 'AbortError') throw err;

@@ -2063,13 +2063,19 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       className="relative py-1"
     >
       <div className="mb-2.5 sm:mb-3 flex items-center justify-between gap-2" dir="rtl">
-        <div className="flex items-baseline gap-2 min-w-0">
-          <h3 className="text-sm sm:text-base font-extrabold text-[#1C1917] truncate">
-            الأقسام والأنشطة الرئيسية
-          </h3>
-          <span className="hidden sm:inline text-xs text-[#78716C] tabular-nums whitespace-nowrap">
-            ({activeMainCategories.length} قسم)
-          </span>
+        <div className="flex flex-col gap-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="kanz-chip kanz-chip-ai">واجهة العميل</span>
+            <span className="kanz-chip kanz-chip-live">تسوق ذكي</span>
+          </div>
+          <div className="flex items-baseline gap-2 min-w-0">
+            <h3 className="text-sm sm:text-base font-extrabold text-[#1C1917] truncate font-display">
+              الأقسام والأنشطة الرئيسية
+            </h3>
+            <span className="hidden sm:inline text-xs text-[#78716C] tabular-nums whitespace-nowrap">
+              ({activeMainCategories.length} قسم)
+            </span>
+          </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <button

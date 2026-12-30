@@ -9,7 +9,7 @@ export interface ApkPackageInfo {
 
 export const KANZ_APK_PACKAGE_ID = 'com.kanzalyemen.app';
 export const WASLA_APK_PACKAGE_ID = KANZ_APK_PACKAGE_ID;
-export const KANZ_APK_VERSION = '1.0.0';
+export const KANZ_APK_VERSION = '1.1.0';
 export const WASLA_APK_VERSION = KANZ_APK_VERSION;
 
 /**

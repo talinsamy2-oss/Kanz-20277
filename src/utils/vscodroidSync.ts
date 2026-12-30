@@ -141,42 +141,6 @@ export function detectSensitiveSyncText(content: string): string | null {
   return null;
 }
 
-export interface WorkspaceFileFingerprint {
-  filename: string;
-  blobSha: string;
-}
-
-export interface WorkspaceFileDifference {
-  filename: string;
-  status: 'added' | 'modified' | 'remote_only';
-}
-
-export function compareWorkspaceFileFingerprints(
-  localFiles: WorkspaceFileFingerprint[],
-  remoteFiles: WorkspaceFileFingerprint[]
-): WorkspaceFileDifference[] {
-  const localByPath = new Map(localFiles.map((file) => [file.filename, file.blobSha]));
-  const remoteByPath = new Map(remoteFiles.map((file) => [file.filename, file.blobSha]));
-  const differences: WorkspaceFileDifference[] = [];
-
-  for (const [filename, blobSha] of localByPath) {
-    const remoteSha = remoteByPath.get(filename);
-    if (!remoteSha) {
-      differences.push({ filename, status: 'added' });
-    } else if (remoteSha !== blobSha) {
-      differences.push({ filename, status: 'modified' });
-    }
-  }
-
-  for (const filename of remoteByPath.keys()) {
-    if (!localByPath.has(filename)) {
-      differences.push({ filename, status: 'remote_only' });
-    }
-  }
-
-  return differences.sort((a, b) => a.filename.localeCompare(b.filename));
-}
-
 export function buildVsCodroidQuickCommand(
   repoUrl = DEFAULT_VSCODROID_REPO,
   branch = DEFAULT_VSCODROID_BRANCH

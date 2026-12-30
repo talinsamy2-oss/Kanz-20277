@@ -2,6 +2,7 @@ import type {
   VoiceGender,
   YemeniDialectRegion,
 } from '../../types/platform';
+import { applyDynamicPronunciationRules } from './sovereignSpeechLexicon';
 
 /**
  * Lahgtna-OmniVoice Core Engine:
@@ -200,13 +201,20 @@ export function normalizeLahgtnaPhonetics(
     .replace(/[*_`~#]/g, ' ')
     .replace(/[•▪◦]/g, '، ')
     .replace(/(\d+)\s*[.،)]\s+(?=[\u0600-\u06FF])/g, '، ')
-    .replace(/[\u064B-\u065F\u0670\u0640]/g, '') // strip redundant diacritics
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '') // strip redundant diacritics before applying vetted lexicon
     .replace(/(^|[\s،.(])ر\.ي(?=$|[\s،.)!?])|\bYER\b/gi, '$1 ريال يمني ')
     .replace(/(^|[\s،.(])ر\.س(?=$|[\s،.)!?])|\bSAR\b/gi, '$1 ريال سعودي ')
     .replace(/(^|[\s،.(])د\.إ(?=$|[\s،.)!?])|\bAED\b/gi, '$1 درهم إماراتي ')
     .replace(/\$\s*(\d+(?:[.,]\d+)?)/g, '$1 دولار أمريكي ')
     .replace(/\bUSD\b|\$/gi, ' دولار أمريكي ')
     .replace(/(\d+(?:[.,]\d+)?)\s*%/g, '$1 بالمئة ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Apply learned & custom pronunciation rules BEFORE generic fallback expansions so compound tokens (e.g. QR-PAY) win
+  out = applyDynamicPronunciationRules(out, dialect);
+
+  out = out
     .replace(/\bOTP\b/gi, 'رمز التحقق')
     .replace(/\bPIN\b/gi, 'الرمز السري')
     .replace(/\bQR\b/gi, 'كيو آر')
@@ -254,17 +262,74 @@ export function normalizeLahgtnaPhonetics(
     out = out.replace(arBoundary('أهلا وسهلا|أهلاً وسهلاً'), '$1حياك الله،');
   }
 
-  // Insert natural breath pauses at conjunctions, numbers, and commas
+  // Clean natural punctuation spacing without forcing choppy pauses before every conjunction
   out = out
-    .replace(/(?<=[^\s])\s+(و|أو|ثم|لكن|علماً بأن|حيث أن)\s+/g, '، $1 ')
-    .replace(/(\d[\d,]*)\s*(ريال يمني|ريال سعودي|دولار أمريكي|ريال|دينار)/g, '$1 $2، ')
-    .replace(/([.!?])\s*/g, '$1 ')
+    .replace(/(\d[\d,]*)\s*(ريال يمني|ريال سعودي|دولار أمريكي|ريال|دينار)/g, '$1 $2')
+    .replace(/([.!?؟])\s*/g, '$1 ')
     .replace(/\s*،\s*،+/g, '، ')
+    .replace(/\s+،/g, '،')
     .replace(/^[،\s]+|[،\s]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
   return out;
+}
+
+/**
+ * Natural Arabic text preparation for neural TTS models (e.g., gemini-3.8-flash-tts).
+ * Strips UI/markdown noise and verbalizes codes/currencies cleanly WITHOUT forcing
+ * unnatural word swaps or artificial pauses so prosody stays relaxed and lifelike.
+ */
+export function formatNaturalArabicForTts(
+  rawReply: string,
+  maxChars = 560,
+  dialect: YemeniDialectRegion = 'yemeni_balanced'
+): string {
+  if (!rawReply || typeof rawReply !== 'string') return '';
+  let cleaned = rawReply
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/https?:\/\/\S+/gi, 'الرابط المتاح')
+    .replace(/[*_`~#]/g, ' ')
+    .replace(/[•▪◦]/g, '، ')
+    .replace(/[«»""]/g, ' ')
+    .replace(/(^|[\s،.(])ر\.ي(?=$|[\s،.)!?])|\bYER\b/gi, '$1ريال يمني')
+    .replace(/(^|[\s،.(])ر\.س(?=$|[\s،.)!?])|\bSAR\b/gi, '$1ريال سعودي')
+    .replace(/(^|[\s،.(])د\.إ(?=$|[\s،.)!?])|\bAED\b/gi, '$1درهم إماراتي')
+    .replace(/\$\s*(\d+(?:[.,]\d+)?)/g, '$1 دولار')
+    .replace(/\bUSD\b|\$/gi, 'دولار')
+    .replace(/(\d+(?:[.,]\d+)?)\s*%/g, '$1 بالمئة')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  cleaned = applyDynamicPronunciationRules(cleaned, dialect);
+
+  cleaned = cleaned
+    .replace(/\bOTP\b/gi, 'رمز التحقق')
+    .replace(/\bPIN\b/gi, 'الرمز السري')
+    .replace(/\bQR\b/gi, 'كيو آر')
+    .replace(/\bGPS\b/gi, 'الموقع الجغرافي')
+    .replace(/\bVIP\b/gi, 'كبار الشخصيات')
+    .replace(/\bPDF\b/gi, 'ملف بي دي إف')
+    .replace(/\bSMS\b/gi, 'رسالة نصية')
+    .replace(/\b3D\b/gi, 'ثلاثي الأبعاد')
+    .replace(/\bAI\b/gi, 'الذكاء الاصطناعي')
+    .replace(/\s+،/g, '،')
+    .replace(/([.!؟،])\s*([.!؟،])+/g, '$1 ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (cleaned.length <= maxChars) return cleaned;
+  const sliced = cleaned.slice(0, maxChars);
+  const lastStop = Math.max(
+    sliced.lastIndexOf('.'),
+    sliced.lastIndexOf('!'),
+    sliced.lastIndexOf('؟'),
+    sliced.lastIndexOf('،')
+  );
+  if (lastStop > maxChars * 0.45) {
+    return sliced.slice(0, lastStop + 1).trim();
+  }
+  return sliced.trim();
 }
 
 /**
@@ -276,7 +341,10 @@ export function formatReplyForVoiceSpeech(
   dialect: YemeniDialectRegion = 'yemeni_balanced',
   maxChars = 560
 ): string {
-  const normalized = normalizeLahgtnaPhonetics(rawReply, dialect);
+  const normalized =
+    dialect === 'yemeni_balanced'
+      ? formatNaturalArabicForTts(rawReply, maxChars, dialect)
+      : normalizeLahgtnaPhonetics(rawReply, dialect);
   if (normalized.length <= maxChars) return normalized;
   const sliced = normalized.slice(0, maxChars);
   const lastStop = Math.max(

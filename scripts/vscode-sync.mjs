@@ -145,7 +145,7 @@ function runGit(args, cwd, allowFail = false) {
   }
   return {
     status: res.status ?? 1,
-    stdout: redactSecrets(res.stdout || '').replace(/\s+$/, ''),
+    stdout: redactSecrets(res.stdout || '').trim(),
     stderr: redactSecrets(res.stderr || '').trim(),
   };
 }

@@ -35,6 +35,7 @@ import {
   type CharacterDialogueEventDetail,
   getMoodLabelAr,
   getSectionCharacter,
+  resolveCharacterVoiceProfile,
 } from '../utils/sectionCharacters';
 import { KanzLiveProactivePulse } from './live/KanzLiveProactivePulse';
 import {
@@ -716,18 +717,22 @@ export const KanzAICompanion: React.FC<KanzAICompanionProps> = ({
     setMood('SPEAKING');
 
     try {
+      const sectionKey = easyMode ? 'easy_mode' : activeScreen || 'storefront';
+      const sectionVoice = resolveCharacterVoiceProfile(
+        sectionKey,
+        activeSectionCharacter.nameAr
+      );
       await playArabicSpeech({
         text: cleanText,
         personaId: activePersona.id,
-        voiceName: activePersona.voiceName,
-        dialect: activeDialect,
-        stylePrompt: activePersona.ttsStylePrompt,
-        ttsModel: activeSettings.ttsModel,
+        voiceName: sectionVoice.voiceName,
+        dialect: 'yemeni_balanced',
+        section: sectionKey,
+        ttsModel: 'gemini-3.8-flash-tts',
         speechRate: voiceSpeed,
-        pitch: activePersona.pitch ?? (activePersona.gender === 'female' ? 1.14 : 0.76),
-        gender: activePersona.gender,
-        speechEngine: activeSettings.speechEngine,
-        preferGeminiNeural: activeSettings.useServerGeminiTts,
+        gender: sectionVoice.gender,
+        speechEngine: 'auto_hybrid',
+        preferGeminiNeural: true,
         publicFallbackOnly: !currentUser,
         signal: controller.signal,
         onAudioElement: (el) => {

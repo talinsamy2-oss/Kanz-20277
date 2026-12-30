@@ -7,7 +7,9 @@ import {
   SECTION_CHARACTER_PROFILES,
   getMoodLabelAr,
   getSectionCharacter,
+  resolveCharacterVoiceProfile,
 } from './sectionCharacters';
+import { buildGenderMatchedTtsStyle } from './kanzAiHelpers';
 
 const ALL_PLATFORM_SECTIONS: PlatformSectionId[] = [
   'storefront',
@@ -67,4 +69,43 @@ test('getMoodLabelAr returns Arabic status strings for all mood states', () => {
     assert.ok(label.trim().length >= 4, `empty label for mood ${mood}`);
   }
   assert.equal(CHARACTER_DIALOGUE_EVENT, 'kanz:open-character-dialogue');
+});
+
+test('all 17 sections resolve matching voice gender and calm natural style directive without male/female mismatch', () => {
+  const allKeys = [...ALL_PLATFORM_SECTIONS, 'easy_mode', 'auth', 'pending'] as const;
+  const expectedFemale = new Set([
+    'healthcare',
+    'medical',
+    'doctor',
+    'jobs',
+    'tracking',
+    'admin',
+    'pending',
+  ]);
+
+  for (const section of allKeys) {
+    const voice = resolveCharacterVoiceProfile(section);
+    if (expectedFemale.has(section)) {
+      assert.equal(voice.gender, 'female', `${section} should be female`);
+      assert.equal(voice.voiceName, 'Kore', `${section} should use Kore`);
+    } else {
+      assert.equal(voice.gender, 'male', `${section} should be male`);
+      assert.equal(voice.voiceName, 'Charon', `${section} should use Charon`);
+    }
+
+    const directive = buildGenderMatchedTtsStyle({
+      voiceName: voice.voiceName,
+      dialect: 'yemeni_balanced',
+      personaGender: 'male',
+      personaStylePrompt: 'Warm, trustworthy elder Yemeni merchant from Sanaa',
+      section,
+    });
+    assert.equal(/elder/i.test(directive), false, `${section} leaked elder merchant prompt`);
+    assert.ok(
+      directive.includes(voice.gender),
+      `${section} directive missing expected gender ${voice.gender}: ${directive}`
+    );
+    assert.ok(/calm|gentle|friendly|steady|welcoming/i.test(directive));
+    assert.ok(directive.includes('Speak strictly in Arabic only'));
+  }
 });

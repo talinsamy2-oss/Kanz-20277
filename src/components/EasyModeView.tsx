@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { ExpressiveMascot } from './common/ExpressiveMascot';
 import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
+import { AndroidApkNavButton } from './AndroidApkDownloadModal';
 import type {
   CommissionConfig,
   CraftQuote,
@@ -51,6 +52,7 @@ import {
   speakArabicText,
 } from '../utils/arabicSpeechPlayer';
 import { resolveActiveAiPersona } from '../utils/kanzAiHelpers';
+import { resolveCharacterVoiceProfile } from '../utils/sectionCharacters';
 import {
   calculateDeliveryFee,
   formatYER,
@@ -201,6 +203,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const speechAbortRef = useRef<AbortController | null>(null);
+  const easyAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // Easy Buy 2-Step Checkout Modal State
   const [checkoutProduct, setCheckoutProduct] = useState<ProductItem | null>(null);
@@ -369,6 +372,16 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
       speechAbortRef.current.abort();
       speechAbortRef.current = null;
     }
+    if (easyAudioRef.current) {
+      try {
+        easyAudioRef.current.pause();
+        easyAudioRef.current.removeAttribute('src');
+        easyAudioRef.current.load();
+      } catch {
+        // ignore audio stop errors
+      }
+      easyAudioRef.current = null;
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
@@ -404,20 +417,24 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
     speechAbortRef.current = controller;
 
     try {
+      const easyVoice = resolveCharacterVoiceProfile('easy_mode');
       await speakArabicText({
         text: clean,
         personaId: easyPersona.id,
-        voiceName: easyPersona.voiceName,
-        dialect: easyDialect,
-        stylePrompt: easyPersona.ttsStylePrompt,
-        ttsModel: easyAiSettings.ttsModel,
-        speechRate: Math.min(1.05, Math.max(0.85, getStoredVoiceSpeed() || easyPersona.speechRate || 0.94)),
-        pitch: easyPersona.pitch ?? (easyPersona.gender === 'female' ? 1.12 : 0.78),
-        gender: easyPersona.gender,
-        speechEngine: easyAiSettings.speechEngine || 'lahgtna_omnivoice',
-        preferGeminiNeural: easyAiSettings.useServerGeminiTts,
+        voiceName: easyVoice.voiceName,
+        dialect: 'yemeni_balanced',
+        section: 'easy_mode',
+        ttsModel: 'gemini-3.8-flash-tts',
+        speechRate: Math.min(1.05, Math.max(0.88, getStoredVoiceSpeed() || 0.96)),
+        gender: easyVoice.gender,
+        speechEngine: 'auto_hybrid',
+        preferGeminiNeural: easyAiSettings.useServerGeminiTts !== false,
         signal: controller.signal,
+        onAudioElement: (el) => {
+          easyAudioRef.current = el;
+        },
         onEnded: () => {
+          easyAudioRef.current = null;
           setIsSpeaking(false);
         },
       });
@@ -843,6 +860,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                 <span>حسابي / خروج</span>
               </button>
             )}
+            <AndroidApkNavButton />
             {onOpenStoreNotifications && (
               <button
                 type="button"

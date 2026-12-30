@@ -6,6 +6,7 @@ import type {
   ProductItem,
   RealEstateAd,
   StoreVendor,
+  VoiceSpeechEngine,
   YemeniDialectRegion,
 } from '../types/platform';
 import { sanitizeProactiveConfig } from './kanzLiveProactiveEngine';
@@ -381,41 +382,41 @@ export const YEMENI_DIALECT_LABELS: Record<
     labelAr: 'اللهجة الصنعانية',
     regionHint: 'صنعاء وأمانة العاصمة',
     speechStyleHint:
-      'Speak Arabic naturally in an authentic warm Yemeni Sanaani accent (لهجة صنعانية أصيلة), clear pronunciation, friendly hospitable pacing.',
+      'Lively, warm, crisp everyday Arabic with subtle Sanaani warmth, natural human energy, brisk conversational pace.',
     promptRule:
-      'تحدث باللغة العربية بلهجة صنعانية أصيلة مفهومة للجميع وبأسلوب ضيافة يمني دافئ (استخدم عبارات مثل: حياك الله، أبشر بعزك، ما يقصر، الله يبارك لك، خيرات الله).',
+      'تحدث باللغة العربية بلهجة صنعانية لطيفة ومفهومة للجميع وبجمل قصيرة عملية ومباشرة.',
   },
   adeni: {
     labelAr: 'اللهجة العدنية',
     regionHint: 'عدن والساحل الجنوبي',
     speechStyleHint:
-      'Speak Arabic naturally in a smooth, warm Yemeni Adeni accent (لهجة عدنية لطيفة وعصرية), cheerful and welcoming tone.',
+      'Upbeat, friendly, crisp everyday Arabic with subtle Adeni warmth, natural human cadence, brisk pace.',
     promptRule:
-      'تحدث باللغة العربية بلهجة عدنية لطيفة وسلسة ومفهومة للجميع (استخدم عبارات مثل: يا هلا ومرحبا فيك، عال العال، زين ما اخترت، من عيوني، الله يوفقك).',
+      'تحدث باللغة العربية بلهجة عدنية سلسة ومفهومة للجميع وبجمل قصيرة عملية ومباشرة.',
   },
   taizi: {
     labelAr: 'اللهجة التعزية',
     regionHint: 'تعز والمرتفعات الوسطى',
     speechStyleHint:
-      'Speak Arabic clearly with a friendly Yemeni Taizi accent (لهجة تعزية مهذبة وواضحة), articulate and helpful pacing.',
+      'Bright, polite, crisp everyday Arabic with subtle Taizi warmth, natural engaging tone, brisk pace.',
     promptRule:
-      'تحدث باللغة العربية بلهجة تعزية مهذبة وواضحة ومفهومة للجميع (استخدم عبارات مثل: حيا ومرحبا، تسلم يا طيب، على الراس والعين، حاضرين لخدمتك).',
+      'تحدث باللغة العربية بلهجة تعزية مهذبة وواضحة وبجمل قصيرة عملية ومباشرة.',
   },
   hadhrami: {
     labelAr: 'اللهجة الحضرمية',
     regionHint: 'حضرموت والمهرة وشبوة',
     speechStyleHint:
-      'Speak Arabic calmly in a dignified Yemeni Hadhrami merchant accent (لهجة حضرمية وقورة وموثوقة), measured trustworthy cadence.',
+      'Warm, confident, clear everyday Arabic with subtle Hadhrami tone, engaging natural cadence, steady brisk pace.',
     promptRule:
-      'تحدث باللغة العربية بلهجة حضرمية أصيلة متزنة ومفهومة للجميع (استخدم عبارات مثل: حياكم الله يا الحبيب، بارك الله في رزقكم، توكل على الله، ما شي باس).',
+      'تحدث باللغة العربية بلهجة حضرمية متزنة ومفهومة للجميع وبجمل قصيرة عملية ومباشرة.',
   },
   yemeni_balanced: {
     labelAr: 'لهجة يمنية جامعة',
     regionHint: 'عموم محافظات اليمن (22 محافظة)',
     speechStyleHint:
-      'Speak Arabic in a clear modern Yemeni accent understandable across all Yemeni governorates, warm and energetic.',
+      'Natural, upbeat, crisp modern Arabic, friendly everyday human conversation, lively practical pacing.',
     promptRule:
-      'تحدث باللغة العربية بلهجة يمنية بيضاء جامعة واضحة لكل أبناء اليمن وبروح أخوية عملية.',
+      'تحدث باللغة العربية بلهجة يمنية بيضاء واضحة لكل أبناء اليمن وبجمل قصيرة مباشرة وحيوية.',
   },
 };
 
@@ -429,12 +430,12 @@ export const DEFAULT_AI_PERSONAS: AiPersonaPreset[] = [
     gender: 'male',
     pitch: 0.76,
     ttsStylePrompt:
-      'Warm, trustworthy elder Yemeni merchant from Sanaa speaking Arabic with an authentic gentle Sanaani accent, hospitable, reassuring, and crisp.',
+      'Calm, warm, natural male Arabic voice, relaxed everyday tone, clear Sanaani warmth.',
     systemPromptAddon:
       'شخصيتك شيخ سوق يمني حكيم وسمح من صنعاء؛ رحب بالمستخدم بحرارة وقدم له النصيحة الصادقة بأرقام دقيقة بالريال اليمني.',
     greetingText:
       'حياك الله يا غالي في كنز اليمن! أبشر بعزك، قل لي أيش تدور أو ارفع صورة السلعة وعيوني لك.',
-    speechRate: 0.96,
+    speechRate: 1.0,
     isBuiltIn: true,
   },
   {
@@ -446,7 +447,7 @@ export const DEFAULT_AI_PERSONAS: AiPersonaPreset[] = [
     gender: 'female',
     pitch: 1.13,
     ttsStylePrompt:
-      'Warm, articulate Yemeni female concierge from Sanaa speaking Arabic with a hospitable Sanaani accent, natural, gracious, and clear.',
+      'Calm, warm, natural female Arabic voice, gentle conversational pacing, clear Sanaani warmth.',
     systemPromptAddon:
       'شخصيتك مرشدة مضيافة من صنعاء تساعد العائلات والأسر المنتجة والمتسوقين في اختيار البن والعسل والمنتجات التراثية.',
     greetingText:
@@ -463,12 +464,12 @@ export const DEFAULT_AI_PERSONAS: AiPersonaPreset[] = [
     gender: 'female',
     pitch: 1.14,
     ttsStylePrompt:
-      'Bright, friendly Yemeni female advisor from Aden speaking Arabic in a gentle, natural Adeni accent, clear, warm, and welcoming.',
+      'Calm, friendly, natural female Arabic voice, smooth relaxed pacing, gentle Adeni warmth.',
     systemPromptAddon:
       'شخصيتك مستشارة ذكية من عدن تتحدث بذوق ولطف عدني، تساعد في مقارنة العروض والعقارات والمتاجر الموثوقة بوضوح.',
     greetingText:
       'يا هلا ومرحبا فيك بكنز اليمن! معك نور العدنية، قل لي ميزانيتك أو طلبك وبأرتب لك أفضل الخيارات عال العال.',
-    speechRate: 1.02,
+    speechRate: 1.0,
     isBuiltIn: true,
   },
   {
@@ -480,12 +481,12 @@ export const DEFAULT_AI_PERSONAS: AiPersonaPreset[] = [
     gender: 'male',
     pitch: 0.87,
     ttsStylePrompt:
-      'Smooth, upbeat Yemeni male advisor from Aden speaking Arabic in a warm coastal Adeni accent, helpful and crisp.',
+      'Calm, friendly, natural male Arabic voice, relaxed everyday pacing, warm Adeni tone.',
     systemPromptAddon:
       'شخصيتك مستشار مبيعات وحراج ذكي من عدن يرشح السلع المضمونة ويشرح خطوات الضمان المالي والمفاوضة بأسلوب عدني لطيف.',
     greetingText:
       'أهلين وسهلين يا غالي! معك كريم من عدن، خلينا نلاقي لك أنسب صفقة بالضمان الكامل دحين.',
-    speechRate: 1.03,
+    speechRate: 1.0,
     isBuiltIn: true,
   },
   {
@@ -497,12 +498,12 @@ export const DEFAULT_AI_PERSONAS: AiPersonaPreset[] = [
     gender: 'male',
     pitch: 0.82,
     ttsStylePrompt:
-      'Calm, authoritative Yemeni Hadhrami trade advisor speaking Arabic in a measured Hadhrami accent, clear, steady, and honest.',
+      'Calm, steady, natural male Arabic voice, unhurried clear pacing, respectful Hadhrami tone.',
     systemPromptAddon:
       'شخصيتك خبير تجارة وأمانات حضرمي دقيق في الحسابات والضمان المالي والفواتير والمخزون في كنز أعمال.',
     greetingText:
       'حياكم الله في كنز اليمن وبارك الله في رزقكم. أنا الأمين، تحت أمركم في مراجعة الطلبات والفواتير والضمان المالي.',
-    speechRate: 0.96,
+    speechRate: 0.98,
     isBuiltIn: true,
   },
   {
@@ -514,7 +515,7 @@ export const DEFAULT_AI_PERSONAS: AiPersonaPreset[] = [
     gender: 'female',
     pitch: 1.12,
     ttsStylePrompt:
-      'Dignified, trustworthy Yemeni woman from Hadhramaut speaking Arabic with a calm, poised Hadhrami accent.',
+      'Calm, poised, natural female Arabic voice, relaxed gentle pacing, warm Hadhrami tone.',
     systemPromptAddon:
       'شخصيتك مستشارة تجارية حضرمية متزنة تساعد في توثيق الدفع عبر المحافظ اليمنية واختيار العسل الدوعني والمنتجات الأصلية.',
     greetingText:
@@ -531,12 +532,12 @@ export const DEFAULT_AI_PERSONAS: AiPersonaPreset[] = [
     gender: 'female',
     pitch: 1.10,
     ttsStylePrompt:
-      'Articulate, warm Yemeni woman from Taiz speaking Arabic with a polite, clear Taizi accent and upbeat helpful tone.',
+      'Calm, polite, natural female Arabic voice, clear relaxed pacing, friendly Taizi tone.',
     systemPromptAddon:
       'شخصيتك منسقة ذكية من تعز تهتم بالتفاصيل وجودة الخدمات الحرفية وضمان 14 يوماً وصياغة العروض التسويقية للتجار.',
     greetingText:
       'حيا ومرحبا بكم في كنز اليمن! أنا سارة، جاهزة أساعدكم في اختيار أفضل الحرفيين أو كتابة عروضكم التسويقية.',
-    speechRate: 1.02,
+    speechRate: 1.0,
     isBuiltIn: true,
   },
   {
@@ -548,12 +549,12 @@ export const DEFAULT_AI_PERSONAS: AiPersonaPreset[] = [
     gender: 'male',
     pitch: 0.92,
     ttsStylePrompt:
-      'Energetic, friendly young Yemeni coordinator speaking Arabic in a clear modern Yemeni accent, brisk and encouraging.',
+      'Calm, friendly, natural male Arabic voice, clear everyday conversational pacing.',
     systemPromptAddon:
       'شخصيتك منسق توصيل ذكي نشيط يتابع الشحنات والنقل المباشر والسقف الائتماني للكباتن ورموز التحقق بسرعة واختصار.',
     greetingText:
       'أهلاً بك يا بطل في كنز اليمن! معك طارق، جاهز نتابع الشحنات والمسارات والطلبات المباشرة أولاً بأول.',
-    speechRate: 1.05,
+    speechRate: 1.02,
     isBuiltIn: true,
   },
 ];
@@ -563,15 +564,91 @@ export const DEFAULT_AI_ASSISTANT_SETTINGS: AiAssistantSettings = {
   activePersonaId: 'yemeni-sanaani-hakim',
   voiceName: 'Charon',
   dialect: 'sanaani',
-  autoSpeakReplies: true,
+  autoSpeakReplies: false,
   useServerGeminiTts: true,
   ttsModel: 'gemini-3.8-flash-tts',
-  customGreeting: DEFAULT_AI_PERSONAS[0].greetingText,
-  personas: DEFAULT_AI_PERSONAS.map((p) => ({ ...p })),
+  customGreeting: 'أهلاً بك في كنز اليمن، كيف أخدمك اليوم؟',
+  personas: DEFAULT_AI_PERSONAS.map((p) => ({ ...p, pitch: 1.0, speechRate: 1.08 })),
   speechEngine: 'auto_hybrid',
-  defaultPitch: 0.85,
-  defaultRate: 1.0,
+  primarySpeechEngine: 'azure',
+  speechEngineOrder: ['azure', 'gemini', 'piper', 'browser'],
+  defaultPitch: 1.0,
+  defaultRate: 1.08,
 };
+
+export const DEFAULT_SPEECH_ENGINE_ORDER: Array<'azure' | 'gemini' | 'piper' | 'browser'> = [
+  'azure',
+  'gemini',
+  'piper',
+  'browser',
+];
+
+export function sanitizeSpeechEngineOrder(
+  incoming?: unknown,
+  fallbackEngine?: VoiceSpeechEngine
+): Array<'azure' | 'gemini' | 'piper' | 'browser'> {
+  const result: Array<'azure' | 'gemini' | 'piper' | 'browser'> = [];
+  if (Array.isArray(incoming)) {
+    for (const item of incoming) {
+      if (
+        (item === 'azure' || item === 'gemini' || item === 'piper' || item === 'browser') &&
+        !result.includes(item)
+      ) {
+        result.push(item);
+      }
+    }
+  }
+
+  if (result.length === 0) {
+    if (fallbackEngine === 'gemini_preferred') {
+      return ['gemini', 'azure', 'piper', 'browser'];
+    }
+    if (fallbackEngine === 'piper_preferred') {
+      return ['piper', 'azure', 'gemini', 'browser'];
+    }
+    if (fallbackEngine === 'azure_preferred') {
+      return ['azure', 'piper', 'gemini', 'browser'];
+    }
+    return ['azure', 'gemini', 'piper', 'browser'];
+  }
+
+  const all: Array<'azure' | 'gemini' | 'piper' | 'browser'> = [
+    'azure',
+    'gemini',
+    'piper',
+    'browser',
+  ];
+  for (const item of all) {
+    if (!result.includes(item)) {
+      result.push(item);
+    }
+  }
+
+  return result;
+}
+
+export function inferSpeechEngineMode(
+  order: Array<'azure' | 'gemini' | 'piper' | 'browser'>
+): VoiceSpeechEngine {
+  const [first, second] = order;
+  if (first === 'azure' && second === 'gemini') return 'auto_hybrid';
+  if (first === 'azure' && second === 'piper') return 'azure_preferred';
+  if (first === 'gemini' && second === 'azure') return 'gemini_preferred';
+  if (first === 'piper') return 'piper_preferred';
+  return 'custom_order';
+}
+
+export function resolveSpeechEngineOrder(
+  settings?: Partial<AiAssistantSettings> | null
+): Array<'azure' | 'gemini' | 'piper'> {
+  const fullOrder = sanitizeSpeechEngineOrder(
+    settings?.speechEngineOrder,
+    settings?.speechEngine
+  );
+  return fullOrder.filter(
+    (e): e is 'azure' | 'gemini' | 'piper' => e === 'azure' || e === 'gemini' || e === 'piper'
+  );
+}
 
 const VALID_VOICES = new Set<GeminiPrebuiltVoiceName>([
   'Puck',
@@ -673,6 +750,7 @@ export function repairAndUpgradeAiAssistantSettings(
 
   const repairedList: AiPersonaPreset[] = [];
   const seenIds = new Set<string>();
+  const dialectHealedIds = new Set<string>();
 
   for (const p of sanitizedIncoming) {
     seenIds.add(p.id);
@@ -709,6 +787,7 @@ export function repairAndUpgradeAiAssistantSettings(
       next.dialect = canonical.dialect;
       next.ttsStylePrompt = canonical.ttsStylePrompt;
       next.systemPromptAddon = canonical.systemPromptAddon;
+      dialectHealedIds.add(canonical.id);
       changed = true;
     }
     if (canonical.id === 'yemeni-adeni-noor' && next.name === 'نور') {
@@ -764,40 +843,30 @@ export function repairAndUpgradeAiAssistantSettings(
     raw?.voiceName && VALID_VOICES.has(raw.voiceName)
       ? raw.voiceName
       : activePersona.voiceName;
-  const resolvedVoice: GeminiPrebuiltVoiceName =
-    (activePersona.gender === 'female' && FEMALE_VOICES.has(topVoice)) ||
-    (activePersona.gender === 'male' && MALE_VOICES.has(topVoice))
-      ? topVoice
-      : activePersona.voiceName;
-  if (resolvedVoice !== raw?.voiceName) repairedCount += 1;
+  const resolvedVoice: GeminiPrebuiltVoiceName = topVoice;
 
-  // Align active dialect with active built-in persona if corrupted (e.g. Noor had hadhrami)
-  const isBuiltInActive = builtInMap.has(activePersona.id);
+  // Heal dialect when the active built-in persona itself had drifted; otherwise respect valid admin selection
   const resolvedDialect: YemeniDialectRegion =
-    isBuiltInActive
+    dialectHealedIds.has(activePersona.id)
       ? activePersona.dialect
       : raw?.dialect && VALID_DIALECTS.has(raw.dialect)
         ? raw.dialect
         : activePersona.dialect;
-  if (raw?.dialect && resolvedDialect !== raw.dialect) repairedCount += 1;
 
   const rawRate = raw?.defaultRate;
   const resolvedRate =
-    typeof rawRate === 'number' && Number.isFinite(rawRate) && rawRate >= 0.85 && rawRate <= 1.25
+    typeof rawRate === 'number' && Number.isFinite(rawRate) && rawRate >= 0.85 && rawRate <= 1.35
       ? Number(rawRate.toFixed(2))
-      : activePersona.speechRate ?? 1.0;
+      : activePersona.speechRate ?? 1.08;
   if (typeof rawRate === 'number' && Math.abs(resolvedRate - rawRate) > 0.01) {
     repairedCount += 1;
   }
 
   const rawPitch = raw?.defaultPitch;
   const resolvedPitch =
-    typeof rawPitch === 'number' &&
-    Number.isFinite(rawPitch) &&
-    ((activePersona.gender === 'female' && rawPitch >= 1.0) ||
-      (activePersona.gender === 'male' && rawPitch <= 1.0))
-      ? Number(rawPitch.toFixed(2))
-      : activePersona.pitch ?? (activePersona.gender === 'female' ? 1.14 : 0.82);
+    typeof rawPitch === 'number' && Number.isFinite(rawPitch)
+      ? Math.min(1.4, Math.max(0.6, Number(rawPitch.toFixed(2))))
+      : activePersona.pitch ?? 1.0;
 
   return {
     repairedCount,
@@ -827,14 +896,33 @@ export function repairAndUpgradeAiAssistantSettings(
           : activePersona.greetingText;
       })(),
       personas: repairedList,
-      speechEngine:
-        raw?.speechEngine === 'native_neural' ||
-        raw?.speechEngine === 'dsp_acoustic' ||
-        raw?.speechEngine === 'lahgtna_omnivoice'
-          ? raw.speechEngine
-          : 'auto_hybrid',
+      speechEngine: (() => {
+        const val = raw?.speechEngine;
+        if (
+          val === 'azure_preferred' ||
+          val === 'gemini_preferred' ||
+          val === 'piper_preferred' ||
+          val === 'custom_order' ||
+          val === 'native_neural' ||
+          val === 'dsp_acoustic' ||
+          val === 'lahgtna_omnivoice'
+        ) {
+          return val;
+        }
+        return 'auto_hybrid';
+      })(),
+      primarySpeechEngine:
+        raw?.primarySpeechEngine === 'azure' ||
+        raw?.primarySpeechEngine === 'gemini' ||
+        raw?.primarySpeechEngine === 'piper' ||
+        raw?.primarySpeechEngine === 'browser'
+          ? raw.primarySpeechEngine
+          : (raw?.speechEngineOrder?.[0] as any) || 'azure',
+      speechEngineOrder: sanitizeSpeechEngineOrder(raw?.speechEngineOrder, raw?.speechEngine),
       defaultPitch: resolvedPitch,
       defaultRate: resolvedRate,
+      proactiveConfig: sanitizeProactiveConfig(raw?.proactiveConfig),
+      helperCharactersConfig: sanitizeHelperCharactersConfig(raw?.helperCharactersConfig),
     },
   };
 }
@@ -891,12 +979,29 @@ export function mergeAiAssistantSettings(
       sanitizeAiPromptText(raw?.customGreeting, 240) ||
       activePersona.greetingText,
     personas,
-    speechEngine:
-      raw?.speechEngine === 'native_neural' ||
-      raw?.speechEngine === 'dsp_acoustic' ||
-      raw?.speechEngine === 'lahgtna_omnivoice'
-        ? raw.speechEngine
-        : 'auto_hybrid',
+    speechEngine: (() => {
+      const val = raw?.speechEngine;
+      if (
+        val === 'azure_preferred' ||
+        val === 'gemini_preferred' ||
+        val === 'piper_preferred' ||
+        val === 'custom_order' ||
+        val === 'native_neural' ||
+        val === 'dsp_acoustic' ||
+        val === 'lahgtna_omnivoice'
+      ) {
+        return val;
+      }
+      return 'auto_hybrid';
+    })(),
+    primarySpeechEngine:
+      raw?.primarySpeechEngine === 'azure' ||
+      raw?.primarySpeechEngine === 'gemini' ||
+      raw?.primarySpeechEngine === 'piper' ||
+      raw?.primarySpeechEngine === 'browser'
+        ? raw.primarySpeechEngine
+        : (raw?.speechEngineOrder?.[0] as any) || 'azure',
+    speechEngineOrder: sanitizeSpeechEngineOrder(raw?.speechEngineOrder, raw?.speechEngine),
     defaultPitch:
       typeof raw?.defaultPitch === 'number' && Number.isFinite(raw.defaultPitch)
         ? Math.min(1.4, Math.max(0.6, Number(raw.defaultPitch.toFixed(2))))
@@ -958,17 +1063,122 @@ export function buildTtsStyleDirective(params: {
   const dialectRule = YEMENI_DIALECT_LABELS[params.dialect];
   const customStyle = sanitizeAiPromptText(params.personaStylePrompt, 260);
   const arabicOnlyPrefix =
-    'Speak strictly in Arabic only (تحدث باللغة العربية فقط وبلهجة يمنية واضحة ولا تنطق بالإنجليزية أبداً).';
-  const professionalYemeniDelivery =
-    'Use a natural, polished Yemeni Arabic speaking voice with a subtle authentic regional accent, never exaggerated. Keep connected phrasing, clear consonants, steady warmth, and a moderate conversational pace with brief pauses at punctuation. Read only the supplied text: do not paraphrase, add greetings, or insert filler words.';
-  return [
-    arabicOnlyPrefix,
-    dialectRule.speechStyleHint,
-    professionalYemeniDelivery,
-    customStyle ? `Persona style: ${customStyle}` : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
+    'Speak strictly in Arabic only (تحدث باللغة العربية فقط بدون كلمات إنجليزية).';
+  if (customStyle) {
+    const mentionsDialect =
+      /sanaani|adeni|taizi|hadhrami|yemeni|صنعان|عدن|تعز|حضرم/i.test(customStyle);
+    const dialectContext = mentionsDialect
+      ? ''
+      : ` ${dialectRule.speechStyleHint}`;
+    return `${arabicOnlyPrefix}${dialectContext} Natural, engaging, crisp everyday delivery: ${customStyle}`;
+  }
+  return `${arabicOnlyPrefix} ${dialectRule.speechStyleHint}`;
+}
+
+export function buildGenderMatchedTtsStyle(params: {
+  voiceName: GeminiPrebuiltVoiceName;
+  dialect: YemeniDialectRegion;
+  personaGender?: 'male' | 'female';
+  personaStylePrompt?: string;
+  section?: string;
+}): string {
+  const voiceIsFemale = FEMALE_VOICES.has(params.voiceName);
+  const expectedGender: 'male' | 'female' = voiceIsFemale ? 'female' : 'male';
+  const dialectLabel =
+    params.dialect === 'sanaani'
+      ? 'Sanaani'
+      : params.dialect === 'adeni'
+        ? 'Adeni'
+        : params.dialect === 'taizi'
+          ? 'Taizi'
+          : params.dialect === 'hadhrami'
+            ? 'Hadhrami'
+            : 'everyday Yemeni';
+
+  // If the requested voice matches the active persona's gender and no section override demands neutral delivery, reuse the persona style
+  if (
+    params.personaGender === expectedGender &&
+    params.personaStylePrompt &&
+    !params.section
+  ) {
+    return buildTtsStyleDirective({
+      dialect: params.dialect,
+      personaStylePrompt: params.personaStylePrompt,
+    });
+  }
+
+  // Section-tailored, lively, crisp, natural human speech across ALL 17 sections (zero sleepy boredom or gender mismatch)
+  if (params.section === 'jobs' || params.section === 'admin' || params.section === 'pending') {
+    return buildTtsStyleDirective({
+      dialect: params.dialect,
+      personaStylePrompt: voiceIsFemale
+        ? 'Confident, bright, practical female career advisor, crisp natural Arabic, brisk friendly pacing.'
+        : 'Confident, clear, practical male advisor, crisp natural Arabic, brisk friendly pacing.',
+    });
+  }
+  if (params.section === 'healthcare' || params.section === 'medical' || params.section === 'doctor') {
+    return buildTtsStyleDirective({
+      dialect: params.dialect,
+      personaStylePrompt: voiceIsFemale
+        ? 'Warm, reassuring, clear female medical coordinator, natural everyday Arabic, crisp steady pacing.'
+        : 'Warm, reassuring, clear male medical coordinator, natural everyday Arabic, crisp steady pacing.',
+    });
+  }
+  if (params.section === 'tracking' || params.section === 'driver' || params.section === 'transport') {
+    return buildTtsStyleDirective({
+      dialect: params.dialect,
+      personaStylePrompt: voiceIsFemale
+        ? 'Upbeat, efficient, friendly female assistant, crisp natural Arabic, energetic practical pacing.'
+        : 'Upbeat, efficient, friendly male assistant, crisp natural Arabic, energetic practical pacing.',
+    });
+  }
+  if (params.section === 'haraj') {
+    return buildTtsStyleDirective({
+      dialect: params.dialect,
+      personaStylePrompt: voiceIsFemale
+        ? 'Lively, trustworthy, sharp female marketplace host, natural everyday Arabic, brisk friendly pacing.'
+        : 'Lively, trustworthy, sharp male marketplace host, natural everyday Arabic, brisk friendly pacing.',
+    });
+  }
+  if (params.section === 'real_estate') {
+    return buildTtsStyleDirective({
+      dialect: params.dialect,
+      personaStylePrompt: voiceIsFemale
+        ? 'Sharp, warm, articulate female real estate advisor, natural conversational Arabic, confident brisk pacing.'
+        : 'Sharp, warm, articulate male real estate advisor, natural conversational Arabic, confident brisk pacing.',
+    });
+  }
+  if (params.section === 'merchant' || params.section === 'business') {
+    return buildTtsStyleDirective({
+      dialect: params.dialect,
+      personaStylePrompt: voiceIsFemale
+        ? 'Practical, confident, crisp female business advisor, clear modern Arabic, brisk friendly pacing.'
+        : 'Practical, confident, crisp male business advisor, clear modern Arabic, brisk friendly pacing.',
+    });
+  }
+  if (params.section === 'craftsman') {
+    return buildTtsStyleDirective({
+      dialect: params.dialect,
+      personaStylePrompt: voiceIsFemale
+        ? 'Friendly, upbeat, practical female maintenance coordinator, natural Arabic, crisp pacing.'
+        : 'Friendly, upbeat, practical male maintenance coordinator, natural Arabic, crisp pacing.',
+    });
+  }
+  if (params.section === 'easy_mode' || params.section === 'auth' || params.section === 'storefront') {
+    return buildTtsStyleDirective({
+      dialect: params.dialect,
+      personaStylePrompt: voiceIsFemale
+        ? 'Welcoming, upbeat, clear female Arabic guide, natural human warmth, brisk everyday speech.'
+        : 'Welcoming, upbeat, clear male Arabic guide, natural human warmth, brisk everyday speech.',
+    });
+  }
+
+  return buildTtsStyleDirective({
+    dialect: params.dialect,
+    personaStylePrompt: voiceIsFemale
+      ? `Bright, natural, engaging female Arabic voice, conversational ${dialectLabel} warmth, crisp brisk pacing.`
+      : `Bright, natural, engaging male Arabic voice, conversational ${dialectLabel} warmth, crisp brisk pacing.`,
+  });
 }
 
 export function splitArabicTextForTts(

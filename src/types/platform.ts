@@ -1112,7 +1112,13 @@ export type VoiceSpeechEngine =
   | 'lahgtna_omnivoice'
   | 'auto_hybrid'
   | 'native_neural'
-  | 'dsp_acoustic';
+  | 'dsp_acoustic'
+  | 'gemini_preferred'
+  | 'piper_preferred'
+  | 'azure_preferred'
+  | 'custom_order';
+
+export type VoiceEngineId = 'azure' | 'gemini' | 'piper' | 'browser';
 
 export interface AiPersonaPreset {
   id: string;
@@ -1189,6 +1195,8 @@ export interface AiAssistantSettings {
   customGreeting: string;
   personas: AiPersonaPreset[];
   speechEngine?: VoiceSpeechEngine;
+  primarySpeechEngine?: 'azure' | 'gemini' | 'piper' | 'browser';
+  speechEngineOrder?: Array<'azure' | 'gemini' | 'piper' | 'browser'>;
   defaultPitch?: number;
   defaultRate?: number;
   proactiveConfig?: KanzLiveProactiveConfig;
@@ -1250,6 +1258,7 @@ export interface CommissionConfig {
   siteContent?: SiteContentConfig;
   aiAssistantSettings?: AiAssistantSettings;
   privateAiConfig?: import('../lib/ai/privateModelCore').PrivateAiPublicConfig;
+  sovereignSpeechLexicon?: import('../lib/ai/sovereignSpeechLexicon').SovereignPronunciationRule[];
   vscodroidSync?: VsCodroidSyncConfig;
   currencyConfig?: CurrencyConfig;
   moderationSettings?: ModerationSettings;

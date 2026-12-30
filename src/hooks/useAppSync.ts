@@ -302,18 +302,12 @@ export function useAppSync({
 
     const handleVisibilityChange = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
-        if (window.__waslaSwRegistration && navigator.onLine) {
-          window.__waslaSwRegistration.update().catch(() => {});
-        }
         void triggerSync('resume');
       }
       startPolling();
     };
 
     const handleResumeOrOnline = () => {
-      if (window.__waslaSwRegistration && navigator.onLine) {
-        window.__waslaSwRegistration.update().catch(() => {});
-      }
       void triggerSync('resume');
     };
 

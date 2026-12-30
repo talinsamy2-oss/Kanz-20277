@@ -90,7 +90,25 @@ import type {
   WholesaleOrderMessage,
   YemenGovernorate,
 } from '../src/types/platform';
-import type { SovereignTrainingEntry } from '../src/lib/ai/sovereignNlpCore';
+import {
+  registerDynamicSovereignSynonyms,
+  type SovereignTrainingEntry,
+} from '../src/lib/ai/sovereignNlpCore';
+import {
+  BUILTIN_PRONUNCIATION_RULES,
+  BUILTIN_SYNONYM_GROUPS,
+  BUILTIN_VOICE_SCRIPTS,
+  DEFAULT_GEMINI_MENTOR_STATE,
+  mergePronunciationRules,
+  mergeSynonymGroups,
+  mergeVoiceScripts,
+  sanitizeGeminiMentorState,
+  syncRuntimeSpeechLexicon,
+  type GeminiMentorState,
+  type SovereignPronunciationRule,
+  type SovereignSynonymGroup,
+  type SovereignVoiceScriptEntry,
+} from '../src/lib/ai/sovereignSpeechLexicon';
 import {
   buildComprehensiveTrainingEntries,
   mergeSovereignTrainingPack,
@@ -418,6 +436,10 @@ export interface PlatformDatabase {
   notifications: RealtimeNotification[];
   notificationPreferences: Record<string, UserNotificationPreferences>;
   sovereignTrainingEntries: SovereignTrainingEntry[];
+  sovereignPronunciationRules?: SovereignPronunciationRule[];
+  sovereignSynonymGroups?: SovereignSynonymGroup[];
+  sovereignVoiceLibrary?: SovereignVoiceScriptEntry[];
+  geminiMentorState?: GeminiMentorState;
   reviews: QuickReview[];
   storageRequests: StorageRequest[];
   privateAiSecret?: string;
@@ -540,6 +562,10 @@ function createInitialDb(): PlatformDatabase {
     notifications: [],
     notificationPreferences: {},
     sovereignTrainingEntries: buildComprehensiveTrainingEntries(),
+    sovereignPronunciationRules: structuredClone(BUILTIN_PRONUNCIATION_RULES),
+    sovereignSynonymGroups: structuredClone(BUILTIN_SYNONYM_GROUPS),
+    sovereignVoiceLibrary: structuredClone(BUILTIN_VOICE_SCRIPTS),
+    geminiMentorState: structuredClone(DEFAULT_GEMINI_MENTOR_STATE),
     reviews: [],
     storageRequests: [],
   };
@@ -583,6 +609,13 @@ function healLegacyAssetUrl(
 ): string | undefined {
   if (!rawUrl || typeof rawUrl !== 'string') return rawUrl;
   const trimmed = rawUrl.trim();
+  if (
+    trimmed.includes('akinoncloudcdn.com') &&
+    trimmed.includes('_size3840_cropCenter') &&
+    fs.existsSync(path.resolve(process.cwd(), 'public', 'assets', 'products', 'indomie-chicken.jpg'))
+  ) {
+    return '/assets/products/indomie-chicken.jpg';
+  }
   if (!trimmed.startsWith('/assets/aistudio/')) return rawUrl;
   const filename = trimmed.slice('/assets/aistudio/'.length);
   if (filename === 'store_craft_janbiya_1794956828552.jpg') {
@@ -774,6 +807,25 @@ function migrateAndSanitizeDb(parsed: PlatformDatabase): PlatformDatabase {
       overwriteBuiltIn: false,
     }).entries;
   }
+  parsed.sovereignPronunciationRules = mergePronunciationRules(
+    Array.isArray(parsed.sovereignPronunciationRules)
+      ? parsed.sovereignPronunciationRules
+      : [],
+    BUILTIN_PRONUNCIATION_RULES
+  ).rules;
+  parsed.sovereignSynonymGroups = mergeSynonymGroups(
+    Array.isArray(parsed.sovereignSynonymGroups)
+      ? parsed.sovereignSynonymGroups
+      : [],
+    BUILTIN_SYNONYM_GROUPS
+  ).groups;
+  parsed.sovereignVoiceLibrary = mergeVoiceScripts(
+    Array.isArray(parsed.sovereignVoiceLibrary)
+      ? parsed.sovereignVoiceLibrary
+      : [],
+    BUILTIN_VOICE_SCRIPTS
+  ).scripts;
+  parsed.geminiMentorState = sanitizeGeminiMentorState(parsed.geminiMentorState);
   for (const drv of parsed.users || []) {
     if (drv.role === 'driver' && !parsed.driverWallets.some((w) => w.driverId === drv.id)) {
       parsed.driverWallets.push({
@@ -1236,6 +1288,8 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
   const backupsDir = getBackupsDir();
   const hadExistingDbFile = fs.existsSync(dbFile);
   const db: PlatformDatabase = loadDb(dbFile);
+  syncRuntimeSpeechLexicon(db.sovereignPronunciationRules);
+  registerDynamicSovereignSynonyms(db.sovereignSynonymGroups || []);
   const sessionManager = new SessionManager(options.sessionSecret);
   const rateLimiter = new SlidingWindowRateLimiter();
   const otpStore = new Map<string, OtpEntry>();
@@ -2255,10 +2309,95 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
   }
 
   app.get('/api/app/apk-info', (_req, res) => {
+    const info = getResolvedApkInfo();
+    const localFile = findValidLocalApkDiskFile();
+    let fileSizeBytes: number | null = null;
+    let fileModifiedAt: string | null = null;
+    if (localFile) {
+      try {
+        const st = fs.statSync(localFile.disk);
+        fileSizeBytes = st.size;
+        fileModifiedAt = st.mtime.toISOString();
+      } catch {
+        // ignore
+      }
+    }
     res.json({
-      ...getResolvedApkInfo(),
+      ...info,
       revision: stateRevision,
+      versionName: KANZ_APK_VERSION,
+      packageId: KANZ_APK_PACKAGE_ID,
+      fileSizeBytes,
+      fileModifiedAt,
+      localFilePresent: Boolean(localFile),
+      buildInstructions: {
+        githubActions: 'Actions → Build Kanz Al-Yemen Android APK → Run workflow',
+        localScript: './scripts/build-apk.sh https://your-domain.com',
+        docs: '/ANDROID.md',
+      },
     });
+  });
+
+  // Admin-only: trigger GitHub Actions workflow to build a fresh APK (optional)
+  app.post('/api/admin/apk/trigger-build', async (req, res) => {
+    const actor = requireActiveActor(req, res);
+    if (!actor) return;
+    if (actor.role !== 'admin' && !hasPermission(actor, 'admin_dashboard')) {
+      res.status(403).json({ error: 'هذه العملية مخصصة للإدارة فقط.' });
+      return;
+    }
+    const token = process.env.GITHUB_TOKEN?.trim() || process.env.GH_PAT?.trim() || '';
+    const repo = process.env.GITHUB_REPO?.trim() || 'talinsamy2-oss/Kanz-202';
+    if (!token) {
+      res.status(400).json({
+        error: 'لم يتم إعداد GITHUB_TOKEN أو GH_PAT في بيئة الخادم. استخدم GitHub Actions يدوياً أو ارفع APK جاهزاً إلى public/kanz-al-yemen.apk',
+        manual: 'Actions → Build Kanz Al-Yemen Android APK → Run workflow',
+      });
+      return;
+    }
+    const liveUrl =
+      (typeof req.body?.liveUrl === 'string' && req.body.liveUrl.trim()) ||
+      process.env.APP_URL?.trim() ||
+      `https://${req.get('host') || 'localhost'}`;
+    try {
+      const ghRes = await fetch(
+        `https://api.github.com/repos/${repo}/actions/workflows/build-android-apk.yml/dispatches`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28',
+            'Content-Type': 'application/json',
+            'User-Agent': 'KanzAlYemen-Admin',
+          },
+          body: JSON.stringify({
+            ref: 'main',
+            inputs: { live_url: liveUrl.replace(/\/+$/, '') },
+          }),
+        }
+      );
+      if (ghRes.status === 204 || ghRes.ok) {
+        res.json({
+          ok: true,
+          message: 'تم إرسال طلب بناء APK عبر GitHub Actions. بعد اكتمال البناء حمّل الـ Artifact وضع الملف في public/kanz-al-yemen.apk',
+          liveUrl,
+          repo,
+        });
+        return;
+      }
+      const errText = await ghRes.text().catch(() => '');
+      res.status(502).json({
+        error: 'تعذر تشغيل مسار البناء على GitHub',
+        details: errText.slice(0, 400),
+        status: ghRes.status,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: 'فشل الاتصال بـ GitHub API',
+        details: err instanceof Error ? err.message : undefined,
+      });
+    }
   });
 
   app.get('/api/app/download.apk', (_req, res) => {
@@ -2566,6 +2705,10 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           ).map(sanitizePaymentMethodForPublic),
           roleEntryPermissions: db.config.roleEntryPermissions,
           siteContent: mergeSiteContent(db.config.siteContent),
+          aiAssistantSettings: mergeAiAssistantSettings(db.config.aiAssistantSettings),
+          sovereignSpeechLexicon: (db.sovereignPronunciationRules || []).filter(
+            (r) => r.active
+          ),
           currencyConfig: sanitizeCurrencyConfig(
             db.config.currencyConfig,
             DEFAULT_CURRENCY_CONFIG
@@ -2776,7 +2919,12 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           .filter((n) => n.userId === actor.id)
           .slice(0, 80),
         notificationPreferences: getOrCreateNotificationPrefs(actor),
-        config: db.config,
+        config: {
+          ...db.config,
+          sovereignSpeechLexicon: (db.sovereignPronunciationRules || []).filter(
+            (r) => r.active
+          ),
+        },
         governorates: db.governorates,
       };
 
@@ -9711,7 +9859,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       }
     }
 
-    await withDbLock(() => {
+    await withDbLock(async () => {
       if (isSiteOrAiContentOnlyPayload) {
         db.config = {
           ...db.config,
@@ -9741,7 +9889,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           'إدارة الواجهات والذكاء الاصطناعي',
           'info'
         );
-        saveDb();
+        await saveDb();
         res.json({ config: db.config });
         return;
       }
@@ -10050,7 +10198,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         'إعدادات العمولات والأمان',
         'warning'
       );
-      saveDb();
+      await saveDb();
       res.json({ config: db.config });
     });
   });
@@ -13748,6 +13896,9 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     checkRateLimit,
     appendAudit,
     mediaDir: options.mediaDir,
+    voiceBankDir: path.join(path.dirname(dbFile), 'sovereign-voice-bank'),
+    disableBackgroundScheduler:
+      Boolean(options.disableRateLimit) || process.env.NODE_ENV === 'test',
     getCommunitySnapshot: getCommunityLiveSnapshot,
   });
 

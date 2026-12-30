@@ -231,12 +231,25 @@ export const ThreeDProductModelViewer: React.FC<ThreeDProductModelViewerProps> =
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 60);
     camera.position.set(...initialPose.position);
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'default',
+      });
+    } catch {
+      setLoadState('error');
+      return;
+    }
+
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      setLoadState('error');
+    };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost, false);
+
     renderer.setSize(width, height);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
@@ -257,7 +270,10 @@ export const ThreeDProductModelViewer: React.FC<ThreeDProductModelViewerProps> =
     controls.update();
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnvironment = new RoomEnvironment();
+    const envTarget = pmremGenerator.fromScene(roomEnvironment, 0.04);
+    scene.environment = envTarget.texture;
+    roomEnvironment.dispose();
     pmremGenerator.dispose();
 
     const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x1c1917, 0.75);
@@ -478,6 +494,7 @@ export const ThreeDProductModelViewer: React.FC<ThreeDProductModelViewerProps> =
     return () => {
       disposed = true;
       window.removeEventListener('resize', handleResize);
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost, false);
       controls.removeEventListener('change', onControlChange);
       controls.removeEventListener('start', onControlStart);
       cancelAnimationFrame(frameId);
@@ -493,6 +510,7 @@ export const ThreeDProductModelViewer: React.FC<ThreeDProductModelViewerProps> =
       contactShadowMat.dispose();
       plinthBase.geometry.dispose();
       plinthMat.dispose();
+      envTarget.dispose();
       renderer.dispose();
       if (container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);

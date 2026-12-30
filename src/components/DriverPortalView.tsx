@@ -980,20 +980,25 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
   return (
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-8 space-y-6">
       <CharacterDialogueBanner section="driver" />
-      {/* Driver Header & Duty Control */}
-      <div className="bg-[#121619] text-white rounded-xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-        <div className="flex items-center gap-4">
-          <div className="space-y-1.5">
-            <p className="text-xs font-medium text-[#D4A459]">
-              واجهة الكابتن والسائق المخصصة · عمولة التوصيل{' '}
-              <span className="font-mono-num">
-                {config.driverDeliveryCommissionPercent}%
+      {/* Driver Header & Duty Control — Kanz signature */}
+      <div className="bg-[#121619] text-white rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5 border border-white/10 shadow-[0_12px_32px_rgba(18,22,25,0.2)]">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="space-y-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#D4A459]/15 text-[#F0D78C] border border-[#D4A459]/30">
+                بوابة الكابتن
               </span>
-            </p>
-            <h1 className="text-2xl font-bold">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-200 border border-emerald-400/25">
+                عمولة {config.driverDeliveryCommissionPercent}%
+              </span>
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/10 text-slate-200 border border-white/15">
+                تتبع حي
+              </span>
+            </div>
+            <h1 className="text-xl sm:text-2xl font-bold font-display">
               شاشة قبول الطلبات وتحويل العمولات
             </h1>
-            <p className="text-xs sm:text-sm text-[#CBD5E1]">
+            <p className="text-xs sm:text-sm text-[#CBD5E1] leading-relaxed">
               حول مستحقات التطبيق لحساب ضمان جيب/ون كاش رقم{' '}
               <span className="font-mono-num text-white">
                 {config.platformJaibAccount || '770338281'}

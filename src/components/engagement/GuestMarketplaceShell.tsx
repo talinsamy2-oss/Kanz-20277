@@ -40,6 +40,7 @@ import type {
 import type { PendingGuestAction, ProtectedActionKind } from '../../utils/engagementEngine';
 import { trackEngagementEvent, type FlashDealItem } from '../../utils/engagementClient';
 import { mergeMarketFlashDeals } from '../../utils/offersShowcaseEngine';
+import { syncRuntimeSpeechLexicon } from '../../lib/ai/sovereignSpeechLexicon';
 import {
   DEFAULT_CATEGORY_FALLBACK_IMAGE,
   getMainCategories,
@@ -334,6 +335,9 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
       const res = await fetch('/api/public/catalog?sections=all');
       if (!res.ok) throw new Error('تعذر تحميل الكتالوج العام');
       const data = (await res.json()) as PublicCatalogPayload;
+      if (Array.isArray(data.config?.sovereignSpeechLexicon)) {
+        syncRuntimeSpeechLexicon(data.config.sovereignSpeechLexicon);
+      }
       setCatalog(data);
       void writeLocalSnapshot(LOCAL_SNAPSHOT_KEYS.publicCatalog, data, 15 * 60 * 1000);
     } catch {
@@ -803,6 +807,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
       stores={stores}
       governorates={resolvedGovernorates}
       helperCharactersConfig={resolvedConfig.aiAssistantSettings?.helperCharactersConfig}
+      aiAssistantSettings={resolvedConfig.aiAssistantSettings}
       productsCount={products.length}
       offersCount={marketOffers.length}
       cartCount={getCartDraftItemCount(undefined)}
@@ -846,6 +851,9 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
           const res = await fetch('/api/public/catalog');
           if (res.ok) {
             const data = (await res.json()) as PublicCatalogPayload;
+            if (Array.isArray(data.config?.sovereignSpeechLexicon)) {
+              syncRuntimeSpeechLexicon(data.config.sovereignSpeechLexicon);
+            }
             setCatalog(data);
           }
         } finally {

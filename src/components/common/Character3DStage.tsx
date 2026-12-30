@@ -8,14 +8,45 @@ import type {
 } from '../../utils/sectionCharacters';
 
 const MOOD_COLORS: Record<CharacterMoodState, number> = {
-  IDLE: 0x10b981,
+  IDLE: 0x0e7c5b,
   LISTENING: 0x38bdf8,
   THINKING: 0xf59e0b,
   SPEAKING: 0xd4a843,
   HAPPY: 0x34d399,
 };
 
-function shouldUseCssFallback(): boolean {
+type CachedWebGlKind = 'hardware' | 'software' | 'none';
+let cachedWebGlKind: CachedWebGlKind | null = null;
+const cutoutCanvasCache = new Map<string, HTMLCanvasElement>();
+
+function getWebGlKind(): CachedWebGlKind {
+  if (cachedWebGlKind !== null) return cachedWebGlKind;
+  if (typeof document === 'undefined') {
+    cachedWebGlKind = 'none';
+    return cachedWebGlKind;
+  }
+  try {
+    const probe = document.createElement('canvas');
+    const gl = probe.getContext('webgl2') || probe.getContext('webgl');
+    if (!gl) {
+      cachedWebGlKind = 'none';
+      return cachedWebGlKind;
+    }
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) || '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    cachedWebGlKind = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu)
+      ? 'software'
+      : 'hardware';
+    return cachedWebGlKind;
+  } catch {
+    cachedWebGlKind = 'none';
+    return cachedWebGlKind;
+  }
+}
+
+function shouldUseCssFallback(stageSize: number): boolean {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return true;
   }
@@ -28,33 +59,34 @@ function shouldUseCssFallback(): boolean {
   ) {
     return true;
   }
-  return false;
-}
-
-function detectSoftwareWebGL(): boolean {
-  try {
-    const probe = document.createElement('canvas');
-    const gl = probe.getContext('webgl2') || probe.getContext('webgl');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
+  // On mobile / coarse-pointer viewports or low-memory devices, avoid allocating a WebGL2
+  // context + PMREM shaders for floating badges to prevent Android Chrome renderer/GPU crashes.
+  const isMobileViewport =
+    Boolean(window.matchMedia?.('(max-width: 767px)').matches) ||
+    Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+  const deviceMem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  const isLowMemory = typeof deviceMem === 'number' && deviceMem <= 4;
+  if (isMobileViewport || isLowMemory) {
     return true;
   }
+  const glKind = getWebGlKind();
+  if (glKind === 'none') return true;
+  if (glKind === 'software' && stageSize <= 140) return true;
+  return false;
 }
 
 /**
  * Flood-fills only outer edge-connected near-white pixels to transparent alpha
  * so white clothing (doctor coat, traditional tunic) stays fully opaque.
  */
-function buildCutoutCanvas(img: HTMLImageElement): HTMLCanvasElement {
-  const maxDim = 320;
+function buildCutoutCanvas(cacheKey: string, img: HTMLImageElement): HTMLCanvasElement {
+  const existing = cutoutCanvasCache.get(cacheKey);
+  if (existing) return existing;
+
+  const maxDim = 224;
   const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
-  const w = Math.max(1, Math.round((img.naturalWidth || 256) * scale));
-  const h = Math.max(1, Math.round((img.naturalHeight || 256) * scale));
+  const w = Math.max(1, Math.round((img.naturalWidth || 224) * scale));
+  const h = Math.max(1, Math.round((img.naturalHeight || 224) * scale));
 
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -136,6 +168,11 @@ function buildCutoutCanvas(img: HTMLImageElement): HTMLCanvasElement {
   } catch {
     // Keep drawn canvas as-is if CORS blocks pixel reads
   }
+  if (cutoutCanvasCache.size >= 16) {
+    const firstKey = cutoutCanvasCache.keys().next().value;
+    if (firstKey) cutoutCanvasCache.delete(firstKey);
+  }
+  cutoutCanvasCache.set(cacheKey, canvas);
   return canvas;
 }
 
@@ -172,12 +209,12 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
   moodRef.current = mood;
 
   const [useFallback, setUseFallback] = useState<boolean>(
-    () => forceCssFallback || shouldUseCssFallback()
+    () => forceCssFallback || shouldUseCssFallback(size)
   );
   const [cssTilt, setCssTilt] = useState({ rx: 0, ry: 0 });
 
   useEffect(() => {
-    if (forceCssFallback || shouldUseCssFallback()) {
+    if (forceCssFallback || shouldUseCssFallback(size)) {
       setUseFallback(true);
       return;
     }
@@ -185,40 +222,51 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
     if (typeof window === 'undefined' || !containerRef.current) return;
 
     const host = containerRef.current;
-    const isSoftwareGl = detectSoftwareWebGL();
+    const isSoftwareGl = getWebGlKind() !== 'hardware';
     let renderer: THREE.WebGLRenderer;
 
     try {
       renderer = new THREE.WebGLRenderer({
         alpha: true,
         antialias: !isSoftwareGl,
-        powerPreference: 'high-performance',
+        powerPreference: 'default',
       });
     } catch {
       setUseFallback(true);
       return;
     }
 
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      setUseFallback(true);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(size, size);
     renderer.setClearColor(0x000000, 0);
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    scene.environment = envTarget.texture;
-    pmrem.dispose();
+    let envTarget: THREE.WebGLRenderTarget | null = null;
+    if (size >= 160 && !isSoftwareGl) {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new RoomEnvironment();
+      envTarget = pmrem.fromScene(roomEnv, 0.04);
+      scene.environment = envTarget.texture;
+      roomEnv.dispose();
+      pmrem.dispose();
+    }
 
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 25);
     camera.position.set(0, 0.52, 4.35);
     camera.lookAt(0, 0.18, 0);
 
     // Balanced studio lighting
-    scene.add(new THREE.HemisphereLight(0xf8fafc, 0x1e293b, 1.15));
+    scene.add(new THREE.HemisphereLight(0xf8fafc, 0x1e293b, 1.25));
     const keyLight = new THREE.DirectionalLight(0xfffbeb, 1.45);
     keyLight.position.set(2.5, 4.2, 3.4);
     scene.add(keyLight);
@@ -229,11 +277,11 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
     const accentColor = new THREE.Color(accentHex);
     const ringColor = new THREE.Color(ringHex);
 
-    // Composite 3D game pedestal group (5 distinct PBR parts)
+    // Composite 3D game pedestal group
     const stageGroup = new THREE.Group();
     scene.add(stageGroup);
 
-    const baseGeo = new THREE.CylinderGeometry(1.12, 1.24, 0.18, 36);
+    const baseGeo = new THREE.CylinderGeometry(1.12, 1.24, 0.18, 28);
     const baseMat = new THREE.MeshStandardMaterial({
       color: darkSurface ? 0x1e293b : 0x121619,
       roughness: 0.62,
@@ -243,7 +291,7 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
     baseMesh.position.y = -0.94;
     stageGroup.add(baseMesh);
 
-    const collarGeo = new THREE.CylinderGeometry(0.98, 1.08, 0.12, 36);
+    const collarGeo = new THREE.CylinderGeometry(0.98, 1.08, 0.12, 28);
     const collarMat = new THREE.MeshStandardMaterial({
       color: ringColor,
       roughness: 0.26,
@@ -253,7 +301,7 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
     collarMesh.position.y = -0.81;
     stageGroup.add(collarMesh);
 
-    const deckGeo = new THREE.CylinderGeometry(0.96, 0.96, 0.08, 36);
+    const deckGeo = new THREE.CylinderGeometry(0.96, 0.96, 0.08, 28);
     const deckMat = new THREE.MeshStandardMaterial({
       color: accentColor,
       roughness: 0.42,
@@ -263,7 +311,7 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
     deckMesh.position.y = -0.73;
     stageGroup.add(deckMesh);
 
-    const haloGeo = new THREE.TorusGeometry(1.06, 0.032, 14, 48);
+    const haloGeo = new THREE.TorusGeometry(1.06, 0.032, 12, 36);
     const haloMat = new THREE.MeshStandardMaterial({
       color: MOOD_COLORS[moodRef.current],
       emissive: MOOD_COLORS[moodRef.current],
@@ -281,7 +329,7 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
     orbPivot.position.y = 0.08;
     stageGroup.add(orbPivot);
 
-    const orbGeo = new THREE.SphereGeometry(0.11, 20, 20);
+    const orbGeo = new THREE.SphereGeometry(0.11, 16, 16);
     const orbMat = new THREE.MeshStandardMaterial({
       color: MOOD_COLORS[moodRef.current],
       emissive: MOOD_COLORS[moodRef.current],
@@ -293,7 +341,7 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
     orbMesh.position.set(1.06, 0.56, 0.25);
     orbPivot.add(orbMesh);
 
-    const orbRingGeo = new THREE.TorusGeometry(0.17, 0.016, 10, 24);
+    const orbRingGeo = new THREE.TorusGeometry(0.17, 0.016, 8, 20);
     const orbRingMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: 0.3,
@@ -304,7 +352,7 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
     orbMesh.add(orbRing);
 
     // Ambient floating sparkle motes
-    const particleCount = 16;
+    const particleCount = 12;
     const particlePos = new Float32Array(particleCount * 3);
     for (let i = 0; i < particleCount; i++) {
       const a = (i / particleCount) * Math.PI * 2;
@@ -337,7 +385,7 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
     charMesh.position.set(0, 0.2, 0.05);
     stageGroup.add(charMesh);
 
-    const shadowGeo = new THREE.CircleGeometry(0.68, 28);
+    const shadowGeo = new THREE.CircleGeometry(0.68, 24);
     const shadowMat = new THREE.MeshBasicMaterial({
       color: 0x062c20,
       transparent: true,
@@ -357,7 +405,7 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       if (disposed) return;
-      const source = meta.blendMultiply ? buildCutoutCanvas(img) : img;
+      const source = meta.blendMultiply ? buildCutoutCanvas(mascotId, img) : img;
       const tex =
         source instanceof HTMLCanvasElement
           ? new THREE.CanvasTexture(source)
@@ -397,94 +445,120 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
     const targetColor = new THREE.Color(MOOD_COLORS[moodRef.current]);
     let frameId = 0;
 
-    function afterDraw(cb: () => void) {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
-      const sync =
-        typeof gl.fenceSync === 'function'
-          ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
-          : null;
-      gl.flush();
-      if (!sync) {
-        frameId = window.setTimeout(cb, 80);
-        return;
+    const scheduleNextFrame = () => {
+      if (disposed) return;
+      if (document.hidden) return;
+      if (isSoftwareGl) {
+        frameId = window.setTimeout(animate, 120);
+      } else {
+        frameId = requestAnimationFrame(animate);
       }
-      const poll = () => {
-        if (disposed) {
-          gl.deleteSync(sync);
-          return;
-        }
-        const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
-        if (state === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
-        } else {
-          gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
-        }
-      };
-      frameId = window.setTimeout(poll, 5);
-    }
+    };
 
     function animate() {
       if (disposed) return;
+      if (document.hidden) return;
+
       const nowMs = performance.now();
       const dt = Math.min((nowMs - prevMs) / 1000, 0.05);
       prevMs = nowMs;
       const elapsed = (nowMs - startMs) / 1000;
       const m = moodRef.current;
 
-      targetColor.setHex(MOOD_COLORS[m]);
-      haloMat.color.lerp(targetColor, Math.min(1, dt * 6));
-      haloMat.emissive.lerp(targetColor, Math.min(1, dt * 6));
-      orbMat.color.lerp(targetColor, Math.min(1, dt * 6));
-      orbMat.emissive.lerp(targetColor, Math.min(1, dt * 6));
-
-      const speedMul =
-        m === 'SPEAKING'
-          ? 2.6
-          : m === 'THINKING'
-          ? 2.2
-          : m === 'LISTENING'
-          ? 1.7
-          : m === 'HAPPY'
-          ? 2.4
-          : 1.0;
-
-      // Pointer-reactive 3D tilt + gentle game-avatar idle yaw
-      const targetRotY = pointerRef.current.x * 0.42 + Math.sin(elapsed * 0.9) * 0.14;
-      const targetRotX = pointerRef.current.y * 0.16;
-      stageGroup.rotation.y += (targetRotY - stageGroup.rotation.y) * Math.min(1, dt * 6);
-      stageGroup.rotation.x += (targetRotX - stageGroup.rotation.x) * Math.min(1, dt * 6);
-
-      // Character breathing / speaking bounce
-      const bounceAmp = m === 'SPEAKING' ? 0.075 : m === 'HAPPY' ? 0.095 : 0.04;
-      const bob = Math.sin(elapsed * 2.6 * speedMul) * bounceAmp;
-      charMesh.position.y = 0.2 + bob;
-      charMesh.rotation.z =
-        m === 'LISTENING'
-          ? Math.sin(elapsed * 3.0) * 0.05
-          : Math.sin(elapsed * 1.4) * 0.025;
-      shadowMesh.scale.setScalar(1 - bob * 1.15);
-
-      haloMesh.position.y = -0.66 + Math.sin(elapsed * 2.0 * speedMul) * 0.02;
-      orbPivot.rotation.y += dt * 1.15 * speedMul;
-      orbMesh.position.y = 0.52 + Math.sin(elapsed * 3.2) * 0.08;
-      orbRing.rotation.z += dt * 2.4 * speedMul;
-      particles.rotation.y -= dt * 0.35 * speedMul;
-
       if (visible) {
+        targetColor.setHex(MOOD_COLORS[m]);
+        haloMat.color.lerp(targetColor, Math.min(1, dt * 6));
+        haloMat.emissive.lerp(targetColor, Math.min(1, dt * 6));
+        orbMat.color.lerp(targetColor, Math.min(1, dt * 6));
+        orbMat.emissive.lerp(targetColor, Math.min(1, dt * 6));
+
+        // Mood-driven glow intensity (SPEAKING/HAPPY brighter, THINKING pulsed)
+        const glowTarget =
+          m === 'SPEAKING'
+            ? 1.35
+            : m === 'HAPPY'
+              ? 1.2
+              : m === 'THINKING'
+                ? 0.75 + Math.sin(elapsed * 4.5) * 0.35
+                : m === 'LISTENING'
+                  ? 0.95
+                  : 0.7;
+        if ('emissiveIntensity' in haloMat) {
+          haloMat.emissiveIntensity +=
+            (glowTarget - (haloMat.emissiveIntensity || 0)) * Math.min(1, dt * 5);
+        }
+        orbMat.emissiveIntensity +=
+          (glowTarget * 0.85 - (orbMat.emissiveIntensity || 0)) * Math.min(1, dt * 5);
+
+        const speedMul =
+          m === 'SPEAKING'
+            ? 2.75
+            : m === 'THINKING'
+            ? 2.2
+            : m === 'LISTENING'
+            ? 1.75
+            : m === 'HAPPY'
+            ? 2.5
+            : 1.05;
+
+        const targetRotY = pointerRef.current.x * 0.42 + Math.sin(elapsed * 0.9) * 0.14;
+        const targetRotX = pointerRef.current.y * 0.16;
+        stageGroup.rotation.y += (targetRotY - stageGroup.rotation.y) * Math.min(1, dt * 6);
+        stageGroup.rotation.x += (targetRotX - stageGroup.rotation.x) * Math.min(1, dt * 6);
+
+        const bounceAmp = m === 'SPEAKING' ? 0.082 : m === 'HAPPY' ? 0.1 : 0.042;
+        const bob = Math.sin(elapsed * 2.6 * speedMul) * bounceAmp;
+        charMesh.position.y = 0.2 + bob;
+        // Soft vertical emphasis while speaking (preserves texture aspect)
+        if (!charMesh.userData._baseScaleY) {
+          charMesh.userData._baseScaleX = charMesh.scale.x;
+          charMesh.userData._baseScaleY = charMesh.scale.y;
+        }
+        const speakPulse =
+          m === 'SPEAKING' ? 1 + Math.sin(elapsed * 8.5) * 0.02 : 1;
+        charMesh.scale.x = charMesh.userData._baseScaleX * speakPulse;
+        charMesh.scale.y = charMesh.userData._baseScaleY * speakPulse;
+        charMesh.rotation.z =
+          m === 'LISTENING'
+            ? Math.sin(elapsed * 3.0) * 0.055
+            : Math.sin(elapsed * 1.4) * 0.025;
+        shadowMesh.scale.setScalar(1 - bob * 1.15);
+
+        haloMesh.position.y = -0.66 + Math.sin(elapsed * 2.0 * speedMul) * 0.02;
+        // Halo breathe
+        const haloPulse = 1 + Math.sin(elapsed * (m === 'SPEAKING' ? 5.5 : 2.2)) * (m === 'SPEAKING' ? 0.06 : 0.025);
+        haloMesh.scale.setScalar(haloPulse);
+        orbPivot.rotation.y += dt * 1.15 * speedMul;
+        orbMesh.position.y = 0.52 + Math.sin(elapsed * 3.2) * 0.08;
+        orbRing.rotation.z += dt * 2.4 * speedMul;
+        particles.rotation.y -= dt * 0.35 * speedMul;
+        particlesMat.opacity = 0.55 + Math.sin(elapsed * 1.8) * 0.18;
+
         renderer.render(scene, camera);
       }
-      if (isSoftwareGl) {
-        afterDraw(animate);
-      } else {
-        frameId = requestAnimationFrame(animate);
-      }
+
+      scheduleNextFrame();
     }
+
+    const handleVisibility = () => {
+      if (!document.hidden && !disposed) {
+        prevMs = performance.now();
+        if (isSoftwareGl) {
+          window.clearTimeout(frameId);
+        } else {
+          cancelAnimationFrame(frameId);
+        }
+        animate();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
 
     animate();
 
     return () => {
       disposed = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false);
       observer?.disconnect();
       if (isSoftwareGl) {
         window.clearTimeout(frameId);
@@ -510,7 +584,7 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
       charPlaneMat.dispose();
       shadowGeo.dispose();
       shadowMat.dispose();
-      envTarget.dispose();
+      envTarget?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentElement === host) {
         host.removeChild(renderer.domElement);

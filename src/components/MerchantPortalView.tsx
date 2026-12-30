@@ -970,20 +970,28 @@ export const MerchantPortalView: React.FC<MerchantPortalViewProps> = ({
       <CharacterDialogueBanner
         section={merchantTab === 'accounting' ? 'business' : 'merchant'}
       />
-      {/* Single-Row Clean Merchant & Kanz Business Workspace Header */}
-      <header className="bg-[#1C1917] text-white border border-[#342F2A] rounded-2xl px-4 py-3.5 sm:px-6 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+      {/* Merchant workspace header — Kanz signature dark glass */}
+      <header className="bg-[#1C1917] text-white border border-[#342F2A] rounded-2xl px-4 py-3.5 sm:px-6 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 shadow-[0_12px_32px_rgba(28,25,23,0.18)]">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-11 h-11 rounded-xl bg-[#27231E] border border-[#3D362E] flex items-center justify-center shrink-0">
+          <div className="w-11 h-11 rounded-xl bg-[#27231E] border border-[#3D362E] flex items-center justify-center shrink-0 shadow-inner">
             <KanzGoldEmblem className="w-7 h-7" />
           </div>
-          <div className="min-w-0 space-y-0.5">
-            <h1 className="text-lg sm:text-xl font-extrabold text-white flex items-center gap-2">
-              <span className="truncate">{activeStore.name}</span>
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/10 text-emerald-200 border border-white/15">
+                بوابة التاجر
+              </span>
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#D4AF5A]/15 text-[#F0D78C] border border-[#D4AF5A]/30">
+                كنز أعمال
+              </span>
               {activeStore.verified && (
-                <span title="متجر موثق رسمياً" className="shrink-0">
-                  <ShieldCheck className="w-4 h-4 text-[#D4AF5A]" />
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-200 border border-emerald-400/25">
+                  <ShieldCheck className="w-3 h-3" /> موثّق
                 </span>
               )}
+            </div>
+            <h1 className="text-lg sm:text-xl font-extrabold text-white flex items-center gap-2 font-display">
+              <span className="truncate">{activeStore.name}</span>
             </h1>
             <p className="text-xs text-[#CEC4B4] flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span>{activeTypeMeta.labelAr}</span>

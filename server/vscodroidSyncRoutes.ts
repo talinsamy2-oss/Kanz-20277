@@ -18,7 +18,6 @@ import {
   buildVsCodroidQuickCommand,
   buildVsCodroidShellScript,
   detectSensitiveSyncText,
-  compareWorkspaceFileFingerprints,
   isSafeWorkspaceSyncPath,
   normalizeRepoInput,
   parseGitHubRepoUrl,
@@ -494,120 +493,6 @@ function isLikelyTextFile(relPath: string, buf: Buffer): boolean {
   return !buf.subarray(0, 4096).includes(0);
 }
 
-function listSafeWorkspaceFiles(workspaceRoot: string): string[] {
-  const files: string[] = [];
-  const root = path.resolve(workspaceRoot);
-  const walk = (directory: string, relativeDirectory: string) => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(directory, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const relativePath = relativeDirectory
-        ? `${relativeDirectory}/${entry.name}`
-        : entry.name;
-      if (!isSafeWorkspaceSyncPath(relativePath)) continue;
-      const absolutePath = path.resolve(root, relativePath);
-      if (!absolutePath.startsWith(root + path.sep)) continue;
-      let stat: fs.Stats;
-      try {
-        stat = fs.lstatSync(absolutePath);
-      } catch {
-        continue;
-      }
-      if (stat.isSymbolicLink()) continue;
-      if (stat.isDirectory()) walk(absolutePath, relativePath);
-      else if (stat.isFile()) files.push(relativePath);
-    }
-  };
-  walk(root, '');
-  return files;
-}
-
-function gitBlobSha(content: Buffer): string {
-  return crypto
-    .createHash('sha1')
-    .update(`blob ${content.length}\0`, 'utf8')
-    .update(content)
-    .digest('hex');
-}
-
-export function compareWorkspaceToGitMirror(params: {
-  workspaceRoot: string;
-  mirrorDir: string;
-  branch: string;
-}) {
-  const tree = spawnSync(
-    'git',
-    ['-C', params.mirrorDir, 'ls-tree', '-r', '-z', '--full-tree', `refs/heads/${params.branch}`],
-    { shell: false, maxBuffer: 32 * 1024 * 1024 }
-  );
-  if (tree.status !== 0 || !Buffer.isBuffer(tree.stdout)) {
-    throw new Error('تعذر قراءة شجرة ملفات الفرع البعيد للمقارنة.');
-  }
-
-  const remoteFiles: Array<{ filename: string; blobSha: string }> = [];
-  for (const entry of tree.stdout.toString('utf8').split('\0')) {
-    if (!entry) continue;
-    const tabIndex = entry.indexOf('\t');
-    if (tabIndex < 0) continue;
-    const [mode, type, blobSha] = entry.slice(0, tabIndex).split(' ');
-    const filename = entry.slice(tabIndex + 1);
-    if (type === 'blob' && mode !== '120000' && isSafeWorkspaceSyncPath(filename)) {
-      remoteFiles.push({ filename, blobSha });
-    }
-  }
-
-  let skippedFiles = 0;
-  const localFiles: Array<{ filename: string; blobSha: string }> = [];
-  for (const filename of listSafeWorkspaceFiles(params.workspaceRoot)) {
-    const absolutePath = path.resolve(params.workspaceRoot, filename);
-    try {
-      const stat = fs.statSync(absolutePath);
-      if (stat.size > 10 * 1024 * 1024) {
-        skippedFiles += 1;
-        continue;
-      }
-      const content = fs.readFileSync(absolutePath);
-      if (isLikelyTextFile(filename, content) && detectSensitiveSyncText(content.toString('utf8'))) {
-        skippedFiles += 1;
-        continue;
-      }
-      localFiles.push({ filename, blobSha: gitBlobSha(content) });
-    } catch {
-      skippedFiles += 1;
-    }
-  }
-
-  const head = spawnSync(
-    'git',
-    ['-C', params.mirrorDir, 'rev-parse', `refs/heads/${params.branch}`],
-    { encoding: 'utf8', shell: false }
-  );
-  return {
-    files: compareWorkspaceFileFingerprints(localFiles, remoteFiles),
-    localFileCount: localFiles.length,
-    remoteFileCount: remoteFiles.length,
-    skippedFiles,
-    remoteSha: head.status === 0 ? (head.stdout || '').trim() : '',
-  };
-}
-
-interface VsCodroidOperationProgress {
-  id: string;
-  operation: 'pull' | 'push';
-  stage: string;
-  percent: number;
-  message: string;
-  completedFiles: number;
-  totalFiles: number;
-  done: boolean;
-  failed?: boolean;
-  updatedAt: number;
-}
-
 function requireAdminSyncActor(
   requireActiveActor: VsCodroidSyncRoutesDeps['requireActiveActor'],
   req: express.Request,
@@ -635,31 +520,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
     dispatchNotification,
     workspaceRoot = process.cwd(),
   } = deps;
-  const operationProgress = new Map<string, VsCodroidOperationProgress>();
-  const updateOperationProgress = (
-    id: string | undefined,
-    update: Partial<Omit<VsCodroidOperationProgress, 'id' | 'updatedAt'>> &
-      Pick<VsCodroidOperationProgress, 'operation' | 'stage' | 'percent' | 'message'>
-  ) => {
-    if (!id || !/^[A-Za-z0-9_-]{8,100}$/.test(id)) return;
-    const now = Date.now();
-    for (const [key, value] of operationProgress) {
-      if (now - value.updatedAt > 15 * 60_000) operationProgress.delete(key);
-    }
-    const previous = operationProgress.get(id);
-    operationProgress.set(id, {
-      id,
-      operation: update.operation,
-      stage: update.stage,
-      percent: Math.max(0, Math.min(100, Math.round(update.percent))),
-      message: update.message,
-      completedFiles: update.completedFiles ?? previous?.completedFiles ?? 0,
-      totalFiles: update.totalFiles ?? previous?.totalFiles ?? 0,
-      done: update.done ?? false,
-      failed: update.failed,
-      updatedAt: now,
-    });
-  };
 
   async function inspectRemoteRepo(params: {
     owner: string;
@@ -879,64 +739,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
     res.json(payload);
   });
 
-  app.get('/api/admin/vscodroid/progress/:progressId', (req, res) => {
-    const actor = requireAdminSyncActor(requireActiveActor, req, res);
-    if (!actor) return;
-    const progressId = String(req.params.progressId || '');
-    if (!/^[A-Za-z0-9_-]{8,100}$/.test(progressId)) {
-      res.status(400).json({ error: 'معرّف تقدم المزامنة غير صالح.' });
-      return;
-    }
-    const progress = operationProgress.get(progressId);
-    if (!progress || Date.now() - progress.updatedAt > 15 * 60_000) {
-      operationProgress.delete(progressId);
-      res.status(404).json({ error: 'لم تعد حالة تقدم المزامنة متاحة.' });
-      return;
-    }
-    res.json(progress);
-  });
-
-  app.post('/api/admin/vscodroid/diff', async (req, res) => {
-    const actor = requireAdminSyncActor(requireActiveActor, req, res);
-    if (!actor) return;
-    const syncCfg = getEffectiveSyncConfig(db);
-    const parsedRepo = parseGitHubRepoUrl(syncCfg.repoUrl);
-    if (!parsedRepo.ok) {
-      res.status(400).json({ error: parsedRepo.error });
-      return;
-    }
-    try {
-      const mirrorDir = syncBareGitMirror({
-        owner: parsedRepo.owner,
-        repo: parsedRepo.repo,
-        gitUrl: parsedRepo.gitUrl,
-        branch: syncCfg.branch,
-      });
-      const diff = compareWorkspaceToGitMirror({
-        workspaceRoot: path.resolve(workspaceRoot),
-        mirrorDir,
-        branch: syncCfg.branch,
-      });
-      res.json({
-        ok: true,
-        repoUrl: parsedRepo.gitUrl,
-        branch: syncCfg.branch,
-        checkedAt: new Date().toISOString(),
-        ...diff,
-        counts: {
-          added: diff.files.filter((file) => file.status === 'added').length,
-          modified: diff.files.filter((file) => file.status === 'modified').length,
-          remoteOnly: diff.files.filter((file) => file.status === 'remote_only').length,
-        },
-      });
-    } catch (err) {
-      res.status(502).json({
-        ok: false,
-        error: err instanceof Error ? redactGitSecret(err.message) : 'تعذر فحص اختلاف الملفات.',
-      });
-    }
-  });
-
   app.post('/api/admin/vscodroid/test', async (req, res) => {
     const actor = requireAdminSyncActor(requireActiveActor, req, res);
     if (!actor) return;
@@ -1062,16 +864,9 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
     const actor = requireAdminSyncActor(requireActiveActor, req, res);
     if (!actor) return;
 
-    const { action = 'pull', progressId } = (req.body || {}) as {
+    const { action = 'pull' } = (req.body || {}) as {
       action?: 'pull' | 'mark_baseline';
-      progressId?: string;
     };
-    updateOperationProgress(progressId, {
-      operation: 'pull',
-      stage: 'connecting',
-      percent: 5,
-      message: 'جارٍ الاتصال بالمستودع وقراءة الفرع...',
-    });
 
     const syncCfg = getEffectiveSyncConfig(db);
     const parsedRepo = parseGitHubRepoUrl(syncCfg.repoUrl);
@@ -1148,13 +943,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
           previous_filename: f.previousFilename,
         }));
       }
-      updateOperationProgress(progressId, {
-        operation: 'pull',
-        stage: 'checking',
-        percent: 14,
-        message: 'تم الاتصال؛ جارٍ مقارنة قائمة الملفات الواردة...',
-        totalFiles: rawFiles.length,
-      });
 
       if (action === 'mark_baseline') {
         await withDbLock(() => {
@@ -1178,13 +966,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
           saveDb();
         });
         const status = await buildStatusPayload();
-        updateOperationProgress(progressId, {
-          operation: 'pull',
-          stage: 'complete',
-          percent: 100,
-          message: 'تم اعتماد نقطة الأساس.',
-          done: true,
-        });
         res.json({
           ok: true,
           mode: 'baseline',
@@ -1199,13 +980,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
 
       if (syncCfg.lastPulledSha && syncCfg.lastPulledSha === latestSha) {
         const status = await buildStatusPayload();
-        updateOperationProgress(progressId, {
-          operation: 'pull',
-          stage: 'complete',
-          percent: 100,
-          message: 'المستودع محدّث بالفعل.',
-          done: true,
-        });
         res.json({
           ok: true,
           upToDate: true,
@@ -1271,15 +1045,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
 
       const downloadCount = safeFileEntries.filter((f) => f.status !== 'removed').length;
       const isBulkPull = downloadCount > 5;
-      let processedFiles = 0;
-      updateOperationProgress(progressId, {
-        operation: 'pull',
-        stage: 'downloading',
-        percent: 18,
-        message: `جارٍ تنزيل وفحص ${safeFileEntries.length} ملف...`,
-        completedFiles: 0,
-        totalFiles: safeFileEntries.length,
-      });
       if (isBulkPull) {
         // Avoid exhausting GitHub's 60/hr unauthenticated REST API quota on bulk pulls
         ensureGitMirror();
@@ -1308,15 +1073,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
           if (fs.existsSync(absTarget) && fs.statSync(absTarget).isFile()) {
             stagedOps.push({ kind: 'remove', relPath, absTarget });
           }
-          processedFiles += 1;
-          updateOperationProgress(progressId, {
-            operation: 'pull',
-            stage: 'downloading',
-            percent: 18 + (safeFileEntries.length ? (54 * processedFiles) / safeFileEntries.length : 54),
-            message: `فحص الملفات الواردة (${processedFiles}/${safeFileEntries.length})`,
-            completedFiles: processedFiles,
-            totalFiles: safeFileEntries.length,
-          });
           continue;
         }
 
@@ -1371,15 +1127,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
           previousRel,
           previousAbs,
         });
-        processedFiles += 1;
-        updateOperationProgress(progressId, {
-          operation: 'pull',
-          stage: 'downloading',
-          percent: 18 + (safeFileEntries.length ? (54 * processedFiles) / safeFileEntries.length : 54),
-          message: `تم تنزيل وفحص الملفات (${processedFiles}/${safeFileEntries.length})`,
-          completedFiles: processedFiles,
-          totalFiles: safeFileEntries.length,
-        });
       }
 
       const backupExisting = (relPath: string, absFile: string) => {
@@ -1392,41 +1139,24 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
       };
 
       // Phase 2: Commit backups & apply all validated files atomically
-      updateOperationProgress(progressId, {
-        operation: 'pull',
-        stage: 'applying',
-        percent: 74,
-        message: `تم فحص الملفات؛ جارٍ تطبيق ${stagedOps.length} تغيير مع النسخ الاحتياطي...`,
-        completedFiles: 0,
-        totalFiles: stagedOps.length,
-      });
-      for (let opIndex = 0; opIndex < stagedOps.length; opIndex += 1) {
-        const op = stagedOps[opIndex];
+      for (const op of stagedOps) {
         if (op.kind === 'remove') {
           backupExisting(op.relPath, op.absTarget);
           fs.unlinkSync(op.absTarget);
           appliedFiles.push({ filename: op.relPath, status: 'removed' });
-        } else {
-          backupExisting(op.relPath, op.absTarget);
-          fs.mkdirSync(path.dirname(op.absTarget), { recursive: true });
-          const tmpFile = `${op.absTarget}.vscodroid-tmp-${process.pid}`;
-          fs.writeFileSync(tmpFile, op.contentBuf);
-          fs.renameSync(tmpFile, op.absTarget);
-          appliedFiles.push({ filename: op.relPath, status: op.status });
-
-          if (op.previousRel && op.previousAbs) {
-            backupExisting(op.previousRel, op.previousAbs);
-            fs.unlinkSync(op.previousAbs);
-          }
+          continue;
         }
-        updateOperationProgress(progressId, {
-          operation: 'pull',
-          stage: 'applying',
-          percent: 74 + (stagedOps.length ? (20 * (opIndex + 1)) / stagedOps.length : 20),
-          message: `جارٍ تطبيق التغييرات (${opIndex + 1}/${stagedOps.length})`,
-          completedFiles: opIndex + 1,
-          totalFiles: stagedOps.length,
-        });
+        backupExisting(op.relPath, op.absTarget);
+        fs.mkdirSync(path.dirname(op.absTarget), { recursive: true });
+        const tmpFile = `${op.absTarget}.vscodroid-tmp-${process.pid}`;
+        fs.writeFileSync(tmpFile, op.contentBuf);
+        fs.renameSync(tmpFile, op.absTarget);
+        appliedFiles.push({ filename: op.relPath, status: op.status });
+
+        if (op.previousRel && op.previousAbs) {
+          backupExisting(op.previousRel, op.previousAbs);
+          fs.unlinkSync(op.previousAbs);
+        }
       }
 
       const summaryMsg = `سحب ${appliedFiles.length} ملف من الكوميت ${latestSha.slice(0, 7)}: ${commitMessage.split('\n')[0].slice(0, 80)}`;
@@ -1452,15 +1182,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
       });
 
       const status = await buildStatusPayload();
-      updateOperationProgress(progressId, {
-        operation: 'pull',
-        stage: 'complete',
-        percent: 100,
-        message: `اكتمل السحب: تم تطبيق ${appliedFiles.length} ملف.`,
-        completedFiles: appliedFiles.length,
-        totalFiles: appliedFiles.length,
-        done: true,
-      });
       res.json({
         ok: true,
         mode: 'pull',
@@ -1478,17 +1199,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
         status,
       });
     } catch (err) {
-      const currentProgress = progressId ? operationProgress.get(progressId) : undefined;
-      updateOperationProgress(progressId, {
-        operation: 'pull',
-        stage: 'failed',
-        percent: currentProgress?.percent ?? 0,
-        message: 'تعذر إكمال السحب؛ لم تُطبّق الملفات غير المكتملة.',
-        completedFiles: currentProgress?.completedFiles ?? 0,
-        totalFiles: currentProgress?.totalFiles ?? 0,
-        done: true,
-        failed: true,
-      });
       res.status(502).json({
         error:
           err instanceof Error
@@ -1502,16 +1212,9 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
     const actor = requireAdminSyncActor(requireActiveActor, req, res);
     if (!actor) return;
 
-    const { commitMessage: rawCommitMessage, progressId } = (req.body || {}) as {
+    const { commitMessage: rawCommitMessage } = (req.body || {}) as {
       commitMessage?: string;
-      progressId?: string;
     };
-    updateOperationProgress(progressId, {
-      operation: 'push',
-      stage: 'connecting',
-      percent: 4,
-      message: 'جارٍ التحقق من المستودع وبيانات الاعتماد...',
-    });
     const commitMessage = sanitizeCommitMessage(rawCommitMessage);
 
     const syncCfg = getEffectiveSyncConfig(db);
@@ -1532,13 +1235,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
       });
       return;
     }
-
-    updateOperationProgress(progressId, {
-      operation: 'push',
-      stage: 'connecting',
-      percent: 10,
-      message: 'بيانات الاعتماد جاهزة؛ جارٍ تجهيز نسخة المستودع...',
-    });
 
     const resolvedRoot = path.resolve(workspaceRoot);
     const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanz-git-push-'));
@@ -1586,65 +1282,65 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
         });
       }
 
+      // Clear previous working tree entries (keep .git)
+      for (const entry of fs.readdirSync(stageDir)) {
+        if (entry === '.git') continue;
+        fs.rmSync(path.join(stageDir, entry), { recursive: true, force: true });
+      }
+
       const pushedFiles: string[] = [];
       const skippedFiles: Array<{ filename: string; reason: string }> = [];
-      const workspaceFiles = listSafeWorkspaceFiles(resolvedRoot);
-      updateOperationProgress(progressId, {
-        operation: 'push',
-        stage: 'scanning',
-        percent: 22,
-        message: `جارٍ مقارنة ${workspaceFiles.length} ملف محلي مع نسخة GitHub...`,
-        completedFiles: 0,
-        totalFiles: workspaceFiles.length,
-      });
-      let processedFiles = 0;
-      for (const relPath of workspaceFiles) {
-        const absSrc = path.resolve(resolvedRoot, relPath);
-        if (!absSrc.startsWith(resolvedRoot + path.sep)) continue;
-        let stat: fs.Stats;
-        try {
-          stat = fs.lstatSync(absSrc);
-        } catch {
-          skippedFiles.push({ filename: relPath, reason: 'تعذر قراءة الملف أثناء الفحص' });
-          processedFiles += 1;
-          continue;
-        }
-        if (!stat.isFile() || stat.isSymbolicLink()) continue;
 
-        if (stat.size > 10 * 1024 * 1024) {
-          skippedFiles.push({
-            filename: relPath,
-            reason: 'يتجاوز الحد الأقصى للملف الواحد (10MB)',
-          });
-        } else {
-          const contentBuf = fs.readFileSync(absSrc);
-          const leak = isLikelyTextFile(relPath, contentBuf)
-            ? detectSensitiveSyncText(contentBuf.toString('utf8'))
-            : null;
-          if (leak) {
+      const walkAndCopy = (currentAbsDir: string, currentRelDir: string) => {
+        const entries = fs.readdirSync(currentAbsDir, { withFileTypes: true });
+        for (const entry of entries) {
+          const relPath = currentRelDir
+            ? `${currentRelDir}/${entry.name}`
+            : entry.name;
+          if (!isSafeWorkspaceSyncPath(relPath)) {
+            continue;
+          }
+          const absSrc = path.resolve(resolvedRoot, relPath);
+          if (!absSrc.startsWith(resolvedRoot + path.sep)) continue;
+          const stat = fs.lstatSync(absSrc);
+          if (stat.isSymbolicLink()) continue;
+
+          if (stat.isDirectory()) {
+            walkAndCopy(absSrc, relPath);
+            continue;
+          }
+          if (!stat.isFile()) continue;
+
+          // Skip overly large single files (>10MB)
+          if (stat.size > 10 * 1024 * 1024) {
             skippedFiles.push({
               filename: relPath,
-              reason: 'محظور لاحتوائه على نمط بيانات حساسة',
+              reason: 'يتجاوز الحد الأقصى للملف الواحد (10MB)',
             });
-          } else {
-            const absDest = path.resolve(stageDir, relPath);
-            if (absDest.startsWith(stageDir + path.sep)) {
-              fs.mkdirSync(path.dirname(absDest), { recursive: true });
-              fs.writeFileSync(absDest, contentBuf);
-              pushedFiles.push(relPath);
+            continue;
+          }
+
+          const contentBuf = fs.readFileSync(absSrc);
+          if (isLikelyTextFile(relPath, contentBuf)) {
+            const leak = detectSensitiveSyncText(contentBuf.toString('utf8'));
+            if (leak) {
+              skippedFiles.push({
+                filename: relPath,
+                reason: 'محظور لاحتوائه على نمط بيانات حساسة',
+              });
+              continue;
             }
           }
+
+          const absDest = path.resolve(stageDir, relPath);
+          if (!absDest.startsWith(stageDir + path.sep)) continue;
+          fs.mkdirSync(path.dirname(absDest), { recursive: true });
+          fs.writeFileSync(absDest, contentBuf);
+          pushedFiles.push(relPath);
         }
-        processedFiles += 1;
-        updateOperationProgress(progressId, {
-          operation: 'push',
-          stage: 'scanning',
-          percent: 22 + (workspaceFiles.length ? (52 * processedFiles) / workspaceFiles.length : 52),
-          message: `فحص ونسخ الملفات (${processedFiles}/${workspaceFiles.length})`,
-          completedFiles: processedFiles,
-          totalFiles: workspaceFiles.length,
-        });
-      }
+      };
+
+      walkAndCopy(resolvedRoot, '');
 
       spawnSync('git', ['-C', stageDir, 'config', 'user.name', actor.name || 'Kanz Admin'], {
         shell: false,
@@ -1655,14 +1351,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
         env,
       });
 
-      updateOperationProgress(progressId, {
-        operation: 'push',
-        stage: 'staging',
-        percent: 78,
-        message: 'اكتمل فحص الملفات؛ جارٍ تجهيز الفروقات للالتزام...',
-        completedFiles: pushedFiles.length,
-        totalFiles: pushedFiles.length,
-      });
       const addRes = spawnSync('git', ['-C', stageDir, 'add', '-A'], {
         encoding: 'utf8',
         shell: false,
@@ -1689,15 +1377,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
         });
         const headSha = headRes.status === 0 ? (headRes.stdout || '').trim() : syncCfg.lastPushedSha || '';
         const status = await buildStatusPayload();
-        updateOperationProgress(progressId, {
-          operation: 'push',
-          stage: 'complete',
-          percent: 100,
-          message: 'الملفات متطابقة؛ لا يوجد ما يحتاج إلى الرفع.',
-          completedFiles: pushedFiles.length,
-          totalFiles: pushedFiles.length,
-          done: true,
-        });
         res.json({
           ok: true,
           mode: 'push',
@@ -1714,14 +1393,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
         return;
       }
 
-      updateOperationProgress(progressId, {
-        operation: 'push',
-        stage: 'committing',
-        percent: 84,
-        message: `جارٍ إنشاء الالتزام للفروقات (${changedLines.length} ملف)...`,
-        completedFiles: changedLines.length,
-        totalFiles: changedLines.length,
-      });
       const commitRes = spawnSync(
         'git',
         ['-C', stageDir, 'commit', '-m', commitMessage],
@@ -1741,31 +1412,14 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
         { timeout: 45000, env }
       );
       let finalPushRes = pushRes;
-      updateOperationProgress(progressId, {
-        operation: 'push',
-        stage: 'uploading',
-        percent: 92,
-        message: `جارٍ رفع ${changedLines.length} ملف إلى GitHub...`,
-        completedFiles: changedLines.length,
-        totalFiles: changedLines.length,
-      });
       const pushError = `${pushRes.stderr || ''}\n${pushRes.stdout || ''}`;
       if (
         pushRes.status !== 0 &&
         /fetch first|non-fast-forward|rejected/i.test(pushError)
       ) {
-        const remoteBranchRef = `refs/heads/${syncCfg.branch}`;
-        const trackingBranchRef = `refs/remotes/origin/${syncCfg.branch}`;
         const fetchRes = await runGitAsync(
-          [
-            '-C',
-            stageDir,
-            'fetch',
-            '--deepen=10',
-            'origin',
-            `+${remoteBranchRef}:${trackingBranchRef}`,
-          ],
-          { timeout: 90000, env }
+          ['-C', stageDir, 'fetch', '--depth=50', 'origin', `refs/heads/${syncCfg.branch}`],
+          { timeout: 45000, env }
         );
         if (fetchRes.status !== 0) {
           throw new Error(
@@ -1841,15 +1495,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
       });
 
       const status = await buildStatusPayload();
-      updateOperationProgress(progressId, {
-        operation: 'push',
-        stage: 'complete',
-        percent: 100,
-        message: `اكتمل رفع ${changedLines.length} ملف إلى GitHub.`,
-        completedFiles: changedLines.length,
-        totalFiles: changedLines.length,
-        done: true,
-      });
       res.json({
         ok: true,
         mode: 'push',
@@ -1868,17 +1513,6 @@ export function registerVsCodroidSyncRoutes(deps: VsCodroidSyncRoutesDeps) {
         err instanceof Error ? err.message : 'تعذر رفع التحديثات للمستودع حالياً.',
         token
       );
-      const currentProgress = progressId ? operationProgress.get(progressId) : undefined;
-      updateOperationProgress(progressId, {
-        operation: 'push',
-        stage: 'failed',
-        percent: currentProgress?.percent ?? 0,
-        message: 'تعذر إكمال الرفع؛ لم يتم اعتماد التغييرات على المستودع.',
-        completedFiles: currentProgress?.completedFiles ?? 0,
-        totalFiles: currentProgress?.totalFiles ?? 0,
-        done: true,
-        failed: true,
-      });
       res.status(502).json({
         ok: false,
         error: safeMsg,

@@ -21,14 +21,17 @@ import {
   type CharacterMoodState,
   type CharacterSectionKey,
   getMoodLabelAr,
+  resolveCharacterVoiceProfile,
 } from '../../utils/sectionCharacters';
 import {
   computeCharacterAnchorStyle,
   matchInstantKnowledgeRule,
   resolveEffectiveSectionCharacter,
+  sanitizeHelperCharactersConfig,
   type HelperCharactersAdminConfig,
   type HelperKnowledgeRule,
 } from '../../utils/helperCharactersConfig';
+import { DEFAULT_AI_ASSISTANT_SETTINGS } from '../../utils/kanzAiHelpers';
 import {
   fetchHelperCharacterBundle,
   fetchUserCharacterMemory,
@@ -95,14 +98,7 @@ function inferCharacterVoiceMeta(
   section: CharacterSectionKey,
   nameAr: string
 ): { gender: 'male' | 'female'; voiceName: 'Charon' | 'Kore' } {
-  const isFemale =
-    section === 'healthcare' ||
-    section === 'jobs' ||
-    section === 'pending' ||
-    /ليلى|سارة|مريم|نور|أمينة|فاطمة|هدى/.test(nameAr);
-  return isFemale
-    ? { gender: 'female', voiceName: 'Kore' }
-    : { gender: 'male', voiceName: 'Charon' };
+  return resolveCharacterVoiceProfile(section, nameAr);
 }
 
 function useIsMobileViewport(): boolean {
@@ -135,9 +131,21 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
   const activeSection: CharacterSectionKey =
     sectionOverride || (liveCtx.easyMode ? 'easy_mode' : liveCtx.activeSection);
 
-  // Live synced config from PostgreSQL (ensures guests & admins always get exact latest settings)
+  // Keep liveCtx.helperConfig authoritative for global settings while merging SQL per-section profiles
   const [remoteConfig, setRemoteConfig] = useState<HelperCharactersAdminConfig | null>(null);
-  const helperConfig = remoteConfig || liveCtx.helperConfig;
+  const helperConfig = useMemo<HelperCharactersAdminConfig>(() => {
+    const live = liveCtx.helperConfig;
+    if (!remoteConfig) return live;
+    return sanitizeHelperCharactersConfig({
+      ...remoteConfig,
+      ...live,
+      sectionOverrides: {
+        ...(remoteConfig.sectionOverrides || {}),
+        ...(live.sectionOverrides || {}),
+      },
+    });
+  }, [liveCtx.helperConfig, remoteConfig]);
+  const aiSettings = liveCtx.aiSettings;
 
   const resolvedChar = useMemo(
     () => resolveEffectiveSectionCharacter(activeSection, helperConfig),
@@ -148,12 +156,16 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
   const isCharacterEnabled = resolvedChar.enabled && isVisibleOnDevice;
   const helperConfigRef = useRef(helperConfig);
   helperConfigRef.current = helperConfig;
+  const aiSettingsRef = useRef(aiSettings);
+  aiSettingsRef.current = aiSettings;
 
   const [pausedByUser, setPausedByUser] = useState<boolean>(() => readStoredPaused());
-  const [voiceActive, setVoiceActive] = useState<boolean>(() => !readStoredPaused());
+  const [voiceActive, setVoiceActive] = useState<boolean>(
+    () => !readStoredPaused() && Boolean(liveCtx.helperConfig.autoStartVoice) && liveCtx.aiSettings.enabled
+  );
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const [mood, setMood] = useState<CharacterMoodState>(() =>
-    readStoredPaused() ? 'IDLE' : 'HAPPY'
+    readStoredPaused() || !liveCtx.aiSettings.enabled ? 'IDLE' : 'HAPPY'
   );
   // Read-only non-interactive spoken subtitle line (NO inputs, NO buttons, NO options)
   const [captionText, setCaptionText] = useState<string>('');
@@ -185,6 +197,7 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
   const micBlockedRef = useRef(false);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const audioAbortRef = useRef<AbortController | null>(null);
+  const activeAudioElRef = useRef<HTMLAudioElement | null>(null);
   const captionTimerRef = useRef<number | null>(null);
   const historyRef = useRef<Array<{ role: 'user' | 'model'; text: string }>>([]);
   const lastGreetedSectionRef = useRef<CharacterSectionKey | null>(null);
@@ -289,6 +302,15 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
   const stopAudio = useCallback(() => {
     audioAbortRef.current?.abort();
     audioAbortRef.current = null;
+    if (activeAudioElRef.current) {
+      try {
+        activeAudioElRef.current.pause();
+        activeAudioElRef.current.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      activeAudioElRef.current = null;
+    }
     isSpeakingRef.current = false;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
@@ -316,6 +338,7 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
       micBlockedRef.current ||
       isSpeakingRef.current ||
       isBusyRef.current ||
+      !aiSettingsRef.current.enabled ||
       !helperConfigRef.current.continuousListening
     ) {
       return;
@@ -393,12 +416,13 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
         return;
       }
 
-      // Always reflect reaction visually immediately even if audio is locked/muted
+      const aiCfg = aiSettingsRef.current;
+      // Always reflect reaction visually immediately even if audio is locked/muted or globally disabled
       setLastReactionKey(reactionKey);
       showCaption(clean, Math.max(4600, Math.min(9000, clean.length * 75)));
 
-      if (!audioUnlockedRef.current) {
-        setMood(endMood);
+      if (!aiCfg.enabled || !audioUnlockedRef.current) {
+        setMood(aiCfg.enabled ? endMood : 'IDLE');
         return;
       }
 
@@ -412,7 +436,7 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
 
       const finishSpeech = () => {
         isSpeakingRef.current = false;
-        if (voiceActiveRef.current && !pausedRef.current) {
+        if (voiceActiveRef.current && !pausedRef.current && aiSettingsRef.current.enabled) {
           setMood(endMood);
           if (helperConfigRef.current.continuousListening) {
             clearRestartTimer();
@@ -426,43 +450,68 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
       };
 
       const cfg = helperConfigRef.current;
-      const rate = speedOverrideRef.current || cfg.speechSpeed || getStoredVoiceSpeed();
-      const pitch = cfg.speechPitch || 1.0;
+      const rate =
+        speedOverrideRef.current ||
+        (typeof aiCfg.defaultRate === 'number' && Number.isFinite(aiCfg.defaultRate) && aiCfg.defaultRate > 0
+          ? aiCfg.defaultRate
+          : cfg.speechSpeed || getStoredVoiceSpeed());
+      const pitch =
+        typeof aiCfg.defaultPitch === 'number' && Number.isFinite(aiCfg.defaultPitch) && aiCfg.defaultPitch > 0
+          ? aiCfg.defaultPitch
+          : cfg.speechPitch || 1.0;
       const isGuest = !liveCtxRef.current.currentUser;
+      const currentSection = activeSectionRef.current;
       const currentProfile = resolveEffectiveSectionCharacter(
-        activeSectionRef.current,
+        currentSection,
         cfg
       ).profile;
       const voiceMeta = inferCharacterVoiceMeta(
-        activeSectionRef.current,
+        currentSection,
         currentProfile.nameAr
       );
+      const useCustomAdminVoice =
+        aiCfg.voiceName && aiCfg.voiceName !== DEFAULT_AI_ASSISTANT_SETTINGS.voiceName;
+      const resolvedVoiceName = useCustomAdminVoice
+        ? aiCfg.voiceName
+        : voiceMeta.voiceName;
+      const resolvedGender: 'male' | 'female' = useCustomAdminVoice
+        ? resolvedVoiceName === 'Kore' || resolvedVoiceName === 'Zephyr'
+          ? 'female'
+          : 'male'
+        : voiceMeta.gender;
 
-      // Guaranteed Arabic TTS pipeline (Gemini Neural / Piper Local Neural WAV -> Arabic Cloud -> Arabic OS voice)
+      // Guaranteed Arabic TTS pipeline (honors admin Gemini/dialect/model/rate toggles live)
       let startedSpeech = false;
       const maxWaitBeforeFallback = window.setTimeout(() => {
         if (!startedSpeech && !controller.signal.aborted) {
           controller.abort();
         }
-      }, 12000);
+      }, 16000);
 
       try {
         await playArabicSpeech({
           text: clean,
-          voiceName: voiceMeta.voiceName,
-          gender: voiceMeta.gender,
-          dialect: 'yemeni_balanced',
-          ttsModel: 'gemini-3.8-flash-tts',
-          speechEngine: 'auto_hybrid',
-          preferGeminiNeural: true,
+          voiceName: resolvedVoiceName,
+          gender: resolvedGender,
+          dialect: aiCfg.dialect || 'yemeni_balanced',
+          section: currentSection,
+          ttsModel: aiCfg.ttsModel || 'gemini-3.8-flash-tts',
+          speechEngine: aiCfg.speechEngine || 'auto_hybrid',
+          preferGeminiNeural: aiCfg.useServerGeminiTts !== false,
           speechRate: rate,
           pitch,
           publicFallbackOnly: isGuest,
           signal: controller.signal,
+          onAudioElement: (el) => {
+            activeAudioElRef.current = el;
+          },
           onStart: () => {
             startedSpeech = true;
             window.clearTimeout(maxWaitBeforeFallback);
             setMood('SPEAKING');
+          },
+          onEnded: () => {
+            activeAudioElRef.current = null;
           },
         });
         window.clearTimeout(maxWaitBeforeFallback);
@@ -753,6 +802,11 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
 
   const activateVoiceNow = useCallback(
     (forceGreet = true) => {
+      if (!aiSettingsRef.current.enabled) {
+        showCaption('الصوت معطّل حالياً من إعدادات الإدارة.', 3600);
+        setMood('IDLE');
+        return;
+      }
       writeStoredPaused(false);
       pausedRef.current = false;
       voiceActiveRef.current = true;
@@ -789,8 +843,25 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
         startListening();
       }
     },
-    [persistMemory, speakThenResume, startListening]
+    [persistMemory, showCaption, speakThenResume, startListening]
   );
+
+  // Immediately react when admin disables global voice or continuous listening live
+  useEffect(() => {
+    if (!aiSettings.enabled) {
+      voiceActiveRef.current = false;
+      setVoiceActive(false);
+      stopRecognition();
+      stopAudio();
+      setMood('IDLE');
+    }
+  }, [aiSettings.enabled, stopAudio, stopRecognition]);
+
+  useEffect(() => {
+    if (!helperConfig.continuousListening) {
+      stopRecognition();
+    }
+  }, [helperConfig.continuousListening, stopRecognition]);
 
   // Unlock Web Audio & start continuous voice listening on the very first user gesture
   useEffect(() => {
@@ -808,13 +879,13 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
         window.removeEventListener('keydown', onFirstGesture, true);
         return;
       }
-      if (!pausedRef.current && helperConfigRef.current.autoStartVoice) {
+      if (!pausedRef.current && aiSettingsRef.current.enabled && helperConfigRef.current.autoStartVoice) {
         voiceActiveRef.current = true;
         setVoiceActive(true);
         const startSec = activeSectionRef.current;
         if (!lastGreetedSectionRef.current) {
           window.setTimeout(() => {
-            if (pausedRef.current || lastGreetedSectionRef.current) return;
+            if (pausedRef.current || !aiSettingsRef.current.enabled || lastGreetedSectionRef.current) return;
             const ctx = liveCtxRef.current;
             const sec = activeSectionRef.current;
             if (sec !== startSec) return;
@@ -856,6 +927,9 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
 
   // Auto-greet & morph character immediately on arrival and when moving across interfaces
   useEffect(() => {
+    if (lastGreetedSectionRef.current && lastGreetedSectionRef.current !== activeSection) {
+      stopAudio();
+    }
     if (!voiceActive || pausedByUser || !helperConfig.greetOnSectionChange) return;
     if (lastGreetedSectionRef.current === activeSection) return;
     lastGreetedSectionRef.current = activeSection;
@@ -873,6 +947,7 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
     pausedByUser,
     profile.greetingAr,
     speakThenResume,
+    stopAudio,
     voiceActive,
   ]);
 
@@ -954,6 +1029,12 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
 
       const reaction = reactToElementClick(target, activeSectionRef.current);
       if (reaction) {
+        if (
+          reaction.key.startsWith('act-nav-') &&
+          helperConfigRef.current.greetOnSectionChange
+        ) {
+          return;
+        }
         triggerProactiveVoice(
           reaction.key,
           reaction.textAr,
@@ -1245,11 +1326,11 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
             aria-hidden="true"
             style={{
               boxShadow: !pausedByUser
-                ? `0 0 24px ${ringColor}, 0 8px 20px rgba(18, 22, 25, 0.24)`
+                ? `0 0 18px ${ringColor}, 0 8px 18px rgba(18, 22, 25, 0.22)`
                 : `0 6px 14px rgba(18, 22, 25, 0.14)`,
               borderColor: ringColor,
             }}
-            className="absolute inset-0.5 rounded-full border-2 bg-white/90 backdrop-blur-sm transition-shadow duration-200 pointer-events-none"
+            className="absolute inset-0.5 rounded-full border-2 bg-white/95 transition-shadow duration-200 pointer-events-none"
           />
         )}
         <Character3DStage

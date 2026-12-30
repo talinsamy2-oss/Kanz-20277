@@ -565,6 +565,26 @@ export function getSectionCharacter(
   return SECTION_CHARACTER_PROFILES.storefront;
 }
 
+export function resolveCharacterVoiceProfile(
+  section?: string | null,
+  nameAr?: string | null
+): { gender: 'male' | 'female'; voiceName: 'Charon' | 'Kore' } {
+  const sec = section || 'storefront';
+  const resolvedName = nameAr ?? getSectionCharacter(sec).nameAr;
+  const isFemale =
+    sec === 'healthcare' ||
+    sec === 'medical' ||
+    sec === 'doctor' ||
+    sec === 'jobs' ||
+    sec === 'tracking' ||
+    sec === 'admin' ||
+    sec === 'pending' ||
+    /ليلى|سارة|مريم|نور|نورة|أمينة|فاطمة|هدى|أروى|أميرة/.test(resolvedName);
+  return isFemale
+    ? { gender: 'female', voiceName: 'Kore' }
+    : { gender: 'male', voiceName: 'Charon' };
+}
+
 export function getMoodLabelAr(mood: CharacterMoodState): string {
   switch (mood) {
     case 'LISTENING':

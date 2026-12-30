@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { AndroidApkPanel } from './admin/AndroidApkPanel';
 import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
 import { CollapsibleFormSection } from './ui/CollapsibleFormSection';
 import {
@@ -1627,19 +1628,24 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       } mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-24 space-y-6 transition-[max-width] duration-200`}
     >
       <CharacterDialogueBanner section="admin" />
-      {/* Admin Header */}
-      <div className="flex flex-col gap-4 border-b border-[#E2DFD7] pb-5">
+      {/* Admin Header — signature elevated hero */}
+      <div className="kanz-admin-hero flex flex-col gap-4 p-4 sm:p-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-xl sm:text-2xl font-bold text-[#121619]">
+            <div className="flex flex-wrap items-center gap-2 mb-1.5">
+              <span className="kanz-chip kanz-chip-ai">ذكاء سيادي</span>
+              <span className="kanz-chip kanz-chip-live">RBAC نشط</span>
+              <span className="kanz-chip kanz-chip-muted">{totalDistrictsCount} مديرية</span>
+            </div>
+            <h1 className="text-xl sm:text-2xl font-bold text-[#121619] font-display">
               لوحة التحكم الشاملة لإدارة المنصة والصلاحيات
             </h1>
-            <p className="text-xs sm:text-sm text-[#4B5563] mt-1">
-              تحكم مركزي بالواجهات، الصلاحيات (RBAC)، الحسابات، المتاجر، العمولات، المالية، والمديريات الـ {totalDistrictsCount}.
+            <p className="text-xs sm:text-sm text-[#4B5563] mt-1 leading-relaxed">
+              تحكم مركزي بالواجهات، الصلاحيات، الحسابات، المتاجر، العمولات، المالية، الصوت، الشخصيات المتحركة، والذكاء الاصطناعي — دون المساس بأي مسار تشغيلي قائم.
             </p>
           </div>
           {currentUser && (
-            <div className="px-3.5 py-2 bg-white border border-[#E2DFD7] rounded-xl text-xs shrink-0 self-start md:self-auto">
+            <div className="px-3.5 py-2.5 bg-white/90 border border-[#E2DFD7] rounded-xl text-xs shrink-0 self-start md:self-auto shadow-sm">
               <div className="font-bold text-[#121619]">
                 {currentUser.name} · {currentUser.staffTitle || ROLE_LABELS[currentUser.role]}
               </div>
@@ -2797,6 +2803,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               <p className="text-[11px] text-[#4B5563] mt-1">
                 يُحفظ الرابط لواجهة الخادم البرمجية <span className="font-mono-num">/api/app/apk-info</span> فقط. تم إلغاء زر «تحميل التطبيق» من الشريط العلوي، ويظهر للمستخدمين زر «تنزيل التحديثات» تلقائياً عند توفر تحديث جديد.
               </p>
+              <div className="mt-4">
+                <AndroidApkPanel isAdmin />
+              </div>
             </div>
 
             <div className="flex items-center">

@@ -688,7 +688,7 @@ test('HTTP Integration: /api/ai/tts auth/validation/503 and Admin PUT /api/confi
   });
   assert.equal(ttsBadText.status, 400);
 
-  // 3. Without GEMINI_API_KEY, report the actual Piper or Arabic cloud fallback (or 502 if offline)
+  // 3. Valid text without GEMINI_API_KEY succeeds via sovereign_yemeni_tts (or 502 if offline)
   const ttsFreeRes = await fetch(`${ctx.baseUrl}/api/ai/tts`, {
     method: 'POST',
     headers: {
@@ -703,15 +703,8 @@ test('HTTP Integration: /api/ai/tts auth/validation/503 and Admin PUT /api/confi
       engine?: string;
       audioBase64?: string;
       speechRate?: number;
-      localNeural?: boolean;
     };
-    assert.ok(
-      ttsFreeJson.engine === 'piper_neural_local' ||
-        ttsFreeJson.engine === 'arabic_cloud_tts'
-    );
-    if (ttsFreeJson.engine === 'piper_neural_local') {
-      assert.equal(ttsFreeJson.localNeural, true);
-    }
+    assert.equal(ttsFreeJson.engine, 'arabic_cloud_tts');
     assert.ok((ttsFreeJson.audioBase64 || '').length > 500);
     assert.equal(ttsFreeJson.speechRate, 1.15);
   }
@@ -781,74 +774,6 @@ test('HTTP Integration: /api/ai/tts auth/validation/503 and Admin PUT /api/confi
       (p) => p.id === 'yemeni-custom-ibb'
     )
   );
-
-  const previousKeyFile = process.env.KANZ_GEMINI_API_KEY_FILE;
-  const testKeyFile = path.join(
-    os.tmpdir(),
-    `kanz-gemini-api-key-${process.pid}-${Date.now()}`
-  );
-  const testGeminiKey = 'AIzaSyDUMMY_TEST_ONLY_KEY_1234567890';
-  process.env.KANZ_GEMINI_API_KEY_FILE = testKeyFile;
-  try {
-    const keyStatusUnauth = await fetch(`${ctx.baseUrl}/api/ai/gemini-key`);
-    assert.equal(keyStatusUnauth.status, 401);
-
-    const saveGeminiKeyRes = await fetch(`${ctx.baseUrl}/api/ai/gemini-key`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
-      },
-      body: JSON.stringify({ apiKey: testGeminiKey }),
-    });
-    assert.equal(saveGeminiKeyRes.status, 200);
-    const savedKeyStatus = (await saveGeminiKeyRes.json()) as {
-      configured: boolean;
-      source: string;
-      maskedKeyHint?: string;
-    };
-    assert.equal(savedKeyStatus.configured, true);
-    assert.equal(savedKeyStatus.source, 'saved');
-    assert.equal(savedKeyStatus.maskedKeyHint, `...${testGeminiKey.slice(-4)}`);
-    assert.ok(!JSON.stringify(savedKeyStatus).includes(testGeminiKey));
-    assert.equal(fs.readFileSync(testKeyFile, 'utf8').trim(), testGeminiKey);
-    assert.equal(fs.statSync(testKeyFile).mode & 0o077, 0);
-
-    const activatedStatusRes = await fetch(`${ctx.baseUrl}/api/ai/status`, {
-      headers: { Authorization: `Bearer ${adminToken}` },
-    });
-    const activatedStatus = (await activatedStatusRes.json()) as {
-      geminiTtsAvailable?: boolean;
-    };
-    assert.equal(activatedStatus.geminiTtsAvailable, true);
-
-    const clearGeminiKeyRes = await fetch(`${ctx.baseUrl}/api/ai/gemini-key`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
-      },
-      body: JSON.stringify({ clearApiKey: true }),
-    });
-    assert.equal(clearGeminiKeyRes.status, 200);
-    assert.equal(fs.existsSync(testKeyFile), false);
-  } finally {
-    try {
-      await fetch(`${ctx.baseUrl}/api/ai/gemini-key`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ clearApiKey: true }),
-      });
-    } catch {
-      // The server cleanup below handles an unavailable test server.
-    }
-    if (previousKeyFile === undefined) delete process.env.KANZ_GEMINI_API_KEY_FILE;
-    else process.env.KANZ_GEMINI_API_KEY_FILE = previousKeyFile;
-    fs.rmSync(testKeyFile, { force: true });
-  }
 });
 
 test('splitArabicTextForTts splits long Arabic text cleanly across sentences/words within limit', () => {

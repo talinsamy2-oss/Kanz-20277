@@ -55,23 +55,23 @@ if (typeof window !== 'undefined') {
             });
           });
 
+          let lastSwUpdateCheckAt = 0;
           const checkForUpdates = () => {
-            if (navigator.onLine) {
-              registration.update().catch(() => {
-                // Ignore transient offline update check error
-              });
-            }
+            if (!navigator.onLine) return;
+            if (typeof document !== 'undefined' && document.hidden) return;
+            const now = Date.now();
+            if (now - lastSwUpdateCheckAt < 45_000) return;
+            lastSwUpdateCheckAt = now;
+            registration.update().catch(() => {
+              // Ignore transient offline update check error
+            });
           };
           checkForUpdates();
-          window.setInterval(checkForUpdates, 30_000);
+          window.setInterval(checkForUpdates, 60_000);
           window.addEventListener('online', checkForUpdates);
           window.addEventListener('focus', checkForUpdates);
           window.addEventListener('pageshow', checkForUpdates);
-          document.addEventListener('visibilitychange', () => {
-            if (!document.hidden) {
-              checkForUpdates();
-            }
-          });
+          document.addEventListener('visibilitychange', checkForUpdates);
         },
       });
 

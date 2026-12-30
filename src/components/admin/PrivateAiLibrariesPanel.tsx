@@ -3,13 +3,17 @@ import {
   Activity,
   AlertCircle,
   ArrowUpLeft,
+  AudioLines,
   BarChart3,
+  BookOpen,
   CheckCircle2,
   Cpu,
   Download,
   DownloadCloud,
+  Languages,
   Layers,
   Loader2,
+  Mic,
   PauseCircle,
   Play,
   PlayCircle,
@@ -21,6 +25,7 @@ import {
   Terminal,
   Trash2,
   Upload,
+  Volume2,
   XCircle,
 } from 'lucide-react';
 import {
@@ -35,7 +40,17 @@ import type {
   SovereignEvaluationSummary,
   SovereignTrainingEntry,
 } from '../../lib/ai/sovereignNlpCore';
+import {
+  syncRuntimeSpeechLexicon,
+  type GeminiMentorState,
+  type PronunciationCategory,
+  type SovereignPronunciationRule,
+  type SovereignSynonymGroup,
+  type SovereignVoiceScriptEntry,
+} from '../../lib/ai/sovereignSpeechLexicon';
 import { COMPREHENSIVE_SOVEREIGN_TRAINING_SEEDS } from '../../lib/ai/sovereignTrainingPacks';
+import { playArabicSpeech } from '../../utils/arabicSpeechPlayer';
+import type { GeminiPrebuiltVoiceName, YemeniDialectRegion } from '../../types/platform';
 
 const DOMAIN_ARABIC_LABELS: Record<AiInterfaceDomain | 'all', string> = {
   all: 'جميع الواجهات (عام)',
@@ -105,7 +120,16 @@ const QUICK_TEST_PROMPTS: Array<{
   },
 ];
 
-type ConsoleTab = 'overview' | 'training' | 'tester' | 'evaluation' | 'gaps' | 'libraries';
+type ConsoleTab =
+  | 'overview'
+  | 'mentor'
+  | 'training'
+  | 'tester'
+  | 'evaluation'
+  | 'gaps'
+  | 'libraries';
+
+type MentorSubSection = 'control' | 'pronunciations' | 'synonyms' | 'voice_bank';
 
 export const PrivateAiLibrariesPanel: React.FC = () => {
   const [loading, setLoading] = useState(true);
@@ -154,6 +178,51 @@ export const PrivateAiLibrariesPanel: React.FC = () => {
   const [gapsLoading, setGapsLoading] = useState(false);
   const [dismissingGapId, setDismissingGapId] = useState<string | null>(null);
 
+  // Permanent Gemini Mentor & 4-Library Evolution state
+  const [mentorState, setMentorState] = useState<GeminiMentorState | null>(null);
+  const [cloudGeminiConfigured, setCloudGeminiConfigured] = useState(false);
+  const [pronunciationRules, setPronunciationRules] = useState<SovereignPronunciationRule[]>([]);
+  const [synonymGroups, setSynonymGroups] = useState<SovereignSynonymGroup[]>([]);
+  const [voiceLibrary, setVoiceLibrary] = useState<SovereignVoiceScriptEntry[]>([]);
+  const [voiceBankStats, setVoiceBankStats] = useState<{ clipsCount: number; totalBytes: number }>({
+    clipsCount: 0,
+    totalBytes: 0,
+  });
+  const [mentorSubTab, setMentorSubTab] = useState<MentorSubSection>('control');
+  const [savingMentorCfg, setSavingMentorCfg] = useState(false);
+  const [runningCycle, setRunningCycle] = useState(false);
+  const [cycleFocusPrompt, setCycleFocusPrompt] = useState('');
+  const [synthClipsOnCycle, setSynthClipsOnCycle] = useState(true);
+
+  // Add Pronunciation Rule form + tester
+  const [pronPattern, setPronPattern] = useState('');
+  const [pronReplacement, setPronReplacement] = useState('');
+  const [pronDialect, setPronDialect] = useState<YemeniDialectRegion | 'all'>('all');
+  const [pronCategory, setPronCategory] = useState<PronunciationCategory>('dialect');
+  const [pronHint, setPronHint] = useState('');
+  const [addingPron, setAddingPron] = useState(false);
+  const [pronTestText, setPronTestText] = useState('مرحباً بك في إب والحديدة مع نظام POS وضمان Escrow');
+  const [pronTestDialect, setPronTestDialect] = useState<YemeniDialectRegion>('sanaani');
+  const [pronPreviewResult, setPronPreviewResult] = useState<{
+    normalizedText: string;
+    naturalTtsText: string;
+  } | null>(null);
+  const [playingSampleId, setPlayingSampleId] = useState<string | null>(null);
+
+  // Add Synonym Group form
+  const [synLabel, setSynLabel] = useState('');
+  const [synTerms, setSynTerms] = useState('');
+  const [synDomain, setSynDomain] = useState<AiInterfaceDomain | 'all'>('all');
+  const [addingSyn, setAddingSyn] = useState(false);
+
+  // Add Voice Script form
+  const [vsText, setVsText] = useState('');
+  const [vsSection, setVsSection] = useState<SovereignVoiceScriptEntry['section']>('storefront');
+  const [vsDialect, setVsDialect] = useState<YemeniDialectRegion>('sanaani');
+  const [vsVoice, setVsVoice] = useState<GeminiPrebuiltVoiceName>('Charon');
+  const [vsSynthNow, setVsSynthNow] = useState(true);
+  const [addingVs, setAddingVs] = useState(false);
+
   const loadGaps = async (signal?: AbortSignal) => {
     setGapsLoading(true);
     try {
@@ -166,6 +235,22 @@ export const PrivateAiLibrariesPanel: React.FC = () => {
       );
     } finally {
       setGapsLoading(false);
+    }
+  };
+
+  const loadMentorStatus = async (signal?: AbortSignal) => {
+    try {
+      const m = await adminOpsAiLib.fetchGeminiMentorStatus(signal);
+      setMentorState(m.mentorState);
+      setCloudGeminiConfigured(Boolean(m.cloudGeminiConfigured));
+      setPronunciationRules(m.pronunciationRules || []);
+      syncRuntimeSpeechLexicon(m.pronunciationRules || []);
+      setSynonymGroups(m.synonymGroups || []);
+      setVoiceLibrary(m.voiceLibrary || []);
+      setVoiceBankStats(m.voiceBankStats || { clipsCount: 0, totalBytes: 0 });
+      if (m.summary) setTrainingSummary(m.summary);
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return;
     }
   };
 
@@ -184,6 +269,7 @@ export const PrivateAiLibrariesPanel: React.FC = () => {
         setTrainingEntries(entries);
       }
       void loadGaps(signal);
+      void loadMentorStatus(signal);
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') return;
       setErrorMsg(
@@ -275,6 +361,7 @@ export const PrivateAiLibrariesPanel: React.FC = () => {
       if (result.summary) {
         setTrainingSummary(result.summary);
       }
+      void loadMentorStatus();
       const modeText =
         result.source === 'gemini_live_distilled'
           ? `تم التدريب الشامل من قوقل جيمناي لايف (${result.modelUsed})`
@@ -295,6 +382,165 @@ export const PrivateAiLibrariesPanel: React.FC = () => {
       );
     } finally {
       setTrainingFromGemini(false);
+    }
+  };
+
+  const handleToggleMentorField = async (patch: Partial<GeminiMentorState>) => {
+    setErrorMsg('');
+    setNotice('');
+    setSavingMentorCfg(true);
+    try {
+      const res = await adminOpsAiLib.updateGeminiMentorConfig(patch);
+      setMentorState(res.mentorState);
+      if (res.summary) setTrainingSummary(res.summary);
+      setNotice('تم تحديث وحفظ إعدادات المدرب الدائم بنجاح.');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'تعذر تحديث إعدادات المدرب الدائم.'
+      );
+    } finally {
+      setSavingMentorCfg(false);
+    }
+  };
+
+  const handleRunFullMentorCycle = async () => {
+    setErrorMsg('');
+    setNotice('');
+    setRunningCycle(true);
+    try {
+      const res = await adminOpsAiLib.runGeminiMentorCycle({
+        domainScope: domainFilter === 'any' ? 'all' : domainFilter,
+        customFocusPrompt: cycleFocusPrompt.trim() || undefined,
+        synthesizeVoiceClips: synthClipsOnCycle,
+      });
+      setMentorState(res.mentorState);
+      setPronunciationRules(res.pronunciationRules || []);
+      syncRuntimeSpeechLexicon(res.pronunciationRules || []);
+      setSynonymGroups(res.synonymGroups || []);
+      setVoiceLibrary(res.voiceLibrary || []);
+      setVoiceBankStats(res.voiceBankStats || { clipsCount: 0, totalBytes: 0 });
+      if (res.summary) setTrainingSummary(res.summary);
+      if (Array.isArray(res.trainingEntries)) {
+        setTrainingEntries(res.trainingEntries);
+      }
+      void loadGaps();
+      setNotice(res.summaryAr);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'تعذر تنفيذ دورة التطوير الشاملة.'
+      );
+    } finally {
+      setRunningCycle(false);
+    }
+  };
+
+  const handleAddPronunciation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pronPattern.trim() || !pronReplacement.trim()) {
+      setErrorMsg('أدخل الكلمة الأصلية وطريقة النطق الصحيحة.');
+      return;
+    }
+    setErrorMsg('');
+    setAddingPron(true);
+    try {
+      const updated = await adminOpsAiLib.addPronunciationRule({
+        pattern: pronPattern.trim(),
+        replacement: pronReplacement.trim(),
+        dialect: pronDialect,
+        category: pronCategory,
+        ipaOrHintAr: pronHint.trim() || undefined,
+        priority: 92,
+      });
+      setPronunciationRules(updated);
+      syncRuntimeSpeechLexicon(updated);
+      setPronPattern('');
+      setPronReplacement('');
+      setPronHint('');
+      setNotice('تمت إضافة قاعدة النطق وتفعيلها فوراً في المحرك الصوتي.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر إضافة قاعدة النطق.');
+    } finally {
+      setAddingPron(false);
+    }
+  };
+
+  const handlePreviewPronunciation = async () => {
+    if (!pronTestText.trim()) return;
+    setErrorMsg('');
+    try {
+      const res = await adminOpsAiLib.previewPronunciation(pronTestText, pronTestDialect);
+      setPronPreviewResult(res);
+      setPlayingSampleId('pron-preview');
+      await playArabicSpeech({
+        text: res.naturalTtsText,
+        dialect: pronTestDialect,
+        speechEngine: 'auto_hybrid',
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر اختبار النطق.');
+    } finally {
+      setPlayingSampleId(null);
+    }
+  };
+
+  const handleAddSynonym = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const termsArr = synTerms
+      .split(/[,،\n]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2);
+    if (termsArr.length < 2) {
+      setErrorMsg('أدخل كلمتين مترادفتين على الأقل مفصولتين بفاصلة.');
+      return;
+    }
+    setErrorMsg('');
+    setAddingSyn(true);
+    try {
+      const updated = await adminOpsAiLib.addSynonymGroup({
+        labelAr: synLabel.trim() || termsArr.slice(0, 3).join(' / '),
+        terms: termsArr,
+        domain: synDomain,
+      });
+      setSynonymGroups(updated);
+      setSynLabel('');
+      setSynTerms('');
+      setNotice('تمت إضافة مجموعة المرادفات وتوسيع محرك البحث الفوري.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر إضافة المرادفات.');
+    } finally {
+      setAddingSyn(false);
+    }
+  };
+
+  const handleAddVoiceScript = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (vsText.trim().length < 4) {
+      setErrorMsg('أدخل نصاً صوتياً واضحاً (4 أحرف على الأقل).');
+      return;
+    }
+    setErrorMsg('');
+    setAddingVs(true);
+    try {
+      const res = await adminOpsAiLib.addVoiceScript({
+        textAr: vsText.trim(),
+        section: vsSection,
+        dialect: vsDialect,
+        voiceName: vsVoice,
+        intent: 'helpful_tip',
+        synthesizeClip: vsSynthNow,
+      });
+      setVoiceLibrary(res.voiceLibrary);
+      if (res.voiceBankStats) setVoiceBankStats(res.voiceBankStats);
+      setVsText('');
+      setNotice(
+        vsSynthNow
+          ? 'تم حفظ العبارة وتخزين ملفها الصوتي في البنك الدائم على الخادم.'
+          : 'تمت إضافة العبارة إلى مكتبة النصوص الصوتية.'
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر حفظ العبارة الصوتية.');
+    } finally {
+      setAddingVs(false);
     }
   };
 
@@ -561,6 +807,13 @@ export const PrivateAiLibrariesPanel: React.FC = () => {
               <div className="w-px h-8 bg-white/20" />
               <div className="text-center px-2.5">
                 <div className="text-lg font-black text-emerald-200 tabular-nums">
+                  {pronunciationRules.length} · {voiceBankStats.clipsCount}
+                </div>
+                <div className="text-emerald-100 text-[11px] whitespace-nowrap">نطق · بنك WAV</div>
+              </div>
+              <div className="w-px h-8 bg-white/20" />
+              <div className="text-center px-2.5">
+                <div className="text-lg font-black text-emerald-200 tabular-nums">
                   {trainingSummary?.personasCount ?? 8}
                 </div>
                 <div className="text-emerald-100 text-[11px] whitespace-nowrap">شخصيات صوتية</div>
@@ -570,7 +823,7 @@ export const PrivateAiLibrariesPanel: React.FC = () => {
               <button
                 type="button"
                 data-testid="train-from-gemini-btn"
-                disabled={trainingFromGemini || syncingPack}
+                disabled={trainingFromGemini || syncingPack || runningCycle}
                 onClick={() => void handleTrainFromGeminiLive(false)}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold bg-white text-[#065F46] hover:bg-emerald-50 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
               >
@@ -584,7 +837,7 @@ export const PrivateAiLibrariesPanel: React.FC = () => {
               <button
                 type="button"
                 data-testid="load-comprehensive-pack-btn"
-                disabled={syncingPack || trainingFromGemini}
+                disabled={syncingPack || trainingFromGemini || runningCycle}
                 onClick={() => void handleLoadComprehensivePack(false)}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold bg-amber-400 text-[#121619] hover:bg-amber-300 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
               >
@@ -622,7 +875,7 @@ export const PrivateAiLibrariesPanel: React.FC = () => {
             <button
               type="button"
               data-testid="train-from-gemini-custom-btn"
-              disabled={trainingFromGemini || syncingPack}
+              disabled={trainingFromGemini || syncingPack || runningCycle}
               onClick={() => void handleTrainFromGeminiLive(false)}
               className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs font-extrabold bg-white text-[#065F46] hover:bg-emerald-50 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
             >
@@ -636,10 +889,15 @@ export const PrivateAiLibrariesPanel: React.FC = () => {
           </div>
         </div>
 
-        {/* 6 Navigation Tabs */}
+        {/* 7 Navigation Tabs */}
         <div className="flex items-center gap-2 pt-3 border-t border-white/15 overflow-x-auto pb-1">
           {[
             { id: 'overview', label: 'نظرة عامة', icon: ShieldCheck },
+            {
+              id: 'mentor',
+              label: `المدرب الدائم (${mentorState?.enabled !== false ? 'نشط' : 'متوقف'})`,
+              icon: Sparkles,
+            },
             { id: 'training', label: `القواعد (${trainingEntries.length})`, icon: Terminal },
             { id: 'tester', label: 'المختبر الحي', icon: Activity },
             { id: 'evaluation', label: 'قياس الدقة', icon: BarChart3 },
@@ -685,6 +943,130 @@ export const PrivateAiLibrariesPanel: React.FC = () => {
         <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200 text-xs font-semibold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-[#0E7C5B] dark:text-emerald-400 shrink-0" />
           <span>{notice}</span>
+        </div>
+      )}
+
+      {/* Live sovereign command strip — always visible */}
+      {!loading && (
+        <div
+          data-testid="sovereign-live-command"
+          className="kanz-panel-elevated p-4 sm:p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="kanz-chip kanz-chip-ai">ملخص حي</span>
+              <span className="kanz-chip kanz-chip-live">
+                المدرب {mentorState?.enabled !== false ? 'نشط' : 'متوقف'}
+              </span>
+              {gaps.length > 0 ? (
+                <span className="kanz-chip kanz-chip-warn">{gaps.length} فجوة مفتوحة</span>
+              ) : (
+                <span className="kanz-chip kanz-chip-muted">لا فجوات مفتوحة</span>
+              )}
+            </div>
+            <p className="text-[11px] text-[#6B7280]">
+              آخر دورة مدرب:{' '}
+              <span className="font-mono-num text-[#121619]">
+                {mentorState?.lastCycleAt
+                  ? new Date(mentorState.lastCycleAt).toLocaleString('ar-YE')
+                  : '—'}
+              </span>
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3">
+              <div className="text-[10px] font-bold text-[#6B7280]">قواعد مفعّلة</div>
+              <div className="text-xl font-black text-[#0E7C5B] font-mono-num mt-0.5">
+                {activeRulesCount}
+                <span className="text-xs font-bold text-[#9CA3AF]"> / {trainingEntries.length}</span>
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3">
+              <div className="text-[10px] font-bold text-[#6B7280]">فجوات معرفة</div>
+              <div className="text-xl font-black text-amber-700 font-mono-num mt-0.5">{gaps.length}</div>
+            </div>
+            <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3">
+              <div className="text-[10px] font-bold text-[#6B7280]">بنك WAV</div>
+              <div className="text-xl font-black text-[#0E7C5B] font-mono-num mt-0.5">
+                {voiceBankStats.clipsCount}
+              </div>
+              <div className="text-[10px] text-[#9CA3AF] font-mono-num">
+                {Math.round((voiceBankStats.totalBytes || 0) / 1024)} ك.ب
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3">
+              <div className="text-[10px] font-bold text-[#6B7280]">نطق · نصوص صوتية</div>
+              <div className="text-xl font-black text-[#0E7C5B] font-mono-num mt-0.5">
+                {pronunciationRules.length}
+                <span className="text-xs font-bold text-[#9CA3AF]"> · {voiceLibrary.length}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div className="rounded-xl border border-[#E2DFD7] bg-white p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-extrabold text-[#121619] flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                  أحدث الفجوات
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('gaps')}
+                  className="text-[11px] font-bold text-[#0E7C5B] hover:underline cursor-pointer"
+                >
+                  عرض الكل
+                </button>
+              </div>
+              {gaps.length === 0 ? (
+                <p className="text-[11px] text-[#6B7280] py-2">لا توجد فجوات مفتوحة — النموذج يغطي الاستعلامات الحالية.</p>
+              ) : (
+                <ul className="space-y-1.5 max-h-36 overflow-y-auto">
+                  {gaps.slice(0, 5).map((g) => (
+                    <li
+                      key={g.id}
+                      className="text-[11px] leading-snug p-2 rounded-lg bg-amber-50/80 border border-amber-100 text-[#78350F]"
+                    >
+                      <span className="font-bold">{GAP_SOURCE_LABELS[g.source] || g.source}</span>
+                      {' · '}
+                      <span className="line-clamp-2">{g.query || g.id}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-[#E2DFD7] bg-white p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-extrabold text-[#121619] flex items-center gap-1.5">
+                  <Volume2 className="w-3.5 h-3.5 text-[#0E7C5B]" />
+                  بنك الصوت الدائم
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('mentor');
+                    setMentorSubTab('voice_bank');
+                  }}
+                  className="text-[11px] font-bold text-[#0E7C5B] hover:underline cursor-pointer"
+                >
+                  إدارة البنك
+                </button>
+              </div>
+              <p className="text-[11px] text-[#4B5563] leading-relaxed">
+                ملفات WAV مخزّنة على القرص لإعادة التشغيل الفوري دون إعادة التوليد.
+                النصوص الصوتية النشطة: <strong className="font-mono-num">{voiceLibrary.length}</strong>
+                {' · '}
+                المقاطع: <strong className="font-mono-num">{voiceBankStats.clipsCount}</strong>
+                {' · '}
+                الحجم: <strong className="font-mono-num">{Math.round((voiceBankStats.totalBytes || 0) / 1024)} ك.ب</strong>
+              </p>
+              <p className="text-[10px] text-[#6B7280]">
+                عند غياب Azure يعمل Piper المحلي؛ الأصوات اليمنية الرسمية تتطلب إعداد Azure ar-YE.
+              </p>
+            </div>
+          </div>
         </div>
       )}
 
@@ -787,6 +1169,694 @@ export const PrivateAiLibrariesPanel: React.FC = () => {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* TAB 1B: PERMANENT GEMINI MENTOR & 4-LIBRARY EVOLUTION */}
+      {!loading && activeTab === 'mentor' && (
+        <div className="space-y-5">
+          {/* Summary Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white dark:bg-slate-900 border border-[#E2DFD7] dark:border-slate-800 rounded-2xl p-4">
+              <div className="text-[11px] font-bold text-[#6B7280] dark:text-slate-400">
+                قاموس النطق والمخارج
+              </div>
+              <div className="text-2xl font-black text-[#0E7C5B] dark:text-emerald-400 tabular-nums mt-1">
+                {pronunciationRules.length}
+              </div>
+              <div className="text-[11px] text-[#6B7280] dark:text-slate-400 mt-0.5">
+                قاعدة مفعّلة في الصوتيات
+              </div>
+            </div>
+            <div className="bg-white dark:bg-slate-900 border border-[#E2DFD7] dark:border-slate-800 rounded-2xl p-4">
+              <div className="text-[11px] font-bold text-[#6B7280] dark:text-slate-400">
+                مكتبة المرادفات والفهم
+              </div>
+              <div className="text-2xl font-black text-[#0E7C5B] dark:text-emerald-400 tabular-nums mt-1">
+                {synonymGroups.length}
+              </div>
+              <div className="text-[11px] text-[#6B7280] dark:text-slate-400 mt-0.5">
+                مجموعات لهجات ومهن
+              </div>
+            </div>
+            <div className="bg-white dark:bg-slate-900 border border-[#E2DFD7] dark:border-slate-800 rounded-2xl p-4">
+              <div className="text-[11px] font-bold text-[#6B7280] dark:text-slate-400">
+                مكتبة النصوص الصوتية
+              </div>
+              <div className="text-2xl font-black text-[#0E7C5B] dark:text-emerald-400 tabular-nums mt-1">
+                {voiceLibrary.length}
+              </div>
+              <div className="text-[11px] text-[#6B7280] dark:text-slate-400 mt-0.5">
+                عبارات ترحيب وإرشاد
+              </div>
+            </div>
+            <div className="bg-white dark:bg-slate-900 border border-[#E2DFD7] dark:border-slate-800 rounded-2xl p-4">
+              <div className="text-[11px] font-bold text-[#6B7280] dark:text-slate-400">
+                بنك صوت WAV الدائم على القرص
+              </div>
+              <div className="text-2xl font-black text-[#0E7C5B] dark:text-emerald-400 tabular-nums mt-1">
+                {voiceBankStats.clipsCount}
+              </div>
+              <div className="text-[11px] text-[#6B7280] dark:text-slate-400 mt-0.5 tabular-nums">
+                {Math.round(voiceBankStats.totalBytes / 1024)} KB مخزّنة محلياً
+              </div>
+            </div>
+          </div>
+
+          {/* Mentor Sub-navigation */}
+          <div className="flex flex-wrap items-center gap-2 bg-white dark:bg-slate-900 p-2 rounded-2xl border border-[#E2DFD7] dark:border-slate-800">
+            {[
+              { id: 'control', label: 'التحكم وسجل الدورات', icon: Sparkles },
+              { id: 'pronunciations', label: `قواعد النطق (${pronunciationRules.length})`, icon: AudioLines },
+              { id: 'synonyms', label: `المرادفات (${synonymGroups.length})`, icon: Languages },
+              { id: 'voice_bank', label: `بنك الصوت الدائم (${voiceLibrary.length})`, icon: Volume2 },
+            ].map((sub) => {
+              const SubIcon = sub.icon;
+              const active = mentorSubTab === sub.id;
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  data-testid={`mentor-subtab-${sub.id}`}
+                  onClick={() => setMentorSubTab(sub.id as MentorSubSection)}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-[#0E7C5B] text-white'
+                      : 'text-[#374151] dark:text-slate-200 hover:bg-[#FAF9F6] dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <SubIcon className="w-4 h-4 shrink-0" />
+                  <span>{sub.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Subtab 1: Control & Cycle Logs */}
+          {mentorSubTab === 'control' && mentorState && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <div className="bg-white dark:bg-slate-900 border border-[#E2DFD7] dark:border-slate-800 rounded-2xl p-5 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-[#121619] dark:text-slate-100 flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-[#0E7C5B]" />
+                      <span>إعدادات المدرب الدائم (Gemini → Sovereign)</span>
+                    </h3>
+                    <p className="text-xs text-[#6B7280] dark:text-slate-400 mt-0.5">
+                      {cloudGeminiConfigured
+                        ? 'مفتاح Gemini السحابي متصل وجاهز لتطوير المكتبات الأربعة.'
+                        : 'يعمل عبر منهج الكتالوج الحي والقواميس حتى ضبط مفتاح Gemini السحابي.'}
+                    </p>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
+                      mentorState.enabled
+                        ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {mentorState.enabled ? 'يعمل دائماً' : 'متوقف'}
+                  </span>
+                </div>
+
+                <div className="space-y-2.5 text-xs">
+                  {[
+                    {
+                      key: 'enabled' as const,
+                      title: 'تفعيل وضع المدرب الدائم الجدولي',
+                      desc: 'يشغّل دورات صقل وتوسيع تلقائية للردود والنطق والمرادفات.',
+                    },
+                    {
+                      key: 'autoTrainFromGaps' as const,
+                      title: 'معالجة فجوات المعرفة تلقائياً',
+                      desc: 'يُدرّب الذكاء السيادي على الأسئلة غير المغطاة التي سألها العملاء.',
+                    },
+                    {
+                      key: 'autoDistillCloudReplies' as const,
+                      title: 'تقطير محادثات Gemini الحية',
+                      desc: 'يحوّل الردود الناجحة لـ Gemini إلى قواعد محلية دائمة.',
+                    },
+                    {
+                      key: 'autoSynthesizeVoiceBank' as const,
+                      title: 'تخزين أصوات Gemini WAV على القرص',
+                      desc: 'يحفظ ملفات الصوت العصبية لإعادة تشغيلها مجاناً بدون حصة.',
+                    },
+                  ].map((item) => (
+                    <label
+                      key={item.key}
+                      className="flex items-start justify-between gap-3 p-3 rounded-xl border border-[#E2DFD7] dark:border-slate-800 bg-[#FAF9F6] dark:bg-slate-950 cursor-pointer"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="font-bold text-[#121619] dark:text-slate-100">
+                          {item.title}
+                        </div>
+                        <div className="text-[11px] text-[#6B7280] dark:text-slate-400">
+                          {item.desc}
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(mentorState[item.key])}
+                        disabled={savingMentorCfg}
+                        onChange={(e) =>
+                          void handleToggleMentorField({ [item.key]: e.target.checked })
+                        }
+                        className="mt-1 w-4 h-4 accent-[#0E7C5B] cursor-pointer shrink-0"
+                      />
+                    </label>
+                  ))}
+
+                  <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-[#E2DFD7] dark:border-slate-800 bg-[#FAF9F6] dark:bg-slate-950">
+                    <label
+                      htmlFor="mentor-interval-select"
+                      className="font-bold text-[#121619] dark:text-slate-100"
+                    >
+                      الفاصل الزمني بين الدورات التلقائية
+                    </label>
+                    <select
+                      id="mentor-interval-select"
+                      value={mentorState.intervalMinutes}
+                      disabled={savingMentorCfg}
+                      onChange={(e) =>
+                        void handleToggleMentorField({
+                          intervalMinutes: Number(e.target.value),
+                        })
+                      }
+                      className="min-h-[36px] px-3 py-1 rounded-lg border border-[#D1CEC5] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-[#121619] dark:text-slate-100"
+                    >
+                      <option value={15}>كل 15 دقيقة</option>
+                      <option value={30}>كل 30 دقيقة</option>
+                      <option value={45}>كل 45 دقيقة</option>
+                      <option value={120}>كل ساعتين</option>
+                      <option value={360}>كل 6 ساعات</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white dark:bg-slate-900 border border-[#E2DFD7] dark:border-slate-800 rounded-2xl p-5 space-y-4">
+                <h3 className="text-sm font-extrabold text-[#121619] dark:text-slate-100 flex items-center gap-2">
+                  <BookOpen className="w-4 h-4 text-[#0E7C5B]" />
+                  <span>تشغيل دورة تطوير شاملة الآن</span>
+                </h3>
+                <p className="text-xs text-[#6B7280] dark:text-slate-400">
+                  تولّد ردود معرفة + قواعد نطق يمنية + مرادفات دلالية + نصوص صوتية وتخزّن ملفات WAV الجديدة على القرص.
+                </p>
+
+                <textarea
+                  rows={2}
+                  value={cycleFocusPrompt}
+                  onChange={(e) => setCycleFocusPrompt(e.target.value)}
+                  placeholder="توجيه اختياري: ركّز مثلاً على مصطلحات الطاقة الشمسية، أسماء قرى إب، أو عيادات الأسنان..."
+                  className="w-full px-3.5 py-2.5 text-xs border border-[#D1CEC5] dark:border-slate-700 rounded-xl bg-[#FAF9F6] dark:bg-slate-950 text-[#121619] dark:text-slate-100 focus:border-[#0E7C5B] focus:outline-none"
+                />
+
+                <label className="flex items-center gap-2 text-xs font-semibold text-[#374151] dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={synthClipsOnCycle}
+                    onChange={(e) => setSynthClipsOnCycle(e.target.checked)}
+                    className="w-4 h-4 accent-[#0E7C5B]"
+                  />
+                  <span>توليد وحفظ ملفات WAV عصبية للعبارات غير المخزّنة في بنك الصوت</span>
+                </label>
+
+                <button
+                  type="button"
+                  data-testid="run-full-mentor-cycle-btn"
+                  disabled={runningCycle}
+                  onClick={() => void handleRunFullMentorCycle()}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0E7C5B] text-white text-xs font-extrabold hover:bg-[#095C43] transition-colors inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  {runningCycle ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-4 h-4 text-amber-300" />
+                  )}
+                  <span>تشغيل دورة تطوير شاملة (ردود + نطق + مرادفات + صوت)</span>
+                </button>
+
+                <div className="pt-2 border-t border-[#E2DFD7] dark:border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-bold text-[#121619] dark:text-slate-100">
+                    <span>سجل دورات المدرب ({mentorState.logs.length})</span>
+                    <span className="text-[11px] text-[#6B7280] dark:text-slate-400 tabular-nums">
+                      إجمالي الدورات: {mentorState.totalCyclesCompleted}
+                    </span>
+                  </div>
+                  {mentorState.logs.length === 0 ? (
+                    <div className="text-xs text-[#6B7280] dark:text-slate-400 py-4 text-center border border-dashed border-[#D1CEC5] dark:border-slate-700 rounded-xl">
+                      لم تُسجل دورات بعد في هذه القاعدة؛ اضغط «تشغيل دورة تطوير شاملة».
+                    </div>
+                  ) : (
+                    <div className="max-h-56 overflow-y-auto divide-y divide-[#E2DFD7] dark:divide-slate-800 border border-[#E2DFD7] dark:border-slate-800 rounded-xl">
+                      {mentorState.logs.map((log) => (
+                        <div key={log.id} className="p-3 text-xs space-y-1 bg-[#FAF9F6] dark:bg-slate-950">
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                            <span
+                              className={`px-2 py-0.5 rounded ${
+                                log.status === 'success'
+                                  ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300'
+                                  : 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300'
+                              }`}
+                            >
+                              {log.status === 'success' ? 'Gemini Cloud' : 'منهج محلي'}
+                            </span>
+                            <span className="text-[#6B7280] dark:text-slate-400 tabular-nums">
+                              {new Date(log.timestamp).toLocaleTimeString('ar-YE', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          </div>
+                          <p className="text-[#121619] dark:text-slate-200">{log.summaryAr}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Subtab 2: Pronunciations & Live Audio Tester */}
+          {mentorSubTab === 'pronunciations' && (
+            <div className="space-y-5">
+              <div className="bg-white dark:bg-slate-900 border border-[#E2DFD7] dark:border-slate-800 rounded-2xl p-5 space-y-4">
+                <h3 className="text-sm font-extrabold text-[#121619] dark:text-slate-100 flex items-center gap-2">
+                  <Mic className="w-4 h-4 text-[#0E7C5B]" />
+                  <span>مختبر النطق الصوتي وتشكيل الكلمات</span>
+                </h3>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={pronTestText}
+                    onChange={(e) => setPronTestText(e.target.value)}
+                    placeholder="اكتب جملة تحتوي على أسماء مدن أو مصطلحات مثل إب، الحديدة، POS..."
+                    className="flex-1 min-h-[42px] px-3.5 py-2 text-xs border border-[#D1CEC5] dark:border-slate-700 rounded-xl bg-[#FAF9F6] dark:bg-slate-950 text-[#121619] dark:text-slate-100"
+                  />
+                  <select
+                    value={pronTestDialect}
+                    onChange={(e) => setPronTestDialect(e.target.value as YemeniDialectRegion)}
+                    className="min-h-[42px] px-3 py-2 text-xs border border-[#D1CEC5] dark:border-slate-700 rounded-xl bg-white dark:bg-slate-950 text-[#121619] dark:text-slate-100 font-semibold"
+                  >
+                    <option value="sanaani">صنعاني</option>
+                    <option value="adeni">عدني</option>
+                    <option value="taizi">تعزي</option>
+                    <option value="hadhrami">حضرمي</option>
+                    <option value="yemeni_balanced">يمني فصيح</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={playingSampleId === 'pron-preview'}
+                    onClick={() => void handlePreviewPronunciation()}
+                    className="px-4 min-h-[42px] rounded-xl bg-[#0E7C5B] text-white text-xs font-bold hover:bg-[#095C43] inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    {playingSampleId === 'pron-preview' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Volume2 className="w-4 h-4" />
+                    )}
+                    <span>معاينة وسماع</span>
+                  </button>
+                </div>
+                {pronPreviewResult && (
+                  <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs space-y-1">
+                    <div>
+                      <strong className="text-[#0E7C5B]">النص المهيأ للنطق الطبيعي:</strong>{' '}
+                      <span className="text-[#121619] dark:text-slate-100">
+                        {pronPreviewResult.naturalTtsText}
+                      </span>
+                    </div>
+                    <div>
+                      <strong className="text-[#0E7C5B]">النص باللهجة:</strong>{' '}
+                      <span className="text-[#374151] dark:text-slate-300">
+                        {pronPreviewResult.normalizedText}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <form
+                  onSubmit={handleAddPronunciation}
+                  className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 pt-3 border-t border-[#E2DFD7] dark:border-slate-800"
+                >
+                  <input
+                    type="text"
+                    value={pronPattern}
+                    onChange={(e) => setPronPattern(e.target.value)}
+                    placeholder="الكلمة الأصلية (مثل: صيرة)"
+                    className="min-h-[40px] px-3 py-2 text-xs border border-[#D1CEC5] dark:border-slate-700 rounded-xl bg-white dark:bg-slate-950 text-[#121619] dark:text-slate-100"
+                  />
+                  <input
+                    type="text"
+                    value={pronReplacement}
+                    onChange={(e) => setPronReplacement(e.target.value)}
+                    placeholder="النطق الصحيح (مثل: صِيرَة)"
+                    className="min-h-[40px] px-3 py-2 text-xs border border-[#D1CEC5] dark:border-slate-700 rounded-xl bg-white dark:bg-slate-950 text-[#121619] dark:text-slate-100"
+                  />
+                  <select
+                    value={pronDialect}
+                    onChange={(e) =>
+                      setPronDialect(e.target.value as YemeniDialectRegion | 'all')
+                    }
+                    className="min-h-[40px] px-3 py-2 text-xs border border-[#D1CEC5] dark:border-slate-700 rounded-xl bg-white dark:bg-slate-950 text-[#121619] dark:text-slate-100"
+                  >
+                    <option value="all">جميع اللهجات</option>
+                    <option value="sanaani">صنعاني</option>
+                    <option value="adeni">عدني</option>
+                    <option value="taizi">تعزي</option>
+                    <option value="hadhrami">حضرمي</option>
+                    <option value="yemeni_balanced">يمني فصيح</option>
+                  </select>
+                  <select
+                    value={pronCategory}
+                    onChange={(e) =>
+                      setPronCategory(e.target.value as PronunciationCategory)
+                    }
+                    className="min-h-[40px] px-3 py-2 text-xs border border-[#D1CEC5] dark:border-slate-700 rounded-xl bg-white dark:bg-slate-950 text-[#121619] dark:text-slate-100"
+                  >
+                    <option value="dialect">لهجة</option>
+                    <option value="place">مدينة/منطقة</option>
+                    <option value="brand">علامة تجارية</option>
+                    <option value="tech">تقنية</option>
+                    <option value="medical">طبي</option>
+                    <option value="currency">عملة</option>
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={addingPron}
+                    className="min-h-[40px] px-3 py-2 rounded-xl bg-[#0E7C5B] text-white text-xs font-bold hover:bg-[#095C43] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>إضافة قاعدة نطق</span>
+                  </button>
+                </form>
+
+                <div className="divide-y divide-[#E2DFD7] dark:divide-slate-800 border border-[#E2DFD7] dark:border-slate-800 rounded-xl overflow-hidden">
+                  {pronunciationRules.map((rule) => (
+                    <div
+                      key={rule.id}
+                      className="p-3 bg-[#FAF9F6] dark:bg-slate-950 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="font-bold text-[#121619] dark:text-slate-100">
+                          <span>{rule.pattern}</span>
+                          <span className="mx-2 text-[#0E7C5B]">←</span>
+                          <span className="text-[#0E7C5B] dark:text-emerald-400">
+                            {rule.replacement}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#6B7280] dark:text-slate-400">
+                          {rule.dialect === 'all' ? 'كل اللهجات' : rule.dialect} · {rule.category}
+                          {rule.ipaOrHintAr ? ` · ${rule.ipaOrHintAr}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void adminOpsAiLib
+                            .deletePronunciationRule(rule.id)
+                            .then((list) => {
+                              setPronunciationRules(list);
+                              syncRuntimeSpeechLexicon(list);
+                              setNotice('تم حذف قاعدة النطق وتحديث القاموس الفوري.');
+                            })
+                            .catch((err) =>
+                              setErrorMsg(
+                                err instanceof Error ? err.message : 'تعذر حذف قاعدة النطق.'
+                              )
+                            )
+                        }
+                        className="text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer shrink-0"
+                        aria-label={`حذف قاعدة نطق ${rule.pattern}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Subtab 3: Semantic Synonyms */}
+          {mentorSubTab === 'synonyms' && (
+            <div className="bg-white dark:bg-slate-900 border border-[#E2DFD7] dark:border-slate-800 rounded-2xl p-5 space-y-4">
+              <h3 className="text-sm font-extrabold text-[#121619] dark:text-slate-100 flex items-center gap-2">
+                <Languages className="w-4 h-4 text-[#0E7C5B]" />
+                <span>مكتبة المرادفات والفهم الدلالي اليمني</span>
+              </h3>
+              <form
+                onSubmit={handleAddSynonym}
+                className="grid grid-cols-1 sm:grid-cols-4 gap-2.5"
+              >
+                <input
+                  type="text"
+                  value={synLabel}
+                  onChange={(e) => setSynLabel(e.target.value)}
+                  placeholder="عنوان المجموعة (مثل: أدوات السباكة)"
+                  className="min-h-[40px] px-3 py-2 text-xs border border-[#D1CEC5] dark:border-slate-700 rounded-xl bg-white dark:bg-slate-950 text-[#121619] dark:text-slate-100"
+                />
+                <input
+                  type="text"
+                  value={synTerms}
+                  onChange={(e) => setSynTerms(e.target.value)}
+                  placeholder="المرادفات مفصولة بفاصلة: ماسورة، بيب، حنفية، بزبوز"
+                  className="sm:col-span-2 min-h-[40px] px-3 py-2 text-xs border border-[#D1CEC5] dark:border-slate-700 rounded-xl bg-white dark:bg-slate-950 text-[#121619] dark:text-slate-100"
+                />
+                <div className="flex gap-2">
+                  <select
+                    value={synDomain}
+                    onChange={(e) => setSynDomain(e.target.value as AiInterfaceDomain | 'all')}
+                    className="flex-1 min-h-[40px] px-2.5 py-2 text-xs border border-[#D1CEC5] dark:border-slate-700 rounded-xl bg-white dark:bg-slate-950 text-[#121619] dark:text-slate-100"
+                  >
+                    {(Object.keys(DOMAIN_ARABIC_LABELS) as Array<AiInterfaceDomain | 'all'>).map(
+                      (dom) => (
+                        <option key={dom} value={dom}>
+                          {DOMAIN_ARABIC_LABELS[dom]}
+                        </option>
+                      )
+                    )}
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={addingSyn}
+                    className="px-3.5 min-h-[40px] rounded-xl bg-[#0E7C5B] text-white text-xs font-bold hover:bg-[#095C43] inline-flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>إضافة</span>
+                  </button>
+                </div>
+              </form>
+
+              <div className="divide-y divide-[#E2DFD7] dark:divide-slate-800 border border-[#E2DFD7] dark:border-slate-800 rounded-xl overflow-hidden">
+                {synonymGroups.map((group) => (
+                  <div
+                    key={group.id}
+                    className="p-3.5 bg-[#FAF9F6] dark:bg-slate-950 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="font-bold text-[#121619] dark:text-slate-100">
+                        {group.labelAr}{' '}
+                        <span className="text-[11px] font-normal text-[#6B7280] dark:text-slate-400">
+                          ({DOMAIN_ARABIC_LABELS[group.domain] || group.domain})
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#0E7C5B] dark:text-emerald-400">
+                        {group.terms.join(' · ')}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void adminOpsAiLib
+                          .deleteSynonymGroup(group.id)
+                          .then((list) => {
+                            setSynonymGroups(list);
+                            setNotice('تم حذف مجموعة المرادفات بنجاح.');
+                          })
+                          .catch((err) =>
+                            setErrorMsg(
+                              err instanceof Error ? err.message : 'تعذر حذف مجموعة المرادفات.'
+                            )
+                          )
+                      }
+                      className="text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer shrink-0"
+                      aria-label={`حذف مجموعة مرادفات ${group.labelAr}`}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Subtab 4: Voice Scripts & Persistent Disk WAV Bank */}
+          {mentorSubTab === 'voice_bank' && (
+            <div className="bg-white dark:bg-slate-900 border border-[#E2DFD7] dark:border-slate-800 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#121619] dark:text-slate-100 flex items-center gap-2">
+                    <Volume2 className="w-4 h-4 text-[#0E7C5B]" />
+                    <span>مكتبة النصوص الصوتية وبنك صوت WAV الدائم</span>
+                  </h3>
+                  <p className="text-xs text-[#6B7280] dark:text-slate-400 mt-0.5">
+                    كل عبارة صوتية تُولّد عبر Gemini تُحفظ دائماً على القرص ليُعاد تشغيلها فوراً بدون استهلاك حصة.
+                  </p>
+                </div>
+                <span className="px-3 py-1 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-[#0E7C5B] dark:text-emerald-300 text-xs font-bold tabular-nums">
+                  {voiceBankStats.clipsCount} ملف صوتي مخزّن
+                </span>
+              </div>
+
+              <form onSubmit={handleAddVoiceScript} className="space-y-3 pt-2 border-t border-[#E2DFD7] dark:border-slate-800">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                  <input
+                    type="text"
+                    value={vsText}
+                    onChange={(e) => setVsText(e.target.value)}
+                    placeholder="النص العربي المنطوق للعبارة الصوتية..."
+                    className="sm:col-span-2 min-h-[40px] px-3 py-2 text-xs border border-[#D1CEC5] dark:border-slate-700 rounded-xl bg-white dark:bg-slate-950 text-[#121619] dark:text-slate-100"
+                  />
+                  <select
+                    value={vsSection}
+                    onChange={(e) =>
+                      setVsSection(e.target.value as SovereignVoiceScriptEntry['section'])
+                    }
+                    className="min-h-[40px] px-3 py-2 text-xs border border-[#D1CEC5] dark:border-slate-700 rounded-xl bg-white dark:bg-slate-950 text-[#121619] dark:text-slate-100"
+                  >
+                    <option value="storefront">واجهة المتجر</option>
+                    <option value="transport">النقل المباشر</option>
+                    <option value="haraj">الحراج</option>
+                    <option value="healthcare">الرعاية الصحية</option>
+                    <option value="jobs">الوظائف</option>
+                    <option value="business">كنز أعمال</option>
+                    <option value="merchant">بوابة التاجر</option>
+                  </select>
+                  <select
+                    value={vsDialect}
+                    onChange={(e) => setVsDialect(e.target.value as YemeniDialectRegion)}
+                    className="min-h-[40px] px-3 py-2 text-xs border border-[#D1CEC5] dark:border-slate-700 rounded-xl bg-white dark:bg-slate-950 text-[#121619] dark:text-slate-100"
+                  >
+                    <option value="sanaani">صنعاني</option>
+                    <option value="adeni">عدني</option>
+                    <option value="taizi">تعزي</option>
+                    <option value="hadhrami">حضرمي</option>
+                    <option value="yemeni_balanced">يمني فصيح</option>
+                  </select>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-4 text-xs">
+                    <select
+                      value={vsVoice}
+                      onChange={(e) => setVsVoice(e.target.value as GeminiPrebuiltVoiceName)}
+                      className="min-h-[38px] px-3 py-1.5 text-xs border border-[#D1CEC5] dark:border-slate-700 rounded-xl bg-white dark:bg-slate-950 text-[#121619] dark:text-slate-100"
+                    >
+                      <option value="Charon">Charon (وقور)</option>
+                      <option value="Puck">Puck (نشيط)</option>
+                      <option value="Fenrir">Fenrir (عميق)</option>
+                      <option value="Kore">Kore (مشرق)</option>
+                      <option value="Zephyr">Zephyr (دافئ)</option>
+                    </select>
+                    <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-[#374151] dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={vsSynthNow}
+                        onChange={(e) => setVsSynthNow(e.target.checked)}
+                        className="w-4 h-4 accent-[#0E7C5B]"
+                      />
+                      <span>توليد وتخزين ملف WAV فوراً</span>
+                    </label>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={addingVs}
+                    className="px-4 min-h-[38px] rounded-xl bg-[#0E7C5B] text-white text-xs font-bold hover:bg-[#095C43] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {addingVs ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                    <span>حفظ النص الصوتي</span>
+                  </button>
+                </div>
+              </form>
+
+              <div className="divide-y divide-[#E2DFD7] dark:divide-slate-800 border border-[#E2DFD7] dark:border-slate-800 rounded-xl overflow-hidden">
+                {voiceLibrary.map((vs) => (
+                  <div
+                    key={vs.id}
+                    className="p-3.5 bg-[#FAF9F6] dark:bg-slate-950 flex flex-wrap items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="space-y-1 flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                        <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
+                          {vs.section}
+                        </span>
+                        <span className="text-[#4B5563] dark:text-slate-400">
+                          {vs.dialect} · {vs.voiceName}
+                        </span>
+                        {vs.cachedClipKey ? (
+                          <span className="px-2 py-0.5 rounded bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-300">
+                            WAV مخزّن على القرص
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                            نص فقط
+                          </span>
+                        )}
+                      </div>
+                      <p className="font-bold text-[#121619] dark:text-slate-100">{vs.textAr}</p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={playingSampleId === vs.id}
+                        onClick={async () => {
+                          setPlayingSampleId(vs.id);
+                          try {
+                            await playArabicSpeech({
+                              text: vs.textAr,
+                              voiceName: vs.voiceName,
+                              dialect: vs.dialect,
+                            });
+                          } finally {
+                            setPlayingSampleId(null);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#D1CEC5] dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-bold text-[#0E7C5B] dark:text-emerald-400 cursor-pointer"
+                      >
+                        {playingSampleId === vs.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>تشغيل</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void adminOpsAiLib
+                            .deleteVoiceScript(vs.id)
+                            .then((list) => {
+                              setVoiceLibrary(list);
+                              setNotice('تم حذف العبارة الصوتية من المكتبة.');
+                            })
+                            .catch((err) =>
+                              setErrorMsg(
+                                err instanceof Error ? err.message : 'تعذر حذف العبارة الصوتية.'
+                              )
+                            )
+                        }
+                        className="text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                        aria-label={`حذف عبارة ${vs.textAr}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

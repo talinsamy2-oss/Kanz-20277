@@ -1,5 +1,6 @@
 export * from './privateModelCore';
 export * from './sovereignNlpCore';
+export * from './sovereignSpeechLexicon';
 export * from './sovereignTrainingPacks';
 export * from './storefrontAiLib';
 export * from './merchantCatalogAiLib';

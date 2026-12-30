@@ -1,4 +1,5 @@
 import type { AiInterfaceDomain } from './privateModelCore';
+import type { SovereignSynonymGroup } from './sovereignSpeechLexicon';
 
 export interface SovereignTrainingEntry {
   id: string;
@@ -170,6 +171,33 @@ ARABIC_SYNONYM_GROUPS.forEach((group, idx) => {
   }
 });
 
+const DYNAMIC_SYNONYM_INDEX = new Map<string, string[]>();
+
+export function registerDynamicSovereignSynonyms(
+  groups: SovereignSynonymGroup[]
+): void {
+  DYNAMIC_SYNONYM_INDEX.clear();
+  (Array.isArray(groups) ? groups : []).forEach((group, idx) => {
+    if (!group || group.active === false || !Array.isArray(group.terms)) return;
+    const synTag = `@dsyn_${idx}`;
+    for (const rawTerm of group.terms) {
+      const normPhrase = normalizeArabicText(String(rawTerm || ''));
+      if (!normPhrase) continue;
+      for (const word of normPhrase.split(' ')) {
+        if (word.length < 2 || ARABIC_STOPWORDS.has(word)) continue;
+        const targets = new Set([word, lightStemArabicToken(word)]);
+        for (const t of targets) {
+          const existing = DYNAMIC_SYNONYM_INDEX.get(t) || [];
+          if (!existing.includes(synTag)) {
+            existing.push(synTag);
+            DYNAMIC_SYNONYM_INDEX.set(t, existing);
+          }
+        }
+      }
+    }
+  });
+}
+
 export function tokenizeArabicCorpus(text: string): string[] {
   const norm = normalizeArabicText(text);
   if (!norm) return [];
@@ -187,6 +215,13 @@ export function tokenizeArabicCorpus(text: string): string[] {
     if (synTags) {
       for (const st of synTags) {
         terms.push(st);
+      }
+    }
+    const dynTags =
+      DYNAMIC_SYNONYM_INDEX.get(tok) || DYNAMIC_SYNONYM_INDEX.get(stemmed);
+    if (dynTags) {
+      for (const dt of dynTags) {
+        terms.push(dt);
       }
     }
     if (tok.length >= 4) {

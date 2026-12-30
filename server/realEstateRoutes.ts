@@ -337,11 +337,8 @@ export function registerRealEstateRoutes(deps: RealEstateRouteDeps): void {
           ? body.feePaymentReference!.trim()
           : `ADMIN-${Date.now().toString().slice(-6)}`;
         listingFee = 0;
-      } else if (decision.isFirstFreeAd) {
-        feeRef = 'FREE-FIRST-AD';
-        listingFee = 0;
       } else if (hasManualRef) {
-        // Backward-compatible manual remittance verification path
+        // Explicit manual remittance verification path (must validate even if first ad could be free)
         const refCheck = validateRealTransferReference(body.feePaymentReference);
         if (!refCheck.ok) {
           res.status(400).json({ error: refCheck.error });
@@ -380,7 +377,10 @@ export function registerRealEstateRoutes(deps: RealEstateRouteDeps): void {
           'jaib';
         feeRef = refCheck.reference;
         listingFee = decision.feeYer;
-        usedManualTransfer = true;
+        usedManualTransfer = decision.feeYer > 0;
+      } else if (decision.isFirstFreeAd) {
+        feeRef = 'FREE-FIRST-AD';
+        listingFee = 0;
       } else if (decision.feeYer > 0) {
         if ((dbUser.walletBalance || 0) < decision.feeYer) {
           res.status(402).json({

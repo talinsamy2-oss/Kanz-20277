@@ -12,6 +12,7 @@ import { LiveCharacterProvider } from './contexts/LiveCharacterContext';
 import { FloatingVoiceCharacter } from './components/common/FloatingVoiceCharacter';
 import { dispatchOpenCharacterDialogue } from './utils/sectionCharacters';
 import { getOrCreateGuestSessionId } from './utils/engagementClient';
+import { syncRuntimeSpeechLexicon } from './lib/ai/sovereignSpeechLexicon';
 import type {
   BarcodeCatalogItem,
   BusinessOffer,
@@ -563,6 +564,12 @@ export default function App() {
         : content.siteName;
     }
   }, [state.config.siteContent]);
+
+  useEffect(() => {
+    if (Array.isArray(state.config.sovereignSpeechLexicon)) {
+      syncRuntimeSpeechLexicon(state.config.sovereignSpeechLexicon);
+    }
+  }, [state.config.sovereignSpeechLexicon]);
 
   useEffect(() => {
     if (mapsApiKey) return;
@@ -2716,6 +2723,7 @@ export default function App() {
       }
       roleEntryOverrides={state.config.roleEntryPermissions}
       helperCharactersConfig={state.config.aiAssistantSettings?.helperCharactersConfig}
+      aiAssistantSettings={state.config.aiAssistantSettings}
       productsCount={state.products.length}
       cheapestProductTitle={
         state.products.length > 0
@@ -2775,10 +2783,8 @@ export default function App() {
       data-density={mergedSiteContent.uiDensity || 'balanced'}
       data-card-style={activeCardStyle.id}
       data-display-fit={displayPrefs.displayFit}
-      data-bottom-nav={
-        !easyMode && displayPrefs.bottomNavEnabled ? 'on' : 'off'
-      }
-      className="kanz-app-viewport kanz-theme-root transition-colors duration-200"
+      data-bottom-nav={displayPrefs.bottomNavEnabled ? 'on' : 'off'}
+      className="min-h-screen kanz-theme-root transition-colors duration-200"
     >
       {gmpQuotaBanner}
       {easyMode ? (

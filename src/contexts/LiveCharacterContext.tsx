@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useMemo } from 'react';
 import type {
+  AiAssistantSettings,
   DriverWallet,
   OrderStatus,
   PermissionKey,
@@ -9,7 +10,11 @@ import type {
   StoreVendor,
   YemenGovernorate,
 } from '../types/platform';
-import type { AiMatchedItem } from '../utils/kanzAiHelpers';
+import {
+  DEFAULT_AI_ASSISTANT_SETTINGS,
+  mergeAiAssistantSettings,
+  type AiMatchedItem,
+} from '../utils/kanzAiHelpers';
 import { hasPermission } from '../utils/permissions';
 import type { LiveCharacterSnapshot, LiveExecutableTask } from '../utils/liveCharacterActions';
 import type { CharacterSectionKey } from '../utils/sectionCharacters';
@@ -32,6 +37,7 @@ export interface LiveCharacterContextValue {
   governorates: YemenGovernorate[];
   snapshot: LiveCharacterSnapshot;
   helperConfig: HelperCharactersAdminConfig;
+  aiSettings: AiAssistantSettings;
   can: (perm: PermissionKey) => boolean;
   executeTask: (task: LiveExecutableTask) => Promise<LiveTaskExecutionResult>;
   navigateSection: (section: PlatformSectionId) => void;
@@ -55,6 +61,7 @@ const DEFAULT_CONTEXT: LiveCharacterContextValue = {
   governorates: [],
   snapshot: DEFAULT_SNAPSHOT,
   helperConfig: DEFAULT_HELPER_CHARACTERS_CONFIG,
+  aiSettings: DEFAULT_AI_ASSISTANT_SETTINGS,
   can: () => false,
   executeTask: async () => ({
     ok: false,
@@ -190,6 +197,7 @@ export interface LiveCharacterProviderProps {
   pendingApprovalsCount?: number;
   roleEntryOverrides?: Partial<Record<PlatformUser['role'], PermissionKey[]>>;
   helperCharactersConfig?: Partial<HelperCharactersAdminConfig> | null;
+  aiAssistantSettings?: Partial<AiAssistantSettings> | null;
   productsCount?: number;
   offersCount?: number;
   cartCount?: number;
@@ -223,6 +231,7 @@ export const LiveCharacterProvider: React.FC<LiveCharacterProviderProps> = ({
   pendingApprovalsCount,
   roleEntryOverrides,
   helperCharactersConfig,
+  aiAssistantSettings,
   productsCount,
   offersCount,
   cartCount,
@@ -283,9 +292,17 @@ export const LiveCharacterProvider: React.FC<LiveCharacterProviderProps> = ({
     ]
   );
 
+  const aiSettings = useMemo(
+    () => mergeAiAssistantSettings(aiAssistantSettings),
+    [aiAssistantSettings]
+  );
+
   const helperConfig = useMemo(
-    () => sanitizeHelperCharactersConfig(helperCharactersConfig),
-    [helperCharactersConfig]
+    () =>
+      sanitizeHelperCharactersConfig(
+        helperCharactersConfig ?? aiAssistantSettings?.helperCharactersConfig
+      ),
+    [helperCharactersConfig, aiAssistantSettings?.helperCharactersConfig]
   );
 
   const applyLiveSearch = useCallback((query: string) => {
@@ -494,6 +511,7 @@ export const LiveCharacterProvider: React.FC<LiveCharacterProviderProps> = ({
       governorates,
       snapshot,
       helperConfig,
+      aiSettings,
       can,
       executeTask,
       navigateSection: onNavigateSection,
@@ -511,6 +529,7 @@ export const LiveCharacterProvider: React.FC<LiveCharacterProviderProps> = ({
       governorates,
       snapshot,
       helperConfig,
+      aiSettings,
       can,
       executeTask,
       onNavigateSection,

@@ -57,6 +57,7 @@ import {
 } from '../utils/arabicSpeechPlayer';
 import { formatReplyForVoiceSpeech } from '../lib/ai/lahgtnaOmniVoiceCore';
 import { resolveActiveAiPersona, type AiMatchedItem } from '../utils/kanzAiHelpers';
+import { resolveCharacterVoiceProfile } from '../utils/sectionCharacters';
 import {
   LIVE_MILESTONE_STEPS,
   base64ToPcm16Float32,
@@ -476,9 +477,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
 
   const speakFallbackArabic = useCallback(
     async (text: string) => {
-      const clean =
-        formatReplyForVoiceSpeech(text, activeDialect, 480) ||
-        text.trim().slice(0, 480);
+      const clean = text.trim().slice(0, 480);
       if (!clean || speakerMutedRef.current || cloudLiveReadyRef.current || !mountedRef.current) {
         return;
       }
@@ -488,17 +487,18 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
       updateSpeakingState(true);
 
       try {
+        const sectionKey = activeScreen || 'storefront';
+        const sectionVoice = resolveCharacterVoiceProfile(sectionKey);
         await playArabicSpeech({
           text: clean,
           personaId: activePersona.id,
-          voiceName: activePersona.voiceName,
-          dialect: activeDialect,
-          stylePrompt: activePersona.ttsStylePrompt,
-          ttsModel: activeAiSettings.ttsModel,
+          voiceName: sectionVoice.voiceName,
+          dialect: 'yemeni_balanced',
+          section: sectionKey,
+          ttsModel: 'gemini-3.8-flash-tts',
           speechRate: getStoredVoiceSpeed(),
-          pitch: activePersona.pitch ?? (activePersona.gender === 'female' ? 1.14 : 0.76),
-          gender: activePersona.gender,
-          speechEngine: activeAiSettings.speechEngine,
+          gender: sectionVoice.gender,
+          speechEngine: 'auto_hybrid',
           preferGeminiNeural: activeAiSettings.useServerGeminiTts,
           publicFallbackOnly: isGuestVisitor,
           signal: controller.signal,
@@ -533,7 +533,7 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
         }
       }
     },
-    [activeAiSettings, activeDialect, activePersona, isGuestVisitor, stopFallbackSpeech, updateSpeakingState]
+    [activeAiSettings, activePersona, activeScreen, isGuestVisitor, stopFallbackSpeech, updateSpeakingState]
   );
 
   useEffect(() => {
