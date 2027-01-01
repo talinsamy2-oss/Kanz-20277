@@ -15,9 +15,16 @@ import {
   Award,
   WifiOff,
   XCircle,
+  ArrowLeft,
+  Bell,
+  Clock,
+  Radar,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { ExpressiveMascot } from './common/ExpressiveMascot';
 import { CharacterDialogueBanner } from './common/CharacterDialogueBanner';
+import { Portal3DVisual } from './common/Portal3DVisual';
 import type {
   CommissionConfig,
   DirectTransportRequest,
@@ -25,7 +32,9 @@ import type {
   DriverWallet,
   OrderStatus,
   PlatformOrder,
+  PlatformSectionId,
   PlatformUser,
+  RealtimeNotification,
   TransportDriverBid,
   TransportScope,
   TransportVehicleType,
@@ -35,6 +44,21 @@ import type {
   SupportedCurrencyCode,
 } from '../types/platform';
 import { notifySystem } from '../utils/systemNotifications';
+import {
+  buildDriverAlertsVoiceSummary,
+  buildNearbyOrdersVoiceAlert,
+  evaluateDeliveryTimer,
+  findNearbyDirectRequestsForDriver,
+  findNearbyOrdersForDriver,
+  prioritizeDriverRoadNotifications,
+} from '../utils/driverDrivingMode';
+import { requestBrowserGeoPosition } from '../utils/geoLocationEngine';
+import {
+  enqueueNotificationVoiceAnnouncement,
+  playNotificationChime,
+  testVoiceNotificationReadout,
+} from '../utils/storeNotificationEngine';
+import { DriverDrivingModeOverlay } from './driver/DriverDrivingModeOverlay';
 import {
   DISPUTE_STATUS_LABELS,
   ESCROW_STAGE_LABELS,
@@ -155,8 +179,16 @@ interface DriverPortalViewProps {
       vehicleLabel?: string;
     }
   ) => Promise<void>;
+  onNavigateSection?: (section: PlatformSectionId) => void;
   activeCurrency?: SupportedCurrencyCode;
   onChangeCurrency?: (currency: SupportedCurrencyCode) => void;
+  notifications?: RealtimeNotification[];
+  voiceAlertsEnabled?: boolean;
+  voiceReadoutRate?: number;
+  onToggleVoiceAlerts?: () => void;
+  onMarkNotificationRead?: (notificationId: string) => Promise<void>;
+  onMarkAllNotificationsRead?: () => Promise<void>;
+  onOpenNotificationsCenter?: () => void;
 }
 
 const DOORSTEP_QR_WALLETS: { code: WalletProvider; label: string }[] = [
@@ -215,6 +247,14 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
   transportBids = [],
   onAcceptDirectTransport,
   onSubmitTransportBid,
+  onNavigateSection,
+  notifications = [],
+  voiceAlertsEnabled = false,
+  voiceReadoutRate = 1.1,
+  onToggleVoiceAlerts,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
+  onOpenNotificationsCenter,
 }) => {
   const drivers = useMemo(
     () => users.filter((u) => u.role === 'driver'),
@@ -252,6 +292,7 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
   const [driverTab, setDriverTab] = useState<
     'available' | 'direct_transport' | 'active' | 'earnings'
   >('available');
+  const [drivingModeOpen, setDrivingModeOpen] = useState(false);
   const [exportSpec, setExportSpec] = useState<PdfDocumentSpec | null>(null);
   const [pinScanTarget, setPinScanTarget] = useState<{
     orderId: string;
@@ -307,6 +348,9 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
     accuracy?: number;
     updatedAt: string;
   } | null>(null);
+  const [gpsChecking, setGpsChecking] = useState(false);
+  const [nearbyRadiusKm, setNearbyRadiusKm] = useState<number>(5);
+  const [liveClockMs, setLiveClockMs] = useState<number>(() => Date.now());
   const [gpsError, setGpsError] = useState('');
   const [manualCoordOrderId, setManualCoordOrderId] = useState<string | null>(
     null
@@ -315,6 +359,8 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
   const [manualLng, setManualLng] = useState('44.2095');
   const watchIdRef = useRef<number | null>(null);
   const lastBroadcastMsRef = useRef<number>(0);
+  const alertedNearbyIdsRef = useRef<Set<string>>(new Set());
+  const alertedSlaStageRef = useRef<Set<string>>(new Set());
 
   const activeDriver = isDriverAccount
     ? drivers.find((d) => d.id === currentUser.id) || currentUser
@@ -405,6 +451,235 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
     if (!activeDriver) return [];
     return directRequests.filter((r) => r.driverId === activeDriver.id);
   }, [directRequests, activeDriver]);
+
+  const driverOriginCoords = useMemo(
+    () => (lastDriverGps ? { lat: lastDriverGps.lat, lng: lastDriverGps.lng } : null),
+    [lastDriverGps]
+  );
+
+  const nearbyOrderMatches = useMemo(
+    () =>
+      findNearbyOrdersForDriver(
+        availablePool,
+        driverOriginCoords,
+        nearbyRadiusKm,
+        activeDriver?.governorate
+      ),
+    [availablePool, driverOriginCoords, nearbyRadiusKm, activeDriver?.governorate]
+  );
+
+  const nearbyDirectMatches = useMemo(
+    () =>
+      findNearbyDirectRequestsForDriver(
+        openDirectRequests,
+        driverOriginCoords,
+        nearbyRadiusKm,
+        activeDriver?.governorate
+      ),
+    [openDirectRequests, driverOriginCoords, nearbyRadiusKm, activeDriver?.governorate]
+  );
+
+  const nearbyOrderMatchById = useMemo(() => {
+    const map = new Map<string, (typeof nearbyOrderMatches)[number]>();
+    for (const m of nearbyOrderMatches) map.set(m.order.id, m);
+    return map;
+  }, [nearbyOrderMatches]);
+
+  // 1-second timer tick while driver has active deliveries
+  useEffect(() => {
+    if (activeTrackingDeliveries.length === 0) return;
+    setLiveClockMs(Date.now());
+    const id = window.setInterval(() => {
+      setLiveClockMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [activeTrackingDeliveries.length]);
+
+  const checkDriverLocationAndNearby = React.useCallback(
+    async (silentIfDenied = false) => {
+      setGpsChecking(true);
+      setGpsError('');
+      try {
+        const res = await requestBrowserGeoPosition({ timeoutMs: 9000 });
+        if (!res.ok) {
+          if (!silentIfDenied) {
+            setGpsError(res.message);
+          }
+          return;
+        }
+        const nowStr = new Date().toLocaleTimeString('en-GB', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+        setLastDriverGps({
+          lat: res.coords.lat,
+          lng: res.coords.lng,
+          accuracy: res.accuracy,
+          updatedAt: nowStr,
+        });
+
+        // Push fresh driver coordinates to active orders too
+        if (onUpdateOrderLocation && activeTrackingDeliveries.length > 0) {
+          void Promise.all(
+            activeTrackingDeliveries.map((ord) =>
+              onUpdateOrderLocation(ord.id, {
+                lat: res.coords.lat,
+                lng: res.coords.lng,
+                accuracy: res.accuracy,
+                source: 'gps',
+              })
+            )
+          ).catch(() => {});
+        }
+
+        const freshOrders = findNearbyOrdersForDriver(
+          availablePool,
+          res.coords,
+          nearbyRadiusKm,
+          activeDriver?.governorate
+        );
+        const freshDirect = findNearbyDirectRequestsForDriver(
+          openDirectRequests,
+          res.coords,
+          nearbyRadiusKm,
+          activeDriver?.governorate
+        );
+        const inRangeCount =
+          freshOrders.filter((m) => m.withinRadius).length +
+          freshDirect.filter((m) => m.withinRadius).length;
+
+        const alertSummary = buildNearbyOrdersVoiceAlert({
+          nearbyOrders: freshOrders,
+          nearbyDirectRequests: freshDirect,
+          radiusKm: nearbyRadiusKm,
+        });
+
+        if (inRangeCount > 0) {
+          for (const m of freshOrders.filter((o) => o.withinRadius)) {
+            alertedNearbyIdsRef.current.add(m.order.id);
+          }
+          for (const d of freshDirect.filter((r) => r.withinRadius)) {
+            alertedNearbyIdsRef.current.add(d.request.id);
+          }
+          playNotificationChime('transport');
+          notifySystem(alertSummary, 'success', 6500);
+          if (voiceAlertsEnabled || drivingModeOpen) {
+            enqueueNotificationVoiceAnnouncement(
+              { title: alertSummary, body: '', priority: 'high' },
+              { rate: voiceReadoutRate, force: true }
+            );
+          }
+        } else if (!silentIfDenied) {
+          setFeedback(alertSummary);
+        }
+      } finally {
+        setGpsChecking(false);
+      }
+    },
+    [
+      activeDriver?.governorate,
+      activeTrackingDeliveries,
+      availablePool,
+      drivingModeOpen,
+      nearbyRadiusKm,
+      onUpdateOrderLocation,
+      openDirectRequests,
+      voiceAlertsEnabled,
+      voiceReadoutRate,
+    ]
+  );
+
+  // Silent initial location check when geolocation permission is already granted and driver is online
+  useEffect(() => {
+    if (!activeDriver?.isOnline || lastDriverGps || typeof navigator === 'undefined') {
+      return;
+    }
+    const navPerms = (navigator as Navigator & {
+      permissions?: { query: (desc: { name: PermissionName }) => Promise<{ state: string }> };
+    }).permissions;
+    if (!navPerms) return;
+    void navPerms
+      .query({ name: 'geolocation' })
+      .then((perm) => {
+        if (perm.state === 'granted') {
+          void checkDriverLocationAndNearby(true);
+        }
+      })
+      .catch(() => {});
+  }, [activeDriver?.isOnline, lastDriverGps, checkDriverLocationAndNearby]);
+
+  // Real-time alert when new nearby orders enter radius of driver's live GPS
+  useEffect(() => {
+    if (!lastDriverGps) return;
+    const newlyNearbyOrders = nearbyOrderMatches.filter(
+      (m) => m.withinRadius && !alertedNearbyIdsRef.current.has(m.order.id)
+    );
+    const newlyNearbyDirect = nearbyDirectMatches.filter(
+      (m) => m.withinRadius && !alertedNearbyIdsRef.current.has(m.request.id)
+    );
+    if (newlyNearbyOrders.length === 0 && newlyNearbyDirect.length === 0) return;
+
+    for (const m of newlyNearbyOrders) alertedNearbyIdsRef.current.add(m.order.id);
+    for (const d of newlyNearbyDirect) alertedNearbyIdsRef.current.add(d.request.id);
+
+    const msg = buildNearbyOrdersVoiceAlert({
+      nearbyOrders: newlyNearbyOrders.length > 0 ? newlyNearbyOrders : nearbyOrderMatches,
+      nearbyDirectRequests: newlyNearbyDirect.length > 0 ? newlyNearbyDirect : nearbyDirectMatches,
+      radiusKm: nearbyRadiusKm,
+    });
+    playNotificationChime('transport');
+    notifySystem(msg, 'info', 6500);
+    if (voiceAlertsEnabled || drivingModeOpen) {
+      enqueueNotificationVoiceAnnouncement(
+        { title: msg, body: '', priority: 'high' },
+        { rate: voiceReadoutRate, force: true }
+      );
+    }
+  }, [
+    lastDriverGps,
+    nearbyOrderMatches,
+    nearbyDirectMatches,
+    nearbyRadiusKm,
+    voiceAlertsEnabled,
+    drivingModeOpen,
+    voiceReadoutRate,
+  ]);
+
+  // Automatic speed-up urgency alert when current order enters hurry or overdue threshold
+  useEffect(() => {
+    if (activeTrackingDeliveries.length === 0) return;
+    for (const trip of activeTrackingDeliveries) {
+      const evalRes = evaluateDeliveryTimer(trip, liveClockMs);
+      if (evalRes.urgencyLevel === 'on_track') continue;
+      const key = `${trip.id}:${evalRes.urgencyLevel}`;
+      if (alertedSlaStageRef.current.has(key)) continue;
+      alertedSlaStageRef.current.add(key);
+
+      playNotificationChime(evalRes.urgencyLevel === 'overdue' ? 'urgent' : 'transport');
+      notifySystem(
+        evalRes.speedAlertHeadlineAr,
+        evalRes.urgencyLevel === 'overdue' ? 'error' : 'warning',
+        7500
+      );
+      if (voiceAlertsEnabled || drivingModeOpen) {
+        enqueueNotificationVoiceAnnouncement(
+          {
+            title: evalRes.speedAlertVoiceAr,
+            body: '',
+            priority: evalRes.urgencyLevel === 'overdue' ? 'urgent' : 'high',
+          },
+          { rate: voiceReadoutRate, force: true }
+        );
+      }
+    }
+  }, [
+    activeTrackingDeliveries,
+    liveClockMs,
+    voiceAlertsEnabled,
+    drivingModeOpen,
+    voiceReadoutRate,
+  ]);
 
   const stopGpsBroadcast = React.useCallback(() => {
     if (
@@ -980,96 +1255,381 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
   return (
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-8 space-y-6">
       <CharacterDialogueBanner section="driver" />
-      {/* Driver Header & Duty Control — Kanz signature */}
-      <div className="bg-[#121619] text-white rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5 border border-white/10 shadow-[0_12px_32px_rgba(18,22,25,0.2)]">
-        <div className="flex items-center gap-4 min-w-0">
-          <div className="space-y-2 min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#D4A459]/15 text-[#F0D78C] border border-[#D4A459]/30">
-                بوابة الكابتن
-              </span>
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-200 border border-emerald-400/25">
-                عمولة {config.driverDeliveryCommissionPercent}%
-              </span>
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/10 text-slate-200 border border-white/15">
-                تتبع حي
-              </span>
+      {/* Driver Header & Duty Control — Animated 3D Split Hero */}
+      <div className="bg-[#121619] text-white rounded-2xl p-5 sm:p-6 border border-white/10 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+        <div className="lg:col-span-7 space-y-4 min-w-0">
+          <div className="space-y-2">
+            <div className="text-xs font-semibold text-[#F0D78C]">
+              بوابة الكابتن والتوصيل · عمولة المنصة{' '}
+              <span className="font-mono-num">{config.driverDeliveryCommissionPercent}%</span>{' '}
+              · تتبع GPS حي
             </div>
             <h1 className="text-xl sm:text-2xl font-bold font-display">
-              شاشة قبول الطلبات وتحويل العمولات
+              لوحة قبول طلبات التوصيل والنقل المباشر
             </h1>
             <p className="text-xs sm:text-sm text-[#CBD5E1] leading-relaxed">
-              حول مستحقات التطبيق لحساب ضمان جيب/ون كاش رقم{' '}
-              <span className="font-mono-num text-white">
+              اقبل طلبات المتاجر أو رحلات النقل المباشر من مكان واحد، وورّد المستحقات لحساب ضمان جيب/ون كاش رقم{' '}
+              <span className="font-mono-num text-white font-semibold">
                 {config.platformJaibAccount || '770338281'}
               </span>
             </p>
           </div>
-        </div>
 
-        {activeDriver && (
-          <div className="flex flex-wrap items-center gap-4 bg-white/5 border border-white/10 p-4 rounded-xl">
-            <div>
-              {!isDriverAccount ? (
-                <>
-                  <label htmlFor="driver-switcher" className="sr-only">
-                    اختيار حساب الكابتن
-                  </label>
-                  <select
-                    id="driver-switcher"
-                    value={activeDriver.id}
-                    onChange={(e) => setSelectedDriverId(e.target.value)}
-                    className="px-3 py-2 min-h-[44px] text-sm bg-[#1B2126] text-white border border-white/15 rounded-lg"
-                  >
-                    {drivers.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name} ({d.governorate})
-                      </option>
-                    ))}
-                  </select>
-                </>
-              ) : (
-                <div className="text-sm font-bold text-white">
-                  {activeDriver.name} ({activeDriver.governorate})
+          {activeDriver && (
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-white/[0.06] border border-white/10 p-3.5 rounded-xl">
+              <div className="min-w-0">
+                {!isDriverAccount ? (
+                  <>
+                    <label htmlFor="driver-switcher" className="sr-only">
+                      اختيار حساب الكابتن
+                    </label>
+                    <select
+                      id="driver-switcher"
+                      value={activeDriver.id}
+                      onChange={(e) => setSelectedDriverId(e.target.value)}
+                      className="px-3 py-2 min-h-[42px] text-sm bg-[#1B2126] text-white border border-white/15 rounded-lg"
+                    >
+                      {drivers.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name} ({d.governorate})
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                ) : (
+                  <div className="text-sm font-bold text-white">
+                    {activeDriver.name} ({activeDriver.governorate})
+                  </div>
+                )}
+                <div className="text-xs text-[#94A3B8] mt-1 font-mono-num tabular-nums">
+                  رصيد المحفظة: <strong className="text-white">{formatYER(activeDriver.walletBalance)}</strong> ·{' '}
+                  {activeDriver.vehicleType || 'مركبة توصيل'}
                 </div>
-              )}
-              <div className="text-xs text-[#94A3B8] mt-1 font-mono-num">
-                رصيد المحفظة: {formatYER(activeDriver.walletBalance)} ·{' '}
-                {activeDriver.vehicleType || 'مركبة توصيل'}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onToggleOnline(activeDriver.id, !activeDriver.isOnline)
+                  }
+                  className={`px-4 py-2 min-h-[42px] text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeDriver.isOnline
+                      ? 'bg-[#0E7C5B] text-white hover:bg-[#0B6449]'
+                      : 'bg-white/10 text-[#CBD5E1] hover:bg-white/20'
+                  }`}
+                >
+                  {activeDriver.isOnline
+                    ? 'متاح لاستقبال الطلبات ✓'
+                    : 'غير متصل (تفعيل العمل)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVehicleInput(activeDriver.vehicleType || '');
+                    setWalletNumInput(activeDriver.walletNumber || '');
+                    setDriverTab('earnings');
+                  }}
+                  aria-label="تعديل بيانات السائق والسحب"
+                  className="min-w-[42px] min-h-[42px] flex items-center justify-center bg-white/10 rounded-lg hover:bg-white/20 cursor-pointer"
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="launch-driving-mode-btn"
+                  onClick={() => setDrivingModeOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] rounded-lg bg-[#D4A459] text-[#121619] hover:bg-[#E2B870] text-xs font-bold whitespace-nowrap cursor-pointer"
+                >
+                  <Navigation className="w-3.5 h-3.5" />
+                  <span>وضع القيادة الآمن</span>
+                </button>
+                {onToggleVoiceAlerts && (
+                  <button
+                    type="button"
+                    onClick={onToggleVoiceAlerts}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[42px] rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer ${
+                      voiceAlertsEnabled
+                        ? 'bg-indigo-600 text-white hover:bg-indigo-500'
+                        : 'bg-white/10 text-[#CBD5E1] hover:bg-white/20'
+                    }`}
+                  >
+                    {voiceAlertsEnabled ? (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    )}
+                    <span>{voiceAlertsEnabled ? 'الصوت: مفعّل' : 'تفعيل الصوت'}</span>
+                  </button>
+                )}
+                {onNavigateSection && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateSection('transport')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[42px] rounded-lg bg-[#D4A459]/15 border border-[#D4A459]/35 text-[#F0D78C] hover:bg-[#D4A459]/25 text-xs font-bold whitespace-nowrap cursor-pointer"
+                  >
+                    <span>بوابة النقل المباشر</span>
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
+          )}
+        </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  onToggleOnline(activeDriver.id, !activeDriver.isOnline)
-                }
-                className={`px-4 py-2 min-h-[44px] text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeDriver.isOnline
-                    ? 'bg-[#0E7C5B] text-white'
-                    : 'bg-white/10 text-[#CBD5E1] hover:bg-white/20'
-                }`}
-              >
-                {activeDriver.isOnline
-                  ? 'متاح لاستقبال الطلبات ✓'
-                  : 'غير متصل (تفعيل العمل)'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setVehicleInput(activeDriver.vehicleType || '');
-                  setWalletNumInput(activeDriver.walletNumber || '');
-                  setDriverTab('earnings');
-                }}
-                aria-label="تعديل بيانات السائق والسحب"
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-white/10 rounded-lg hover:bg-white/20 cursor-pointer"
-              >
-                <Settings className="w-4 h-4" />
-              </button>
+        <div className="lg:col-span-5">
+          <Portal3DVisual
+            asset="driverHero"
+            alt="مركبة الكابتن ثلاثية الأبعاد مع مسار التتبع"
+            aspectClassName="aspect-[16/9]"
+            darkSurface
+            eager
+            floatVariant="primary"
+            showFloorGlow
+          />
+        </div>
+      </div>
+
+      {/* Quick Driving Mode, GPS Proximity Radar & Delivery Timer Strip */}
+      {(() => {
+        const unreadRoadAlerts = prioritizeDriverRoadNotifications(notifications, {
+          onlyUnread: true,
+          limit: 2,
+        });
+        const totalUnread = notifications.filter((n) => !n.read).length;
+        const nextTrip = activeTrackingDeliveries[0];
+        const nextTripTimer = nextTrip
+          ? evaluateDeliveryTimer(nextTrip, liveClockMs)
+          : null;
+        const nearbyInRadiusCount =
+          nearbyOrderMatches.filter((m) => m.withinRadius).length +
+          nearbyDirectMatches.filter((m) => m.withinRadius).length;
+        return (
+          <div
+            data-testid="driver-road-alerts-strip"
+            className="bg-white border border-[#E2DFD7] rounded-2xl p-4 space-y-3"
+          >
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-[#0E7C5B]/10 border border-[#0E7C5B]/25 flex items-center justify-center shrink-0">
+                  <Bell className="w-5 h-5 text-[#0E7C5B]" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-[#121619]">
+                      متابعة التنبيهات والطلبات القريبة وتوقيت التوصيل
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold font-mono-num">
+                      {totalUnread} غير مقروء
+                    </span>
+                    <span
+                      data-testid="driver-nearby-count-badge"
+                      className="px-2 py-0.5 rounded bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-[11px] font-bold font-mono-num"
+                    >
+                      {nearbyInRadiusCount} طلب قريب ({nearbyRadiusKm} كم)
+                    </span>
+                    {nextTripTimer && (
+                      <span
+                        data-testid="driver-strip-timer-badge"
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold font-mono-num ${
+                          nextTripTimer.urgencyLevel === 'overdue'
+                            ? 'bg-red-100 border border-red-300 text-red-900 animate-pulse'
+                            : nextTripTimer.urgencyLevel === 'hurry'
+                              ? 'bg-amber-100 border border-amber-300 text-amber-900'
+                              : 'bg-emerald-100 border border-emerald-300 text-emerald-900'
+                        }`}
+                      >
+                        <Clock className="w-3 h-3" />
+                        <span>
+                          {nextTripTimer.elapsedClock} · {nextTripTimer.badgeLabelAr}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                  {nextTripTimer && nextTripTimer.urgencyLevel !== 'on_track' ? (
+                    <p className="text-xs font-semibold text-red-700">
+                      تنبيه سرعة التوصيل ({nextTrip.trackingCode}): {nextTripTimer.speedAlertHeadlineAr}
+                    </p>
+                  ) : unreadRoadAlerts.length > 0 ? (
+                    <p className="text-xs text-[#4B5563] truncate">
+                      أحدث تنبيه: <strong className="text-[#121619]">{unreadRoadAlerts[0].title}</strong>
+                      {unreadRoadAlerts[0].body ? ` — ${unreadRoadAlerts[0].body}` : ''}
+                    </p>
+                  ) : nextTrip ? (
+                    <p className="text-xs text-[#4B5563] truncate">
+                      الرحلة الجارية ({nextTrip.trackingCode}): {nextTrip.storeName} ← {nextTrip.dropoffDistrict}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-[#4B5563]">
+                      {lastDriverGps
+                        ? `تم تحديد موقعك (${lastDriverGps.lat.toFixed(4)}, ${lastDriverGps.lng.toFixed(4)}) وترتيب الطلبات الأقرب لك.`
+                        : 'افحص موقعك الحالي لفرز الطلبات القريبة وتنبيهك صوتياً فور توفرها.'}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <select
+                  value={nearbyRadiusKm}
+                  onChange={(e) => setNearbyRadiusKm(Number(e.target.value))}
+                  aria-label="نطاق الطلبات القريبة"
+                  className="min-h-[42px] px-2.5 py-2 bg-[#F7F6F2] border border-[#D1CEC5] text-[#121619] text-xs font-bold rounded-xl cursor-pointer"
+                >
+                  <option value={3}>3 كم</option>
+                  <option value={5}>5 كم</option>
+                  <option value={10}>10 كم</option>
+                  <option value={20}>20 كم</option>
+                </select>
+
+                <button
+                  type="button"
+                  data-testid="check-driver-location-btn"
+                  disabled={gpsChecking}
+                  onClick={() => void checkDriverLocationAndNearby(false)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] bg-[#0E7C5B] hover:bg-[#0B6449] disabled:opacity-50 text-white text-xs font-bold rounded-xl cursor-pointer"
+                >
+                  <Radar className={`w-4 h-4 ${gpsChecking ? 'animate-spin' : ''}`} />
+                  <span>{gpsChecking ? 'جاري الفحص...' : 'فحص موقعي والقريب'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    void testVoiceNotificationReadout({
+                      role: 'driver',
+                      rate: voiceReadoutRate,
+                      message: buildDriverAlertsVoiceSummary(notifications),
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] bg-[#F7F6F2] hover:bg-[#ECEAE3] border border-[#D1CEC5] text-[#121619] text-xs font-bold rounded-xl cursor-pointer"
+                >
+                  <Volume2 className="w-4 h-4 text-[#0E7C5B]" />
+                  <span>قراءة التنبيهات صوتياً</span>
+                </button>
+
+                {onOpenNotificationsCenter && (
+                  <button
+                    type="button"
+                    onClick={onOpenNotificationsCenter}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] bg-white hover:bg-[#F7F6F2] border border-[#D1CEC5] text-[#121619] text-xs font-semibold rounded-xl cursor-pointer"
+                  >
+                    <Bell className="w-3.5 h-3.5 text-[#B4741E]" />
+                    <span>كل الإشعارات</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setDrivingModeOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] bg-[#121619] hover:bg-[#272D33] text-white text-xs font-bold rounded-xl cursor-pointer"
+                >
+                  <Navigation className="w-4 h-4 text-[#D4A459]" />
+                  <span>دخول وضع القيادة</span>
+                </button>
+              </div>
             </div>
           </div>
-        )}
+        );
+      })()}
+
+      {/* 3D Quick Mode Switcher — simplifies switching between Delivery, Direct Transport, and Active Trips */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <button
+          type="button"
+          onClick={() => setDriverTab('available')}
+          className={`text-right rounded-2xl border p-3.5 flex items-center gap-3.5 transition-colors cursor-pointer ${
+            driverTab === 'available'
+              ? 'bg-[#ECFDF5] border-[#0E7C5B]'
+              : 'bg-white border-[#E2DFD7] hover:border-[#0E7C5B]/60'
+          }`}
+        >
+          <div className="w-24 shrink-0">
+            <Portal3DVisual
+              asset="deliveryBox"
+              alt="توصيل طلبات المتاجر والطرود"
+              aspectClassName="aspect-[4/3]"
+              floatVariant="primary"
+              interactiveTilt={false}
+              showFloorGlow={false}
+            />
+          </div>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="text-xs font-bold text-[#0E7C5B]">
+              توصيل المتاجر والطرود
+            </div>
+            <div className="text-xl font-bold font-mono-num tabular-nums text-[#121619]">
+              {availablePool.length}
+            </div>
+            <div className="text-[11px] text-[#4B5563]">
+              طلبات متاحة للقبول الفوري
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setDriverTab('direct_transport')}
+          className={`text-right rounded-2xl border p-3.5 flex items-center gap-3.5 transition-colors cursor-pointer ${
+            driverTab === 'direct_transport'
+              ? 'bg-[#FDF8EE] border-[#D4A459]'
+              : 'bg-white border-[#E2DFD7] hover:border-[#D4A459]'
+          }`}
+        >
+          <div className="w-24 shrink-0">
+            <Portal3DVisual
+              asset="transportPassenger"
+              alt="رحلات النقل المباشر والركاب"
+              aspectClassName="aspect-[4/3]"
+              floatVariant="alt"
+              interactiveTilt={false}
+              showFloorGlow={false}
+            />
+          </div>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="text-xs font-bold text-[#9A6F22]">
+              النقل المباشر والشحن
+            </div>
+            <div className="text-xl font-bold font-mono-num tabular-nums text-[#121619]">
+              {openDirectRequests.length}
+            </div>
+            <div className="text-[11px] text-[#4B5563]">
+              ركاب وبضائع (فوري / مزايدة)
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setDriverTab('active')}
+          className={`text-right rounded-2xl border p-3.5 flex items-center gap-3.5 transition-colors cursor-pointer ${
+            driverTab === 'active'
+              ? 'bg-[#ECFDF5] border-[#0E7C5B]'
+              : 'bg-white border-[#E2DFD7] hover:border-[#0E7C5B]/60'
+          }`}
+        >
+          <div className="w-24 shrink-0">
+            <Portal3DVisual
+              asset="expressMoto"
+              alt="الرحلات الجارية وسجل التسليم"
+              aspectClassName="aspect-[4/3]"
+              floatVariant="primary"
+              interactiveTilt={false}
+              showFloorGlow={false}
+            />
+          </div>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="text-xs font-bold text-[#0E7C5B]">
+              رحلاتي الجارية الآن
+            </div>
+            <div className="text-xl font-bold font-mono-num tabular-nums text-[#121619]">
+              {myDeliveries.filter((o) => o.status !== 'delivered').length}
+            </div>
+            <div className="text-[11px] text-[#4B5563] font-mono-num">
+              مكتمل: {myDeliveries.filter((o) => o.status === 'delivered').length}
+            </div>
+          </div>
+        </button>
       </div>
 
       {/* Dedicated Driver KPI Strip */}
@@ -1663,10 +2223,17 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {availablePool.map((order) => (
+            {(nearbyOrderMatches.length > 0
+              ? nearbyOrderMatches.map((m) => m.order)
+              : availablePool
+            ).map((order) => {
+              const prox = nearbyOrderMatchById.get(order.id);
+              return (
               <article
                 key={order.id}
-                className="bg-white border border-[#E2DFD7] rounded-xl p-5 flex flex-col justify-between space-y-4"
+                className={`bg-white border rounded-xl p-5 flex flex-col justify-between space-y-4 ${
+                  prox?.withinRadius ? 'border-[#0E7C5B] ring-1 ring-[#0E7C5B]/20' : 'border-[#E2DFD7]'
+                }`}
               >
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between text-xs text-[#4B5563]">
@@ -1677,6 +2244,18 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {prox && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold font-mono-num rounded border ${
+                          prox.withinRadius
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                            : 'bg-[#F7F6F2] border-[#D1CEC5] text-[#4B5563]'
+                        }`}
+                      >
+                        <Radar className="w-3 h-3" />
+                        <span>{prox.withinRadius ? `قريب منك · ${prox.distanceLabelAr}` : prox.distanceLabelAr}</span>
+                      </span>
+                    )}
                     {order.paymentMethod === 'cod' ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#F7F6F2] border border-[#D1CEC5] text-[#4B5563] text-[11px] font-semibold rounded">
                         تحصيل نقدي عند التسليم
@@ -1741,7 +2320,8 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
                   {busyId === order.id ? 'جاري التثبيت...' : 'قبول الطلب والانطلاق'}
                 </button>
               </article>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
@@ -2150,23 +2730,64 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
           );
           const trip = partitioned.primaryTrip;
           if (!trip) return null;
+          const tripTimer = evaluateDeliveryTimer(trip, liveClockMs);
           return (
             <div
               data-testid="driver-active-trip-focus"
               className="bg-[#121619] text-white rounded-2xl p-4 sm:p-5 space-y-3 border border-[#0E7C5B]/50"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="px-2.5 py-1 bg-[#0E7C5B] text-white text-[11px] font-bold rounded-md">
                     وضع الرحلة النشطة
                   </span>
                   <span className="text-xs font-mono-num text-[#D4A459] font-bold">
                     {trip.trackingCode} · {ORDER_STATUS_LABELS[trip.status]}
                   </span>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold font-mono-num ${
+                      tripTimer.urgencyLevel === 'overdue'
+                        ? 'bg-red-600 text-white animate-pulse'
+                        : tripTimer.urgencyLevel === 'hurry'
+                          ? 'bg-amber-500 text-[#121619]'
+                          : 'bg-white/10 text-emerald-300'
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>{tripTimer.elapsedClock} · {tripTimer.badgeLabelAr}</span>
+                  </span>
                 </div>
                 <span className="text-xs text-[#CBD5E1] font-mono-num">
                   أجرك الصافي: {formatYER(trip.financials.driverNetEarnings)}
                 </span>
+              </div>
+              <div
+                className={`text-xs px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
+                  tripTimer.urgencyLevel === 'overdue'
+                    ? 'bg-red-950/60 border-red-400/50 text-red-200'
+                    : tripTimer.urgencyLevel === 'hurry'
+                      ? 'bg-amber-950/60 border-amber-400/50 text-amber-200'
+                      : 'bg-white/5 border-white/10 text-[#CBD5E1]'
+                }`}
+              >
+                <span className="font-semibold">
+                  المنقضي: <strong className="font-mono-num">{tripTimer.elapsedClock}</strong> · المتبقي:{' '}
+                  <strong className="font-mono-num">{tripTimer.remainingClock}</strong> — {tripTimer.speedAlertHeadlineAr}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void testVoiceNotificationReadout({
+                      role: 'driver',
+                      rate: voiceReadoutRate,
+                      message: tripTimer.speedAlertVoiceAr,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white rounded-lg font-bold cursor-pointer"
+                >
+                  <Volume2 className="w-3.5 h-3.5 text-[#F0D78C]" />
+                  <span>تنبيه صوتي</span>
+                </button>
               </div>
               <div className="text-sm sm:text-base font-bold">
                 {trip.storeName} ← {trip.customerName} (
@@ -2778,6 +3399,50 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
         )}
       </section>
       )}
+
+      <DriverDrivingModeOverlay
+        isOpen={drivingModeOpen}
+        onClose={() => setDrivingModeOpen(false)}
+        activeDriver={activeDriver}
+        activeDeliveries={activeTrackingDeliveries}
+        availablePool={availablePool}
+        openDirectRequests={openDirectRequests}
+        notifications={notifications}
+        voiceAlertsEnabled={voiceAlertsEnabled}
+        voiceReadoutRate={voiceReadoutRate}
+        gpsBroadcasting={gpsBroadcasting}
+        lastDriverGps={lastDriverGps}
+        gpsError={gpsError}
+        busyId={busyId}
+        pickupPinByOrder={pickupPinByOrder}
+        pinByOrder={pinByOrder}
+        onChangePickupPin={(orderId, value) =>
+          setPickupPinByOrder((prev) => ({ ...prev, [orderId]: value }))
+        }
+        onChangeDeliveryPin={(orderId, value) =>
+          setPinByOrder((prev) => ({ ...prev, [orderId]: value }))
+        }
+        onScanPinQr={(target) => setPinScanTarget(target)}
+        onConfirmPickup={handleConfirmPickupWithPin}
+        onProgressOrder={handleProgress}
+        onAcceptOrder={handleAccept}
+        onAcceptDirectTransport={onAcceptDirectTransport ? handleAcceptDirect : undefined}
+        onToggleOnline={onToggleOnline}
+        onToggleGpsBroadcast={toggleLiveGpsBroadcast}
+        onSingleGpsPush={handleSingleGpsPush}
+        onInspectTracking={onInspectTracking}
+        onToggleVoiceAlerts={onToggleVoiceAlerts}
+        onMarkNotificationRead={onMarkNotificationRead}
+        onMarkAllNotificationsRead={onMarkAllNotificationsRead}
+        onOpenNotificationsCenter={onOpenNotificationsCenter}
+        nearbyOrderMatches={nearbyOrderMatches}
+        nearbyDirectMatches={nearbyDirectMatches}
+        nearbyRadiusKm={nearbyRadiusKm}
+        onChangeNearbyRadius={setNearbyRadiusKm}
+        gpsChecking={gpsChecking}
+        onCheckDriverLocation={() => checkDriverLocationAndNearby(false)}
+        liveClockMs={liveClockMs}
+      />
 
       <BarcodeCameraModal
         isOpen={Boolean(pinScanTarget)}

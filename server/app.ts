@@ -376,6 +376,8 @@ import { getWebPushPublicKey, sendWebPushNotification } from './pushNotification
 import {
   buildNotificationDeepLinkUrl,
   createDefaultNotificationPreferences,
+  mapLegacyNotificationEventType,
+  migrateNotificationPreferences,
   sanitizeNotificationPreferences,
   shouldNotifyUser,
   toggleFollowedTarget,
@@ -474,6 +476,7 @@ export interface DispatchNotificationInput {
   eventType: NotificationEventType;
   title: string;
   body: string;
+  priority?: RealtimeNotification['priority'];
   kind?: RealtimeNotification['kind'];
   entityType?: RealtimeNotification['entityType'];
   entityId?: string;
@@ -634,14 +637,58 @@ function healLegacyAssetUrl(
   return '/src/assets/images/hero_yemen_commerce_1794956798825.jpg';
 }
 
+const LEGACY_CATEGORY_NAMES: Record<string, string[]> = {
+  'cat-honey-food': ['عسل وتموينات غذائية'],
+  'cat-crafts': ['حرف وصناعات تقليدية'],
+  'cat-electronics': ['إلكترونيات وطاقة شمسية'],
+  'cat-computers': ['كمبيوترات'],
+  'cat-accessories': ['إكسسوارات'],
+  'cat-mobile': ['موبايل'],
+  'cat-home-kitchen': ['بيت ومطبخ'],
+  'cat-kids': ['أطفال'],
+  'cat-gaming': ['ألعاب كمبيوتر'],
+  'cat-headphones': ['سماعات'],
+  'cat-cars': ['سيارات'],
+  'cat-sports': ['رياضة'],
+  'cat-clothing': ['ملابس'],
+  'cat-library': ['مكتبة'],
+};
+
 function migrateAndSanitizeDb(parsed: PlatformDatabase): PlatformDatabase {
+  const seedById = new Map(INITIAL_CATEGORIES.map((c) => [c.id, c]));
   if (!Array.isArray(parsed.categories) || parsed.categories.length === 0) {
     parsed.categories = structuredClone(INITIAL_CATEGORIES);
   } else {
+    const existingIds = new Set<string>();
     parsed.categories = parsed.categories.map((cat) => {
+      existingIds.add(cat.id);
       const healed = healLegacyAssetUrl(cat.imageUrl, cat.name);
+      const seedCat = seedById.get(cat.id);
+      const legacyNames = LEGACY_CATEGORY_NAMES[cat.id];
+      const isUntouchedLegacy =
+        Boolean(seedCat) &&
+        Boolean(legacyNames) &&
+        legacyNames.includes(cat.name.trim());
+      if (isUntouchedLegacy && seedCat) {
+        return {
+          ...cat,
+          name: seedCat.name,
+          description: seedCat.description,
+          sortOrder: seedCat.sortOrder,
+          imageUrl: seedCat.imageUrl || healed,
+        };
+      }
+      if (seedCat && !healed && seedCat.imageUrl) {
+        return { ...cat, imageUrl: seedCat.imageUrl };
+      }
       return healed !== cat.imageUrl ? { ...cat, imageUrl: healed } : cat;
     });
+    for (const seedCat of INITIAL_CATEGORIES) {
+      if (!existingIds.has(seedCat.id)) {
+        parsed.categories.push(structuredClone(seedCat));
+        existingIds.add(seedCat.id);
+      }
+    }
   }
   if (!Array.isArray(parsed.barcodeCatalog) || parsed.barcodeCatalog.length === 0) {
     parsed.barcodeCatalog = structuredClone(INITIAL_BARCODE_CATALOG);
@@ -1435,11 +1482,35 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     }
     const existing = db.notificationPreferences[user.id];
     if (existing) {
-      return existing;
+      const { prefs, migrated } = migrateNotificationPreferences(existing);
+      if (migrated) {
+        db.notificationPreferences[user.id] = prefs;
+      }
+      return prefs;
     }
     const created = createDefaultNotificationPreferences(user.id, user.role);
     db.notificationPreferences[user.id] = created;
     return created;
+  }
+
+  function resolveNotificationPriority(input: DispatchNotificationInput): NonNullable<RealtimeNotification['priority']> {
+    if (input.priority) return input.priority;
+    if (
+      input.kind === 'healthcare:call' ||
+      input.kind === 'healthcare_call' ||
+      input.kind === 'dispute:updated'
+    ) {
+      return 'urgent';
+    }
+    if (
+      input.kind === 'order:created' ||
+      input.kind === 'transport:dispatched' ||
+      input.kind === 'transport:created' ||
+      input.kind === 'healthcare:appointment'
+    ) {
+      return 'high';
+    }
+    return 'normal';
   }
 
   function dispatchPlatformNotification(input: DispatchNotificationInput): RealtimeNotification[] {
@@ -1447,6 +1518,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       db.notifications = [];
     }
     const now = new Date().toISOString();
+    const resolvedPriority = resolveNotificationPriority(input);
     const targetUrl =
       input.url ||
       buildNotificationDeepLinkUrl({
@@ -1480,6 +1552,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         userId: user.id,
         section: input.section,
         eventType: input.eventType,
+        priority: resolvedPriority,
         kind: input.kind || 'system:alert',
         type: input.kind || input.eventType,
         title: input.title,
@@ -2038,23 +2111,39 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       try {
         const rawBuf = Buffer.from(serialized, 'utf-8');
         if (supportsBr) {
-          const compressed = zlib.brotliCompressSync(rawBuf, {
-            params: {
-              [zlib.constants.BROTLI_PARAM_QUALITY]: 4,
+          zlib.brotliCompress(
+            rawBuf,
+            {
+              params: {
+                [zlib.constants.BROTLI_PARAM_QUALITY]: 3,
+              },
             },
-          });
-          res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.setHeader('Content-Encoding', 'br');
-          res.setHeader('Vary', 'Accept-Encoding');
-          return res.send(compressed);
+            (err, compressed) => {
+              if (res.headersSent) return;
+              if (err || !compressed || compressed.length >= rawBuf.length) {
+                origJson(body);
+                return;
+              }
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.setHeader('Content-Encoding', 'br');
+              res.setHeader('Vary', 'Accept-Encoding');
+              res.send(compressed);
+            }
+          );
+          return res;
         }
-        const compressed = zlib.gzipSync(rawBuf, {
-          level: 6,
+        zlib.gzip(rawBuf, { level: 4 }, (err, compressed) => {
+          if (res.headersSent) return;
+          if (err || !compressed || compressed.length >= rawBuf.length) {
+            origJson(body);
+            return;
+          }
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Content-Encoding', 'gzip');
+          res.setHeader('Vary', 'Accept-Encoding');
+          res.send(compressed);
         });
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.setHeader('Content-Encoding', 'gzip');
-        res.setHeader('Vary', 'Accept-Encoding');
-        return res.send(compressed);
+        return res;
       } catch {
         return origJson(body);
       }
@@ -2079,7 +2168,10 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
   // (bypass Vite dev module requests like ?import / ?url / ?raw / ?inline so vite.middlewares handles them)
   const staticAssetsImagesDir = path.resolve(process.cwd(), 'src', 'assets', 'images');
   if (fs.existsSync(staticAssetsImagesDir)) {
-    const staticAssetsMiddleware = express.static(staticAssetsImagesDir, { maxAge: '7d' });
+    const staticAssetsMiddleware = express.static(staticAssetsImagesDir, {
+      maxAge: '30d',
+      immutable: true,
+    });
     app.use('/src/assets/images', (req, res, next) => {
       if (
         process.env.NODE_ENV !== 'production' &&
@@ -7764,6 +7856,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
       dispatchPlatformNotification({
         section: 'merchant',
         eventType: 'order_status',
+        priority: 'high',
         kind: 'order:created',
         title: isStorePickup
           ? `طلب استلام مباشر من المتجر ${trackingCode}`
@@ -7778,6 +7871,22 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
         actorUserId: actor.id,
         targetUserIds: [store.ownerId],
         targetRoles: ['admin', 'staff'],
+      });
+      dispatchPlatformNotification({
+        section: 'tracking',
+        eventType: 'order_status',
+        priority: 'normal',
+        kind: 'order:created',
+        title: `تم تسجيل طلبك ${trackingCode}`,
+        body: isStorePickup
+          ? `وصل طلب الاستلام المباشر إلى متجر ${store.name} وسيتم تأكيده وتجهيزه قريباً.`
+          : `وصل طلبك إلى متجر ${store.name} بقيمة ${financials.totalCustomerPayable.toLocaleString()} ر.ي، وسنوافيك بكل تحديث فوراً.`,
+        entityType: 'order',
+        entityId: newOrder.id,
+        storeId: store.id,
+        orderId: newOrder.id,
+        targetUserIds: [newOrder.customerId],
+        allowSelf: true,
       });
       saveDb();
 
@@ -8327,6 +8436,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
           dispatchPlatformNotification({
             section: 'driver',
             eventType: 'transport_activity',
+            priority: 'high',
             kind: 'transport:dispatched',
             title: `طلب توصيل جاهز للاستلام (${order.trackingCode})`,
             body: nearestDriver
@@ -14130,13 +14240,27 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     },
     appendAudit,
     dispatchNotification: (n) => {
+      const rawType = String(n.type || '').trim().toLowerCase();
+      const targetSection = n.section === 'doctor' ? 'doctor' : 'healthcare';
+      const isCall = rawType === 'healthcare_call';
+      const isPayment = rawType === 'healthcare_payment';
+      const isMessage = rawType === 'healthcare_message';
       dispatchPlatformNotification({
-        section: 'storefront',
-        eventType: n.type as any,
-        kind: 'system:alert',
+        section: targetSection,
+        eventType: mapLegacyNotificationEventType(n.type),
+        priority: isCall ? 'urgent' : isPayment ? 'high' : 'high',
+        kind: isCall
+          ? 'healthcare_call'
+          : isPayment
+            ? 'healthcare:payment'
+            : isMessage
+              ? 'chat:message'
+              : 'healthcare:appointment',
+        entityType: 'appointment',
         title: n.title,
         body: n.body,
         targetUserIds: [n.userId],
+        url: `/?section=${targetSection}`,
       });
     },
   });
@@ -14157,12 +14281,15 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     appendAudit,
     dispatchNotification: (n) => {
       dispatchPlatformNotification({
-        section: 'storefront',
-        eventType: 'system_alert',
-        kind: 'system:alert',
+        section: 'healthcare',
+        eventType: 'healthcare_activity',
+        priority: 'high',
+        kind: 'healthcare:appointment',
+        entityType: 'facility',
         title: n.title,
         body: n.body,
         targetUserIds: [n.userId],
+        url: '/?section=healthcare',
       });
     },
   });
@@ -14239,7 +14366,7 @@ export function createPlatformApp(options: CreatePlatformAppOptions = {}) {
     dispatchNotification: (n) => {
       dispatchPlatformNotification({
         section: 'storefront',
-        eventType: n.type as any,
+        eventType: mapLegacyNotificationEventType(n.type),
         kind: 'system:alert',
         title: n.title,
         body: n.body,

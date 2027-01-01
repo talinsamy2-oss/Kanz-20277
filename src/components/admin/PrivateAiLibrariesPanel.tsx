@@ -474,7 +474,7 @@ export const PrivateAiLibrariesPanel: React.FC = () => {
       await playArabicSpeech({
         text: res.naturalTtsText,
         dialect: pronTestDialect,
-        speechEngine: 'auto_hybrid',
+        speechEngine: 'gemini_preferred',
       });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'تعذر اختبار النطق.');
@@ -1063,7 +1063,25 @@ export const PrivateAiLibrariesPanel: React.FC = () => {
                 الحجم: <strong className="font-mono-num">{Math.round((voiceBankStats.totalBytes || 0) / 1024)} ك.ب</strong>
               </p>
               <p className="text-[10px] text-[#6B7280]">
-                عند غياب Azure يعمل Piper المحلي؛ الأصوات اليمنية الرسمية تتطلب إعداد Azure ar-YE.
+                عند غياب Azure يعمل Piper المحلي؛ الأصوات اليمنية الرسمية تتطلب إعداد Azure ar-YE (
+                <a
+                  href="https://azure.microsoft.com/en-us/free/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#0078D4] font-bold hover:underline"
+                >
+                  تسجيل مجاني
+                </a>
+                {' · '}
+                <a
+                  href="https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#0078D4] font-bold hover:underline"
+                >
+                  جلب المفتاح والمنطقة
+                </a>
+                ).
               </p>
             </div>
           </div>

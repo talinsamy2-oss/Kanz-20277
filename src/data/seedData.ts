@@ -180,216 +180,171 @@ export const INITIAL_USERS: PlatformUser[] = [
   },
 ];
 
+const CAT_TS = '2026-01-01T00:00:00.000Z';
+
+function makeCat(
+  id: string,
+  name: string,
+  parentId: string | null,
+  vendorType: 'all' | 'store' | 'craftsman',
+  description: string,
+  sortOrder: number,
+  imageUrl?: string
+): PlatformCategory {
+  return {
+    id,
+    name,
+    parentId,
+    vendorType,
+    description,
+    ...(imageUrl ? { imageUrl } : {}),
+    sortOrder,
+    active: true,
+    createdAt: CAT_TS,
+    updatedAt: CAT_TS,
+  };
+}
+
 export const INITIAL_CATEGORIES: PlatformCategory[] = [
-  {
-    id: 'cat-coffee',
-    name: 'بن ومشروبات يمنية',
-    parentId: null,
-    vendorType: 'store',
-    description: 'بن خولاني وحرازي ويافعي أصلي ومشروبات تقليدية فاخرة',
-    sortOrder: 1,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'sub-coffee-harazi',
-    name: 'بن حرازي فاخر',
-    parentId: 'cat-coffee',
-    vendorType: 'store',
-    description: 'محاصيل حراز الجبلية ذات النكهة الفاخرة والتحميص المعتدل',
-    sortOrder: 1,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'sub-coffee-qishr',
-    name: 'قشر وتوليفات تقليدية',
-    parentId: 'cat-coffee',
-    vendorType: 'store',
-    description: 'قشر بن يمني منقى مع خلطات الهيل والزنجبيل والبهارات اليمنية',
-    sortOrder: 2,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'cat-honey-food',
-    name: 'عسل وتموينات غذائية',
-    parentId: null,
-    vendorType: 'store',
-    description: 'عسل سدر دوعني وعصيمي وأجود المنتجات الغذائية الأصيلة',
-    sortOrder: 2,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'sub-honey-sidr',
-    name: 'عسل سدر دوعني',
-    parentId: 'cat-honey-food',
-    vendorType: 'store',
-    description: 'عسل سدر حر نقي من أودية دوعن وجردان بحضرموت وشبوة',
-    sortOrder: 1,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'sub-food-grocery',
-    name: 'مواد غذائية وتموينية',
-    parentId: 'cat-honey-food',
-    vendorType: 'store',
-    description: 'زيوت طبيعية، سمن بلدي، حبوب وتوابل يمنية نقية',
-    sortOrder: 2,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'cat-crafts',
-    name: 'حرف وصناعات تقليدية',
-    parentId: null,
-    vendorType: 'craftsman',
-    description: 'خناجر وجنابي يمانية، عقيق كبدي ومصوغات فضية وتراثية',
-    sortOrder: 3,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'cat-electronics',
-    name: 'إلكترونيات وطاقة شمسية',
-    parentId: null,
-    vendorType: 'all',
-    description: 'أجهزة وإكسسوارات إلكترونية ومنتجات التقنية والطاقة والحرف الفنية',
-    sortOrder: 4,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'cat-computers',
-    name: 'كمبيوترات',
-    parentId: null,
-    vendorType: 'store',
-    description: 'حواسيب مكتبية ومحمولة وملحقاتها',
-    sortOrder: 5,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'cat-accessories',
-    name: 'إكسسوارات',
-    parentId: null,
-    vendorType: 'store',
-    description: 'إكسسوارات الهواتف والحواسيب والاستخدام اليومي',
-    sortOrder: 6,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'cat-mobile',
-    name: 'موبايل',
-    parentId: null,
-    vendorType: 'store',
-    description: 'الهواتف الذكية وشاشاتها والتطبيقات الملحقة',
-    sortOrder: 7,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'cat-home-kitchen',
-    name: 'بيت ومطبخ',
-    parentId: null,
-    vendorType: 'store',
-    description: 'أدوات المطبخ والأثاث ومستلزمات المنزل',
-    sortOrder: 8,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'cat-kids',
-    name: 'أطفال',
-    parentId: null,
-    vendorType: 'store',
-    description: 'ملابس وألعاب ومستلزمات الأطفال',
-    sortOrder: 9,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'cat-gaming',
-    name: 'ألعاب كمبيوتر',
-    parentId: null,
-    vendorType: 'store',
-    description: 'أجهزة وألعاب وملحقات اللعب الإلكتروني',
-    sortOrder: 10,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'cat-headphones',
-    name: 'سماعات',
-    parentId: null,
-    vendorType: 'store',
-    description: 'سماعات الرأس والإلكترونية وملحقات الصوت',
-    sortOrder: 11,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'cat-cars',
-    name: 'سيارات',
-    parentId: null,
-    vendorType: 'store',
-    description: 'السيارات وقطع الغيار وإكسسواراتها',
-    sortOrder: 12,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'cat-sports',
-    name: 'رياضة',
-    parentId: null,
-    vendorType: 'store',
-    description: 'الملابس والأدوات والمستلزمات الرياضية',
-    sortOrder: 13,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'cat-clothing',
-    name: 'ملابس',
-    parentId: null,
-    vendorType: 'store',
-    description: 'ملابس رجالية ونسائية وأزياء العيد والمناسبات',
-    sortOrder: 14,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'cat-library',
-    name: 'مكتبة',
-    parentId: null,
-    vendorType: 'store',
-    description: 'الكتب والقرطاسية والمستلزمات المكتبية',
-    sortOrder: 15,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
+  // 1. بن ومشروبات يمنية (Keep exact ID, name, sortOrder, and 2 subs for tests)
+  makeCat('cat-coffee', 'بن ومشروبات يمنية', null, 'store', 'بن خولاني وحرازي ويافعي أصلي وقشر تقليدي ومشروبات فاخرة', 1, '/src/assets/images/store_mocha_coffee_1794956799801.jpg'),
+  makeCat('sub-coffee-harazi', 'بن حرازي فاخر', 'cat-coffee', 'store', 'محاصيل حراز الجبلية ذات النكهة الفاخرة والتحميص المعتدل', 1),
+  makeCat('sub-coffee-qishr', 'قشر وتوليفات تقليدية', 'cat-coffee', 'store', 'قشر بن يمني منقى مع خلطات الهيل والزنجبيل والبهارات اليمنية', 2),
+
+  // 2. عسل وتموينات بلدية
+  makeCat('cat-honey-food', 'عسل وتموينات بلدية', null, 'store', 'عسل سدر دوعني وعصيمي وسمن بلدي وحبوب وبهارات يمنية أصيلة', 2, '/src/assets/images/store_sidr_honey_1794956799738.jpg'),
+  makeCat('sub-honey-sidr', 'عسل سدر دوعني', 'cat-honey-food', 'store', 'عسل سدر حر نقي من أودية دوعن وجردان بحضرموت وشبوة', 1),
+  makeCat('sub-food-grocery', 'مواد غذائية وتموينية', 'cat-honey-food', 'store', 'زيوت طبيعية، سمن بلدي، حبوب وتوابل يمنية نقية', 2),
+  makeCat('sub-honey-ghee', 'سمن بلدي وزيوت طبيعية', 'cat-honey-food', 'store', 'سمن بقري وغنم بلدي وزيت سمسم وزيت زيتون معصور على البارد', 3),
+  makeCat('sub-honey-spices', 'بهارات وحبوب وبقوليات', 'cat-honey-food', 'store', 'حوائج طبخ يمنية وكمون وكزبرة وبر بلدي وعدس وفول', 4),
+
+  // 3. سوبر ماركت وبقالة
+  makeCat('cat-grocery', 'سوبر ماركت وبقالة', null, 'store', 'أرز ودقيق وسكر ومعلبات وألبان ومنظفات للبيت اليومي', 3, '/src/assets/images/cat_yemen_grocery_1797884524113.jpg'),
+  makeCat('sub-grocery-staples', 'أرز ودقيق وسكر وزيوت', 'cat-grocery', 'store', 'أكياس الأرز والدقيق والسكر وزيوت الطبخ والسمن بالجملة والتجزئة', 1),
+  makeCat('sub-grocery-dairy', 'ألبان وأجبان ومعلبات', 'cat-grocery', 'store', 'حليب وأجبان وزبادي وتونة وبقوليات معلبة ومشروبات', 2),
+  makeCat('sub-grocery-cleaners', 'منظفات ومستلزمات يومية', 'cat-grocery', 'store', 'مساحيق غسيل ومطهرات ومناديل ومستلزمات نظافة منزلية', 3),
+
+  // 4. مطاعم ومأكولات شعبية
+  makeCat('cat-restaurants', 'مطاعم ومأكولات شعبية', null, 'store', 'مندي ومضغوط وسلتة وفحسة وشاورما وبروست وعصائر طازجة', 4, '/src/assets/images/cat_yemen_restaurant_1797884523549.jpg'),
+  makeCat('sub-rest-traditional', 'مندي ومضغوط وسلتة وفحسة', 'cat-restaurants', 'store', 'الوجبات اليمنية الشعبية الطازجة باللحم والدجاج والمرق', 1),
+  makeCat('sub-rest-fast', 'شاورما وبروست وبرجر', 'cat-restaurants', 'store', 'وجبات سريعة وساندويتشات وبيتزا ومشاوي طازجة', 2),
+  makeCat('sub-rest-juices', 'عصائر طازجة ومقاهي', 'cat-restaurants', 'store', 'عصائر طبيعية وكوكتيلات ومشروبات ساخنة وباردة', 3),
+
+  // 5. مخابز وحلويات يمنية
+  makeCat('cat-bakery', 'مخابز وحلويات يمنية', null, 'store', 'خبز وملوح ورشوش طازج وبنت الصحن وبقلاوة وكيك مناسبات', 5, '/src/assets/images/cat_yemen_bakery_1798834836804.jpg'),
+  makeCat('sub-bakery-bread', 'خبز وملوح ورشوش', 'cat-bakery', 'store', 'خبز طاوة وملوح ورشوش وروتي طازج يومياً من الفرن', 1),
+  makeCat('sub-bakery-sweets', 'بنت الصحن وحلويات شرقية', 'cat-bakery', 'store', 'بنت الصحن بالعسل والبقلاوة والكنافة والهريسة والمعجنات', 2),
+  makeCat('sub-bakery-cakes', 'كيك وتورتات ومناسبات', 'cat-bakery', 'store', 'تورتات أعياد ومناسبات وبسكويت وحلويات ضيافة', 3),
+
+  // 6. خضار وفواكه ولحوم
+  makeCat('cat-fresh-produce', 'خضار وفواكه ولحوم', null, 'store', 'خضروات وفواكه موسمية طازجة ولحوم بلدية ودواجن وأسماك', 6, '/src/assets/images/cat_yemen_produce_1798834837368.jpg'),
+  makeCat('sub-produce-veg', 'خضار وفواكه موسمية', 'cat-fresh-produce', 'store', 'رمان صعدة ومانجو تهامة وعنب رازقي وخضار يومية طازجة', 1),
+  makeCat('sub-produce-meat', 'لحوم بلدية ودواجن', 'cat-fresh-produce', 'store', 'لحم غنم وعجل بلدي طازج ودجاج حي ومبرد وبيض بلدي', 2),
+  makeCat('sub-produce-fish', 'أسماك ومأكولات بحرية', 'cat-fresh-produce', 'store', 'أسماك طازجة من البحر الأحمر وخليج عدن وجمبري', 3),
+
+  // 7. حرف وتراث وعقيق يماني
+  makeCat('cat-crafts', 'حرف وتراث وعقيق يماني', null, 'craftsman', 'جنابي وخناجر يمانية وعقيق كبدي ومصوغات فضية ونسيج وفخار', 7, '/src/assets/images/cat_yemen_crafts_1798834823465.jpg'),
+  makeCat('sub-crafts-jambiya', 'جنابي وخناجر ومقتنيات', 'cat-crafts', 'craftsman', 'جنابي وخناجر وعسوب وأحزمة مطرزة ومقتنيات تراثية', 1),
+  makeCat('sub-crafts-agate', 'عقيق يماني ومصوغات فضية', 'cat-crafts', 'craftsman', 'خواتم فضة وعقيق كبدي وسليماني ومشغولات يدوية أصيلة', 2),
+  makeCat('sub-crafts-wood', 'مشغولات خشبية وفخار ونسيج', 'cat-crafts', 'craftsman', 'مدر وفخار وتحف خشبية ومشغولات يدوية وحرفية', 3),
+
+  // 8. طاقة شمسية وكهربائيات
+  makeCat('cat-electronics', 'طاقة شمسية وكهربائيات', null, 'all', 'ألواح طاقة شمسية وإنفرترات وبطاريات وإنارة وتوصيلات كهربائية', 8, '/src/assets/images/haraj_solar_inverter_1795634364843.jpg'),
+  makeCat('sub-elec-solar', 'ألواح طاقة وإنفرترات', 'cat-electronics', 'all', 'ألواح شمسية وإنفرترات هجينة وتركيب منظومات منزلية وتجارية', 1),
+  makeCat('sub-elec-batteries', 'بطاريات ومنظمات شحن', 'cat-electronics', 'all', 'بطاريات ليثيوم وجل ومنظمات MPPT وأجهزة حماية', 2),
+  makeCat('sub-elec-lighting', 'إنارة وكوابل وتمديدات', 'cat-electronics', 'all', 'لمبات وكشافات طاقة شمسية وأفياش وأسلاك كهربائية', 3),
+
+  // 9. جوالات وهواتف ذكية
+  makeCat('cat-mobile', 'جوالات وهواتف ذكية', null, 'store', 'هواتف ذكية جديدة ومستعملة وشرائح وكروت شحن وصيانة شاشات', 9, '/src/assets/images/cat_yemen_mobile_1798834823678.jpg'),
+  makeCat('sub-mobile-phones', 'هواتف ذكية وتابلت', 'cat-mobile', 'store', 'أحدث الهواتف الذكية والأجهزة اللوحية بضمان محلي', 1),
+  makeCat('sub-mobile-repair', 'قطع غيار وصيانة جوالات', 'cat-mobile', 'all', 'شاشات وبطاريات أصلية وخدمات برمجة وصيانة سريعة', 2),
+  makeCat('sub-mobile-cards', 'شرائح وكروت اتصالات', 'cat-mobile', 'store', 'شرائح وباقات وكروت شحن لجميع الشبكات اليمنية', 3),
+
+  // 10. كمبيوترات ولابتوبات
+  makeCat('cat-computers', 'كمبيوترات ولابتوبات', null, 'store', 'لابتوبات وحواسيب مكتبية وطابعات وراوترات وشبكات ومودمات', 10, '/src/assets/images/haraj_laptop_pro_1795634363580.jpg'),
+  makeCat('sub-comp-laptops', 'لابتوبات وحواسيب مكتبية', 'cat-computers', 'store', 'أجهزة عمل ودراسة وتصميم جديدة ومجددة', 1),
+  makeCat('sub-comp-printers', 'طابعات وأحبار وشاشات', 'cat-computers', 'store', 'طابعات ليزر وأحبار أصلية وشاشات عرض مكتبية', 2),
+  makeCat('sub-comp-networks', 'راوترات وشبكات ومودمات', 'cat-computers', 'store', 'أجهزة واي فاي ونقاط وصول وكاميرات مراقبة وشبكات', 3),
+
+  // 11. إكسسوارات الجوال والكمبيوتر
+  makeCat('cat-accessories', 'إكسسوارات الجوال والكمبيوتر', null, 'store', 'كفرات ولاصقات وشواحن وباور بانك وذاكرات وملحقات يومية', 11, '/src/assets/images/store_tech_craft_1794956799799.jpg'),
+  makeCat('sub-acc-cases', 'كفرات ولاصقات حماية', 'cat-accessories', 'store', 'أغطية حماية أصلية وزجاجات شاشة لكل الموديلات', 1),
+  makeCat('sub-acc-chargers', 'شواحن وباور بانك وكيابل', 'cat-accessories', 'store', 'شواحن سريعة وبطاريات متنقلة وأسلاك أصلية', 2),
+  makeCat('sub-acc-storage', 'فلاشات وذاكرات وملحقات', 'cat-accessories', 'store', 'أقراص تخزين خارجية وماوس ولوحات مفاتيح', 3),
+
+  // 12. سماعات وصوتيات
+  makeCat('cat-headphones', 'سماعات وصوتيات', null, 'store', 'سماعات بلوتوث ولاسلكية ومكبرات صوت ومنظومات صوتية', 12, '/src/assets/images/cat_yemen_audio_1798834824552.jpg'),
+  makeCat('sub-audio-earbuds', 'سماعات بلوتوث ورأس', 'cat-headphones', 'store', 'سماعات لاسلكية وعازلة للضوضاء وميكروفونات تسجيل', 1),
+  makeCat('sub-audio-speakers', 'مكبرات صوت ومنظومات', 'cat-headphones', 'store', 'سبيكرات متنقلة ومنظومات صوت للمنازل والمحلات والمساجد', 2),
+
+  // 13. ألعاب إلكترونية وكونسول
+  makeCat('cat-gaming', 'ألعاب إلكترونية وكونسول', null, 'store', 'أجهزة بلايستيشن وإكس بوكس وأيادي تحكم وملحقات جيمنج', 13, '/src/assets/images/cat_yemen_gaming_1798834824327.jpg'),
+  makeCat('sub-game-consoles', 'بلايستيشن وإكس بوكس', 'cat-gaming', 'store', 'أجهزة الألعاب المنزلية وأقراص وبطاقات الاشتراكات', 1),
+  makeCat('sub-game-gear', 'ملحقات جيمنج وتحكم', 'cat-gaming', 'store', 'أيادي تحكم وسماعات وكراسي وماوسات ألعاب', 2),
+
+  // 14. أثاث ومفروشات ومنزل
+  makeCat('cat-home-kitchen', 'أثاث ومفروشات ومنزل', null, 'store', 'مجالس عربية وكنب وغرف نوم وستائر وسجاد وأواني مطبخ', 14, '/src/assets/images/haraj_wooden_sofa_1795634362983.jpg'),
+  makeCat('sub-home-majlis', 'مجالس عربية وكنب وستائر', 'cat-home-kitchen', 'store', 'تفصيل وجاهز للمجالس اليمنية والكنب والستائر والسجاد', 1),
+  makeCat('sub-home-bedroom', 'غرف نوم ودواليب ومراتب', 'cat-home-kitchen', 'store', 'أثاث غرف النوم وطاولات الطعام ومراتب مريحة', 2),
+  makeCat('sub-home-kitchenware', 'أدوات مطبخ وأواني وتجهيزات', 'cat-home-kitchen', 'store', 'قدور ضغط وحافظات وأطقم ضيافة ومستلزمات مطبخ', 3),
+
+  // 15. أجهزة منزلية ومطبخ
+  makeCat('cat-appliances', 'أجهزة منزلية ومطبخ', null, 'store', 'ثلاجات وغسالات ومبردات وخلاطات وأفران وغلايات كهربائية', 15, '/src/assets/images/cat_yemen_appliances_1798834838673.jpg'),
+  makeCat('sub-app-cooling', 'ثلاجات وغسالات ومبردات', 'cat-appliances', 'store', 'ثلاجات وفريزرات وغسالات ومكيفات ومراوح اقتصادية', 1),
+  makeCat('sub-app-small', 'خلاطات وأفران وغلايات', 'cat-appliances', 'store', 'أجهزة المطبخ اليومية والمكاوي والمكانس الكهربائية', 2),
+
+  // 16. ملابس وأزياء وأحذية
+  makeCat('cat-clothing', 'ملابس وأزياء وأحذية', null, 'store', 'ثياب ومعاوز وشيلان رجالية وعبايات وفساتين وأحذية وحقائب', 16, '/src/assets/images/cat_yemen_fashion_1797884525081.jpg'),
+  makeCat('sub-cloth-men', 'ثياب ومعاوز وشيلان رجالية', 'cat-clothing', 'store', 'أزياء رجالية يمنية وعصرية ومعاوز حضرمية وتهامية', 1),
+  makeCat('sub-cloth-women', 'عبايات وفساتين وأزياء نسائية', 'cat-clothing', 'store', 'عبايات وجلابيات وفساتين سهرة ومستلزمات نسائية', 2),
+  makeCat('sub-cloth-shoes', 'أحذية وحقائب وجلديات', 'cat-clothing', 'store', 'أحذية رجالية ونسائية وصنادل وحقائب وسفر', 3),
+
+  // 17. عطور وبخور وهدايا
+  makeCat('cat-perfumes', 'عطور وبخور وهدايا', null, 'store', 'عود وبخور عدني وحضرمي ومباخر وعطور شرقية وفرنسية وهدايا', 17, '/src/assets/images/cat_yemen_perfume_1797884523899.jpg'),
+  makeCat('sub-perf-oud', 'عود وبخور ومباخر', 'cat-perfumes', 'store', 'بخور عدني ودقة عود ودهن عود ومباخر فاخرة', 1),
+  makeCat('sub-perf-fragrance', 'عطور وهدايا وتغليف', 'cat-perfumes', 'store', 'عطور شرقية وفرنسية وتجهيز باقات وهدايا المناسبات', 2),
+
+  // 18. عناية وتجميل وصيدليات
+  makeCat('cat-beauty', 'عناية وتجميل وصيدليات', null, 'store', 'مستحضرات عناية بالبشرة والشعر ومكياج ومستلزمات صحية وعشبية', 18, '/src/assets/images/cat_yemen_beauty_1798834838511.jpg'),
+  makeCat('sub-beauty-skin', 'عناية بالبشرة والشعر وتجميل', 'cat-beauty', 'store', 'كريمات وزيوت طبيعية وصابون بلدي ومستحضرات تجميل', 1),
+  makeCat('sub-beauty-medical', 'مستلزمات صحية وعشبية', 'cat-beauty', 'store', 'أجهزة قياس وفيتامينات وأعشاب ومستلزمات أسرية', 2),
+
+  // 19. ذهب ومجوهرات وساعات
+  makeCat('cat-jewelry', 'ذهب ومجوهرات وساعات', null, 'store', 'ذهب عيار 21 و18 ومجوهرات فضية وساعات رجالية ونسائية فاخرة', 19, '/src/assets/images/cat_yemen_jewelry_1798834840745.jpg'),
+  makeCat('sub-jewel-gold', 'ذهب وفضة ومجوهرات', 'cat-jewelry', 'store', 'أطقم وأساور وخواتم ذهب وفضة وإكسسوارات راقية', 1),
+  makeCat('sub-jewel-watches', 'ساعات رجالية ونسائية', 'cat-jewelry', 'store', 'ساعات كلاسيكية وذكية وهدايا فاخرة بضمان', 2),
+
+  // 20. أطفال وألعاب ومواليد
+  makeCat('cat-kids', 'أطفال وألعاب ومواليد', null, 'store', 'ملابس وأحذية أطفال ومستلزمات مواليد وألعاب تعليمية وعربيات', 20, '/src/assets/images/cat_yemen_kids_1798834825186.jpg'),
+  makeCat('sub-kids-clothes', 'ملابس أطفال ومواليد', 'cat-kids', 'store', 'ملابس يومية وعيد وأحذية ومستلزمات عناية بالطفل', 1),
+  makeCat('sub-kids-toys', 'ألعاب تعليمية وعربيات', 'cat-kids', 'store', 'ألعاب أطفال ودراجات وعربيات وأسرّة مواليد', 2),
+
+  // 21. قطع غيار السيارات والزيوت (renamed clearly from misleading "سيارات")
+  makeCat('cat-cars', 'قطع غيار السيارات والزيوت', null, 'store', 'قطع غيار ميكانيك وكهرباء وزيوت وفلاتر وبطاريات وإطارات وزينة', 21, '/src/assets/images/cat_yemen_autoparts_1798834823660.jpg'),
+  makeCat('sub-auto-parts', 'قطع غيار ميكانيك وكهرباء', 'cat-cars', 'store', 'فرامل وفلاتر وقطع محرك وكهرباء أصلية وتجارية', 1),
+  makeCat('sub-auto-oils', 'زيوت وبطاريات وإطارات', 'cat-cars', 'store', 'زيوت محركات وفلاتر وبطاريات سيارات وإطارات بمقاساتها', 2),
+  makeCat('sub-auto-acc', 'إكسسوارات وزينة سيارات', 'cat-cars', 'store', 'شاشات وتنجيد وعطور ومستلزمات عناية بالسيارة', 3),
+
+  // 22. بناء وسباكة وعدد صناعية
+  makeCat('cat-hardware', 'بناء وسباكة وعدد صناعية', null, 'all', 'مواد بناء وسباكة وخزانات ومضخات ودهانات وعدد يدوية وكهربائية', 22, '/src/assets/images/cat_yemen_hardware_1798834837650.jpg'),
+  makeCat('sub-hw-plumbing', 'سباكة وخزانات ومضخات', 'cat-hardware', 'all', 'مواسير وتوصيلات نحاسية وخزانات مياه وديناموهات ومغاسل', 1),
+  makeCat('sub-hw-tools', 'عدد يدوية وكهربائية', 'cat-hardware', 'all', 'دريلات ومفاتيح ومعدات ورش ومواد أمان وصيانة', 2),
+  makeCat('sub-hw-paint', 'دهانات وبويات ومواد بناء', 'cat-hardware', 'store', 'دهانات داخلية وخارجية وعوازل ولواصق وبلاط', 3),
+
+  // 23. رياضة ورحلات ومخيمات
+  makeCat('cat-sports', 'رياضة ورحلات ومخيمات', null, 'store', 'ملابس وأحذية وأدوات رياضية ومستلزمات كشتات وتخييم وحقائب', 23, '/src/assets/images/cat_yemen_sports_1798834825139.jpg'),
+  makeCat('sub-sports-gear', 'ملابس وأدوات رياضية', 'cat-sports', 'store', 'أطقم فرق وأحذية جري وكرات ومعدات لياقة بدنية', 1),
+  makeCat('sub-sports-camping', 'مستلزمات رحلات وتخييم', 'cat-sports', 'store', 'ترامس وخيام وكشافات ومقاعد ومعدات سفريات', 2),
+
+  // 24. مكتبات وقرطاسية ومدارس
+  makeCat('cat-library', 'مكتبات وقرطاسية ومدارس', null, 'store', 'كتب ومصاحف وحقائب ودفاتر وأدوات مدرسية وجامعية ومكتبية', 24, '/src/assets/images/cat_yemen_stationery_1798834836733.jpg'),
+  makeCat('sub-lib-school', 'أدوات مدرسية وجامعية', 'cat-library', 'store', 'حقائب ودفاتر وأقلام وهندسة ومستلزمات رسم', 1),
+  makeCat('sub-lib-books', 'كتب ومصاحف ومكتبية', 'cat-library', 'store', 'كتب ثقافية ودينية ومصاحف ومستلزمات مكاتب وشركات', 2),
+
+  // 25. زراعة وبذور ومستلزمات ريفية
+  makeCat('cat-agriculture', 'زراعة وبذور ومستلزمات ريفية', null, 'store', 'بذور وأسمدة وشتلات ومضخات وشبكات ري ومعدات زراعية', 25, '/src/assets/images/cat_yemen_agriculture_clean_1798834863399.jpg'),
+  makeCat('sub-agri-seeds', 'بذور وأسمدة وشتلات', 'cat-agriculture', 'store', 'بذور خضار وحبوب وشتلات بن وفواكه وأسمدة طبيعية', 1),
+  makeCat('sub-agri-equip', 'شبكات ري ومعدات زراعية', 'cat-agriculture', 'store', 'مضخات وطرق ري بالتنقيط وخراطيم وأدوات مزارع', 2),
 ];
 
 export const INITIAL_STORES: StoreVendor[] = [

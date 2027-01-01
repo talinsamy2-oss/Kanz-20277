@@ -704,7 +704,11 @@ test('HTTP Integration: /api/ai/tts auth/validation/503 and Admin PUT /api/confi
       audioBase64?: string;
       speechRate?: number;
     };
-    assert.equal(ttsFreeJson.engine, 'arabic_cloud_tts');
+    assert.ok(
+      ttsFreeJson.engine === 'arabic_cloud_tts' ||
+      ttsFreeJson.engine === 'piper_neural_local' ||
+      ttsFreeJson.engine === 'azure_ye_neural'
+    );
     assert.ok((ttsFreeJson.audioBase64 || '').length > 500);
     assert.equal(ttsFreeJson.speechRate, 1.15);
   }

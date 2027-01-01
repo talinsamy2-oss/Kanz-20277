@@ -52,13 +52,13 @@ export const FloatingButtonsSettingsCard: React.FC<
   const cartPreviewPlacement = resolveFloatingButtonPlacement({
     button: 'cart',
     settings,
-    kanzLivePresent: true,
+    kanzLivePresent: false,
     hasMobileBottomNav: false,
   });
   const livePreviewPlacement = resolveFloatingButtonPlacement({
     button: 'kanzLive',
     settings,
-    kanzLivePresent: true,
+    kanzLivePresent: false,
     hasMobileBottomNav: false,
   });
 

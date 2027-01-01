@@ -11,53 +11,128 @@ export const CATEGORY_PRESET_IMAGES: {
 }[] = [
   {
     id: 'coffee',
-    label: 'البن والمشروبات',
+    label: 'البن والمشروبات اليمنية',
     url: '/src/assets/images/store_mocha_coffee_1794956799801.jpg',
   },
   {
     id: 'honey',
-    label: 'العسل والتموينات',
+    label: 'العسل والتموينات البلدية',
     url: '/src/assets/images/store_sidr_honey_1794956799738.jpg',
   },
   {
-    id: 'crafts',
-    label: 'الحرف والصناعات',
-    url: '/src/assets/images/store_tech_craft_1794956799799.jpg',
-  },
-  {
-    id: 'solar',
-    label: 'الإلكترونيات والطاقة',
-    url: '/src/assets/images/haraj_solar_inverter_1795634364843.jpg',
-  },
-  {
-    id: 'tech',
-    label: 'الأجهزة والحاسوب',
-    url: '/src/assets/images/haraj_laptop_pro_1795634363580.jpg',
-  },
-  {
-    id: 'home',
-    label: 'الأثاث والمنزل',
-    url: '/src/assets/images/haraj_wooden_sofa_1795634362983.jpg',
-  },
-  {
-    id: 'fashion',
-    label: 'الأزياء والملابس',
-    url: '/src/assets/images/cat_yemen_fashion_1797884525081.jpg',
+    id: 'grocery',
+    label: 'السوبر ماركت والبقالة',
+    url: '/src/assets/images/cat_yemen_grocery_1797884524113.jpg',
   },
   {
     id: 'restaurant',
-    label: 'المطاعم والمأكولات',
+    label: 'المطاعم والمأكولات الشعبية',
     url: '/src/assets/images/cat_yemen_restaurant_1797884523549.jpg',
   },
   {
+    id: 'bakery',
+    label: 'المخابز والحلويات اليمنية',
+    url: '/src/assets/images/cat_yemen_bakery_1798834836804.jpg',
+  },
+  {
+    id: 'produce',
+    label: 'الخضار والفواكه واللحوم',
+    url: '/src/assets/images/cat_yemen_produce_1798834837368.jpg',
+  },
+  {
+    id: 'crafts',
+    label: 'الحرف والتراث والعقيق اليماني',
+    url: '/src/assets/images/cat_yemen_crafts_1798834823465.jpg',
+  },
+  {
+    id: 'solar',
+    label: 'الطاقة الشمسية والكهربائيات',
+    url: '/src/assets/images/haraj_solar_inverter_1795634364843.jpg',
+  },
+  {
+    id: 'mobile',
+    label: 'الجوالات والهواتف الذكية',
+    url: '/src/assets/images/cat_yemen_mobile_1798834823678.jpg',
+  },
+  {
+    id: 'tech',
+    label: 'الكمبيوترات واللابتوبات',
+    url: '/src/assets/images/haraj_laptop_pro_1795634363580.jpg',
+  },
+  {
+    id: 'audio',
+    label: 'السماعات والصوتيات',
+    url: '/src/assets/images/cat_yemen_audio_1798834824552.jpg',
+  },
+  {
+    id: 'gaming',
+    label: 'الألعاب الإلكترونية والكونسول',
+    url: '/src/assets/images/cat_yemen_gaming_1798834824327.jpg',
+  },
+  {
+    id: 'home',
+    label: 'الأثاث والمفروشات والمنزل',
+    url: '/src/assets/images/haraj_wooden_sofa_1795634362983.jpg',
+  },
+  {
+    id: 'appliances',
+    label: 'الأجهزة المنزلية والمطبخ',
+    url: '/src/assets/images/cat_yemen_appliances_1798834838673.jpg',
+  },
+  {
+    id: 'fashion',
+    label: 'الملابس والأزياء والأحذية',
+    url: '/src/assets/images/cat_yemen_fashion_1797884525081.jpg',
+  },
+  {
     id: 'perfume',
-    label: 'العطور والعود والهدايا',
+    label: 'العطور والبخور والهدايا',
     url: '/src/assets/images/cat_yemen_perfume_1797884523899.jpg',
   },
   {
-    id: 'grocery',
-    label: 'السوبر ماركت والتموينات',
-    url: '/src/assets/images/cat_yemen_grocery_1797884524113.jpg',
+    id: 'beauty',
+    label: 'العناية والتجميل والصيدليات',
+    url: '/src/assets/images/cat_yemen_beauty_1798834838511.jpg',
+  },
+  {
+    id: 'jewelry',
+    label: 'الذهب والمجوهرات والساعات',
+    url: '/src/assets/images/cat_yemen_jewelry_1798834840745.jpg',
+  },
+  {
+    id: 'kids',
+    label: 'الأطفال والألعاب والمواليد',
+    url: '/src/assets/images/cat_yemen_kids_1798834825186.jpg',
+  },
+  {
+    id: 'autoparts',
+    label: 'قطع غيار السيارات والزيوت',
+    url: '/src/assets/images/cat_yemen_autoparts_1798834823660.jpg',
+  },
+  {
+    id: 'hardware',
+    label: 'البناء والسباكة والعدد الصناعية',
+    url: '/src/assets/images/cat_yemen_hardware_1798834837650.jpg',
+  },
+  {
+    id: 'sports',
+    label: 'الرياضة والرحلات والمخيمات',
+    url: '/src/assets/images/cat_yemen_sports_1798834825139.jpg',
+  },
+  {
+    id: 'library',
+    label: 'المكتبات والقرطاسية والمدارس',
+    url: '/src/assets/images/cat_yemen_stationery_1798834836733.jpg',
+  },
+  {
+    id: 'agriculture',
+    label: 'الزراعة والبذور والمستلزمات الريفية',
+    url: '/src/assets/images/cat_yemen_agriculture_clean_1798834863399.jpg',
+  },
+  {
+    id: 'repair',
+    label: 'الورش والصيانة والإكسسوارات',
+    url: '/src/assets/images/store_tech_craft_1794956799799.jpg',
   },
   {
     id: 'market',
@@ -69,23 +144,30 @@ export const CATEGORY_PRESET_IMAGES: {
 const BUILTIN_CATEGORY_IMAGE_BY_ID: Record<string, string> = {
   'cat-coffee': '/src/assets/images/store_mocha_coffee_1794956799801.jpg',
   'cat-honey-food': '/src/assets/images/store_sidr_honey_1794956799738.jpg',
-  'cat-crafts': '/src/assets/images/store_tech_craft_1794956799799.jpg',
-  'cat-electronics': '/src/assets/images/haraj_solar_inverter_1795634364843.jpg',
-  'cat-computers': '/src/assets/images/haraj_laptop_pro_1795634363580.jpg',
-  'cat-accessories': '/src/assets/images/haraj_laptop_pro_1795634363580.jpg',
-  'cat-mobile': '/src/assets/images/haraj_laptop_pro_1795634363580.jpg',
-  'cat-home-kitchen': '/src/assets/images/haraj_wooden_sofa_1795634362983.jpg',
-  'cat-kids': '/src/assets/images/store_tech_craft_1794956799799.jpg',
-  'cat-gaming': '/src/assets/images/haraj_laptop_pro_1795634363580.jpg',
-  'cat-headphones': '/src/assets/images/haraj_solar_inverter_1795634364843.jpg',
-  'cat-cars': '/src/assets/images/haraj_sedan_car_1795634363287.jpg',
-  'cat-sports': '/src/assets/images/hero_yemen_commerce_1794956798825.jpg',
-  'cat-clothing': '/src/assets/images/cat_yemen_fashion_1797884525081.jpg',
+  'cat-grocery': '/src/assets/images/cat_yemen_grocery_1797884524113.jpg',
   'cat-restaurants': '/src/assets/images/cat_yemen_restaurant_1797884523549.jpg',
+  'cat-bakery': '/src/assets/images/cat_yemen_bakery_1798834836804.jpg',
+  'cat-fresh-produce': '/src/assets/images/cat_yemen_produce_1798834837368.jpg',
+  'cat-crafts': '/src/assets/images/cat_yemen_crafts_1798834823465.jpg',
+  'cat-electronics': '/src/assets/images/haraj_solar_inverter_1795634364843.jpg',
+  'cat-mobile': '/src/assets/images/cat_yemen_mobile_1798834823678.jpg',
+  'cat-computers': '/src/assets/images/haraj_laptop_pro_1795634363580.jpg',
+  'cat-accessories': '/src/assets/images/store_tech_craft_1794956799799.jpg',
+  'cat-headphones': '/src/assets/images/cat_yemen_audio_1798834824552.jpg',
+  'cat-gaming': '/src/assets/images/cat_yemen_gaming_1798834824327.jpg',
+  'cat-home-kitchen': '/src/assets/images/haraj_wooden_sofa_1795634362983.jpg',
+  'cat-appliances': '/src/assets/images/cat_yemen_appliances_1798834838673.jpg',
+  'cat-clothing': '/src/assets/images/cat_yemen_fashion_1797884525081.jpg',
   'cat-perfumes': '/src/assets/images/cat_yemen_perfume_1797884523899.jpg',
   'cat-fashion': '/src/assets/images/cat_yemen_perfume_1797884523899.jpg',
-  'cat-grocery': '/src/assets/images/cat_yemen_grocery_1797884524113.jpg',
-  'cat-library': '/src/assets/images/hero_yemen_commerce_1794956798825.jpg',
+  'cat-beauty': '/src/assets/images/cat_yemen_beauty_1798834838511.jpg',
+  'cat-jewelry': '/src/assets/images/cat_yemen_jewelry_1798834840745.jpg',
+  'cat-kids': '/src/assets/images/cat_yemen_kids_1798834825186.jpg',
+  'cat-cars': '/src/assets/images/cat_yemen_autoparts_1798834823660.jpg',
+  'cat-hardware': '/src/assets/images/cat_yemen_hardware_1798834837650.jpg',
+  'cat-sports': '/src/assets/images/cat_yemen_sports_1798834825139.jpg',
+  'cat-library': '/src/assets/images/cat_yemen_stationery_1798834836733.jpg',
+  'cat-agriculture': '/src/assets/images/cat_yemen_agriculture_clean_1798834863399.jpg',
 };
 
 export interface CategoryTaggedItem {
@@ -459,34 +541,76 @@ export function validateCategoryPayload(
 
 function resolveKeywordCategoryImage(name: string): string | undefined {
   const n = normalizeCategoryText(name);
-  if (n.includes('مطعم') || n.includes('ماكول') || n.includes('مأكول') || n.includes('وجب') || n.includes('مندي')) {
+  if (n.includes('مخبز') || n.includes('مخابز') || n.includes('حلوي') || n.includes('كيك') || n.includes('خبز') || n.includes('بنت الصحن')) {
+    return '/src/assets/images/cat_yemen_bakery_1798834836804.jpg';
+  }
+  if (n.includes('خضار') || n.includes('فواك') || n.includes('لحوم') || n.includes('دواجن') || n.includes('أسماك') || n.includes('اسماك')) {
+    return '/src/assets/images/cat_yemen_produce_1798834837368.jpg';
+  }
+  if (n.includes('مطعم') || n.includes('مطاعم') || n.includes('ماكول') || n.includes('مأكول') || n.includes('وجب') || n.includes('مندي')) {
     return '/src/assets/images/cat_yemen_restaurant_1797884523549.jpg';
   }
-  if (n.includes('ازياء') || n.includes('أزياء') || n.includes('ملابس') || n.includes('عباي') || n.includes('ثوب') || n.includes('موض')) {
+  if (n.includes('سوبر') || n.includes('ماركت') || n.includes('بقال') || n.includes('تموين') || n.includes('مواد غذ')) {
+    return '/src/assets/images/cat_yemen_grocery_1797884524113.jpg';
+  }
+  if (n.includes('ذهب') || n.includes('مجوهرات') || n.includes('ساعات')) {
+    return '/src/assets/images/cat_yemen_jewelry_1798834840745.jpg';
+  }
+  if (n.includes('صيدل') || n.includes('تجميل') || n.includes('عناية') || n.includes('عنايه') || n.includes('بشر')) {
+    return '/src/assets/images/cat_yemen_beauty_1798834838511.jpg';
+  }
+  if (n.includes('ازياء') || n.includes('أزياء') || n.includes('ملابس') || n.includes('عباي') || n.includes('ثوب') || n.includes('موض') || n.includes('معاوز') || n.includes('أحذي')) {
     return '/src/assets/images/cat_yemen_fashion_1797884525081.jpg';
   }
   if (n.includes('عطر') || n.includes('عطور') || n.includes('بخور') || n.includes('عود') || n.includes('هداي') || n.includes('هدي')) {
     return '/src/assets/images/cat_yemen_perfume_1797884523899.jpg';
   }
-  if (n.includes('سوبر') || n.includes('ماركت') || n.includes('بقال') || n.includes('تموين') || n.includes('مواد غذ')) {
-    return '/src/assets/images/cat_yemen_grocery_1797884524113.jpg';
-  }
   if (n.includes('بن') || n.includes('قهو') || n.includes('قشر') || n.includes('مشروب')) {
     return '/src/assets/images/store_mocha_coffee_1794956799801.jpg';
   }
-  if (n.includes('عسل') || n.includes('غذ') || n.includes('بهار')) {
+  if (n.includes('عسل') || n.includes('غذ') || n.includes('بهار') || n.includes('سمن')) {
     return '/src/assets/images/store_sidr_honey_1794956799738.jpg';
   }
-  if (n.includes('حرف') || n.includes('يدوي') || n.includes('فض') || n.includes('نسيج')) {
-    return '/src/assets/images/store_tech_craft_1794956799799.jpg';
+  if (n.includes('حرف') || n.includes('يدوي') || n.includes('تراث') || n.includes('عقيق') || n.includes('جناب') || n.includes('فض')) {
+    return '/src/assets/images/cat_yemen_crafts_1798834823465.jpg';
   }
-  if (n.includes('إلكترون') || n.includes('الكترون') || n.includes('طاقة') || n.includes('كهرب') || n.includes('صيان')) {
+  if (n.includes('قطع غيار') || n.includes('زيوت') || n.includes('سيار') || n.includes('إطارات')) {
+    return '/src/assets/images/cat_yemen_autoparts_1798834823660.jpg';
+  }
+  if (n.includes('بناء') || n.includes('سباك') || n.includes('عدد') || n.includes('دهان')) {
+    return '/src/assets/images/cat_yemen_hardware_1798834837650.jpg';
+  }
+  if (n.includes('زراع') || n.includes('بذور') || n.includes('مواش') || n.includes('أسمدة') || n.includes('ري')) {
+    return '/src/assets/images/cat_yemen_agriculture_clean_1798834863399.jpg';
+  }
+  if (n.includes('جوال') || n.includes('هاتف') || n.includes('موبايل')) {
+    return '/src/assets/images/cat_yemen_mobile_1798834823678.jpg';
+  }
+  if (n.includes('سماع') || n.includes('صوتي') || n.includes('مكبر')) {
+    return '/src/assets/images/cat_yemen_audio_1798834824552.jpg';
+  }
+  if (n.includes('ألعاب إلكتروني') || n.includes('كونسول') || n.includes('جيمنج') || n.includes('بلايستيشن')) {
+    return '/src/assets/images/cat_yemen_gaming_1798834824327.jpg';
+  }
+  if (n.includes('أطفال') || n.includes('اطفال') || n.includes('مواليد') || n.includes('لعبة')) {
+    return '/src/assets/images/cat_yemen_kids_1798834825186.jpg';
+  }
+  if (n.includes('رياض') || n.includes('رحلات') || n.includes('مخيم')) {
+    return '/src/assets/images/cat_yemen_sports_1798834825139.jpg';
+  }
+  if (n.includes('مكتب') || n.includes('قرطاس') || n.includes('مدارس') || n.includes('كتب')) {
+    return '/src/assets/images/cat_yemen_stationery_1798834836733.jpg';
+  }
+  if (n.includes('أجهزة منزل') || n.includes('اجهزة منزل') || n.includes('خلاط') || n.includes('غلاي') || n.includes('ثلاج')) {
+    return '/src/assets/images/cat_yemen_appliances_1798834838673.jpg';
+  }
+  if (n.includes('إلكترون') || n.includes('الكترون') || n.includes('طاقة') || n.includes('شمس') || n.includes('كهرب')) {
     return '/src/assets/images/haraj_solar_inverter_1795634364843.jpg';
   }
-  if (n.includes('لابتوب') || n.includes('حاسوب') || n.includes('جوال') || n.includes('تقني')) {
+  if (n.includes('لابتوب') || n.includes('حاسوب') || n.includes('كمبيوتر') || n.includes('تقني')) {
     return '/src/assets/images/haraj_laptop_pro_1795634363580.jpg';
   }
-  if (n.includes('أثاث') || n.includes('اثاث') || n.includes('منزل') || n.includes('ديكور')) {
+  if (n.includes('أثاث') || n.includes('اثاث') || n.includes('منزل') || n.includes('ديكور') || n.includes('مفروش') || n.includes('مجلس')) {
     return '/src/assets/images/haraj_wooden_sofa_1795634362983.jpg';
   }
   return undefined;

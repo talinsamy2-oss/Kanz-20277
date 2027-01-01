@@ -33,8 +33,13 @@ import {
   createDefaultNotificationPreferences,
 } from '../utils/notificationEngine';
 import {
+  enqueueNotificationVoiceAnnouncement,
   getNotificationPermissionState,
+  getRoleNotificationSummary,
+  resolveNotificationTone,
+  stopNotificationVoiceQueue,
   subscribeBrowserToWebPush,
+  testVoiceNotificationReadout,
   unsubscribeBrowserWebPush,
 } from '../utils/storeNotificationEngine';
 
@@ -116,6 +121,34 @@ export const StoreNotificationPrefsModal: React.FC<
       currentUser?.role
     );
   }, [preferences, currentUser?.id, currentUser?.role]);
+
+  const roleSummary = useMemo(
+    () => getRoleNotificationSummary(currentUser?.role),
+    [currentUser?.role]
+  );
+
+  const handleToggleVoiceReadout = async () => {
+    const nextEnabled = !effectivePrefs.voiceReadoutEnabled;
+    if (!nextEnabled) {
+      stopNotificationVoiceQueue();
+    } else {
+      void testVoiceNotificationReadout({
+        role: currentUser?.role,
+        rate: effectivePrefs.voiceReadoutRate,
+        authHeaders,
+      });
+    }
+    await handleUpdatePrefs(
+      {
+        enabled: true,
+        soundEnabled: true,
+        voiceReadoutEnabled: nextEnabled,
+      },
+      nextEnabled
+        ? 'تم تفعيل القراءة الصوتية الفورية للتنبيهات ومزامنتها على أجهزتك.'
+        : 'تم إيقاف القراءة الصوتية التلقائية للتنبيهات.'
+    );
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -454,6 +487,70 @@ export const StoreNotificationPrefsModal: React.FC<
           {/* TAB 1: Synchronized Cross-Section Inbox */}
           {activeTab === 'inbox' && (
             <div className="space-y-4">
+              {/* Role-Aware Quick Voice Alerts Strip */}
+              <div
+                className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  effectivePrefs.voiceReadoutEnabled
+                    ? 'bg-emerald-50/80 border-[#0E7C5B]/40'
+                    : 'bg-white border-[#E2DFD7]'
+                }`}
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-extrabold text-[#0E7C5B]">
+                      {roleSummary.badge}
+                    </span>
+                    <span className="text-xs font-extrabold text-[#121619]">
+                      · {roleSummary.title}
+                    </span>
+                  </div>
+                  <p className="text-[11px] sm:text-xs text-[#4B5563] leading-relaxed">
+                    {roleSummary.subtitle}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    data-testid="modal-toggle-voice-alerts-btn"
+                    onClick={() => void handleToggleVoiceReadout()}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors disabled:opacity-50 ${
+                      effectivePrefs.voiceReadoutEnabled
+                        ? 'bg-[#0E7C5B] text-white hover:bg-[#0B6449]'
+                        : 'bg-[#121619] text-white hover:bg-[#272D33]'
+                    }`}
+                  >
+                    {effectivePrefs.voiceReadoutEnabled ? (
+                      <>
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>القراءة الصوتية نشطة ✓</span>
+                      </>
+                    ) : (
+                      <>
+                        <VolumeX className="w-3.5 h-3.5" />
+                        <span>تفعيل القراءة الصوتية</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => {
+                      void testVoiceNotificationReadout({
+                        role: currentUser?.role,
+                        rate: effectivePrefs.voiceReadoutRate,
+                        authHeaders,
+                      });
+                      showToast('تم تشغيل تجربة النغمة والقراءة الصوتية.');
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white border border-[#D1CEC5] text-[#121619] text-xs font-bold hover:bg-[#F7F6F2] cursor-pointer disabled:opacity-50"
+                  >
+                    <Volume2 className="w-3.5 h-3.5 text-[#0E7C5B]" />
+                    <span>تجربة الصوت</span>
+                  </button>
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <label
@@ -539,94 +636,120 @@ export const StoreNotificationPrefsModal: React.FC<
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {filteredNotifications.map((notif) => (
-                    <article
-                      key={notif.id}
-                      className={`p-3.5 sm:p-4 rounded-2xl border transition-colors ${
-                        notif.read
-                          ? 'bg-white border-[#E2DFD7]'
-                          : 'bg-[#ECFDF5]/60 border-[#0E7C5B]/40'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="space-y-1 min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px]">
-                            <span className="px-2 py-0.5 rounded-md bg-[#121619] text-white font-bold">
-                              {notif.section
-                                ? SECTION_LABELS.get(notif.section) || notif.section
-                                : 'إشعار عام'}
-                            </span>
-                            {notif.matchReason && (
-                              <span className="px-2 py-0.5 rounded-md bg-[#0E7C5B]/15 text-[#065F46] font-bold">
-                                {MATCH_REASON_LABELS[notif.matchReason]}
+                  {filteredNotifications.map((notif) => {
+                    const tone = resolveNotificationTone(notif);
+                    const isUrgent = tone === 'urgent';
+                    return (
+                      <article
+                        key={notif.id}
+                        className={`p-3.5 sm:p-4 rounded-2xl border transition-colors ${
+                          isUrgent && !notif.read
+                            ? 'bg-rose-50/75 border-rose-300'
+                            : notif.read
+                              ? 'bg-white border-[#E2DFD7]'
+                              : 'bg-[#ECFDF5]/60 border-[#0E7C5B]/40'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="space-y-1 min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px]">
+                              <span className="px-2 py-0.5 rounded-md bg-[#121619] text-white font-bold">
+                                {notif.section
+                                  ? SECTION_LABELS.get(notif.section) || notif.section
+                                  : 'إشعار عام'}
                               </span>
-                            )}
-                            {!notif.read && (
-                              <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white font-bold">
-                                جديد
+                              {isUrgent && (
+                                <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white font-bold">
+                                  عاجل
+                                </span>
+                              )}
+                              {notif.matchReason && (
+                                <span className="px-2 py-0.5 rounded-md bg-[#0E7C5B]/15 text-[#065F46] font-bold">
+                                  {MATCH_REASON_LABELS[notif.matchReason]}
+                                </span>
+                              )}
+                              {!notif.read && !isUrgent && (
+                                <span className="px-2 py-0.5 rounded-md bg-amber-600 text-white font-bold">
+                                  جديد
+                                </span>
+                              )}
+                              <span className="text-[#6B7280] font-mono-num">
+                                {new Date(notif.createdAt).toLocaleString('ar-YE', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  day: 'numeric',
+                                  month: 'short',
+                                })}
                               </span>
-                            )}
-                            <span className="text-[#6B7280] font-mono-num">
-                              {new Date(notif.createdAt).toLocaleString('ar-YE', {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                                day: 'numeric',
-                                month: 'short',
-                              })}
-                            </span>
+                            </div>
+                            <h3 className="text-xs sm:text-sm font-bold text-[#121619]">
+                              {notif.title}
+                            </h3>
+                            <p className="text-xs text-[#4B5563] leading-relaxed">
+                              {notif.body}
+                            </p>
                           </div>
-                          <h3 className="text-xs sm:text-sm font-bold text-[#121619]">
-                            {notif.title}
-                          </h3>
-                          <p className="text-xs text-[#4B5563] leading-relaxed">
-                            {notif.body}
-                          </p>
-                        </div>
 
-                        <div className="flex items-center gap-1 shrink-0">
-                          {onNavigateNotification && (
+                          <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
                               onClick={() => {
-                                if (!notif.read && onMarkNotificationRead) {
-                                  void onMarkNotificationRead(notif.id);
-                                }
-                                onNavigateNotification(notif);
-                                onClose();
+                                void enqueueNotificationVoiceAnnouncement(notif, {
+                                  force: true,
+                                  rate: effectivePrefs.voiceReadoutRate,
+                                  authHeaders,
+                                });
                               }}
-                              title="الانتقال للتفاصيل"
-                              aria-label={`عرض تفاصيل: ${notif.title}`}
-                              className="p-2 rounded-lg bg-[#0E7C5B] text-white hover:bg-[#0B6449] cursor-pointer"
+                              title="قراءة التنبيه صوتياً"
+                              aria-label={`قراءة صوتية: ${notif.title}`}
+                              className="p-2 rounded-lg bg-white border border-[#D1CEC5] text-[#0E7C5B] hover:bg-[#ECFDF5] cursor-pointer"
                             >
-                              <ExternalLink className="w-3.5 h-3.5" />
+                              <Volume2 className="w-3.5 h-3.5" />
                             </button>
-                          )}
-                          {!notif.read && onMarkNotificationRead && (
-                            <button
-                              type="button"
-                              onClick={() => void onMarkNotificationRead(notif.id)}
-                              title="تحديد كمقروء"
-                              aria-label={`تحديد الإشعار كمقروء: ${notif.title}`}
-                              className="p-2 rounded-lg bg-white border border-[#D1CEC5] text-[#0E7C5B] hover:bg-[#ECEAE3] cursor-pointer"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          {onDeleteNotification && (
-                            <button
-                              type="button"
-                              onClick={() => void onDeleteNotification(notif.id)}
-                              title="حذف التنبيه"
-                              aria-label={`حذف الإشعار: ${notif.title}`}
-                              className="p-2 rounded-lg bg-white border border-[#D1CEC5] text-[#6B7280] hover:text-rose-600 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                            {onNavigateNotification && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!notif.read && onMarkNotificationRead) {
+                                    void onMarkNotificationRead(notif.id);
+                                  }
+                                  onNavigateNotification(notif);
+                                  onClose();
+                                }}
+                                title="الانتقال للتفاصيل"
+                                aria-label={`عرض تفاصيل: ${notif.title}`}
+                                className="p-2 rounded-lg bg-[#0E7C5B] text-white hover:bg-[#0B6449] cursor-pointer"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {!notif.read && onMarkNotificationRead && (
+                              <button
+                                type="button"
+                                onClick={() => void onMarkNotificationRead(notif.id)}
+                                title="تحديد كمقروء"
+                                aria-label={`تحديد الإشعار كمقروء: ${notif.title}`}
+                                className="p-2 rounded-lg bg-white border border-[#D1CEC5] text-[#0E7C5B] hover:bg-[#ECEAE3] cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {onDeleteNotification && (
+                              <button
+                                type="button"
+                                onClick={() => void onDeleteNotification(notif.id)}
+                                title="حذف التنبيه"
+                                aria-label={`حذف الإشعار: ${notif.title}`}
+                                className="p-2 rounded-lg bg-white border border-[#D1CEC5] text-[#6B7280] hover:text-rose-600 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    </article>
-                  ))}
+                      </article>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -743,10 +866,86 @@ export const StoreNotificationPrefsModal: React.FC<
                     )}
                     <span>
                       {effectivePrefs.soundEnabled
-                        ? 'صوت التنبيه: مفعل'
-                        : 'صوت التنبيه: صامت'}
+                        ? 'صوت النغمة: مفعل'
+                        : 'صوت النغمة: صامت'}
                     </span>
                   </button>
+
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    data-testid="settings-toggle-voice-readout-btn"
+                    onClick={() => void handleToggleVoiceReadout()}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                      effectivePrefs.voiceReadoutEnabled
+                        ? 'bg-[#0E7C5B] border-[#0E7C5B] text-white'
+                        : 'bg-[#F7F6F2] border-[#D1CEC5] text-[#121619]'
+                    }`}
+                  >
+                    {effectivePrefs.voiceReadoutEnabled ? (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {effectivePrefs.voiceReadoutEnabled
+                        ? 'القراءة الصوتية الفورية: مفعلة'
+                        : 'القراءة الصوتية الفورية: متوقفة'}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Voice Readout Tuning (Urgent Filter & Speed) */}
+                <div className="pt-3 border-t border-[#E2DFD7] flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <label className="inline-flex items-center gap-2 font-semibold text-[#121619] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(effectivePrefs.voiceReadoutUrgentOnly)}
+                      onChange={() =>
+                        void handleUpdatePrefs(
+                          {
+                            voiceReadoutUrgentOnly:
+                              !effectivePrefs.voiceReadoutUrgentOnly,
+                          },
+                          'تم تحديث تصفية القراءة الصوتية.'
+                        )
+                      }
+                      className="rounded text-[#0E7C5B] focus:ring-[#0E7C5B]"
+                    />
+                    <span>قراءة التنبيهات الهامة والعاجلة فقط (طلبات، رحلات، مواعيد، مكالمات)</span>
+                  </label>
+
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[#4B5563] font-semibold">السرعة:</span>
+                    {[
+                      { rate: 0.95, label: 'هادئة' },
+                      { rate: 1.1, label: 'طبيعية' },
+                      { rate: 1.25, label: 'سريعة' },
+                    ].map((opt) => {
+                      const active =
+                        Math.abs((effectivePrefs.voiceReadoutRate || 1.1) - opt.rate) < 0.05;
+                      return (
+                        <button
+                          key={opt.rate}
+                          type="button"
+                          disabled={busyAction}
+                          onClick={() =>
+                            void handleUpdatePrefs(
+                              { voiceReadoutRate: opt.rate },
+                              `تم ضبط سرعة القراءة الصوتية: ${opt.label}.`
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer border transition-colors ${
+                            active
+                              ? 'bg-[#121619] text-white border-[#121619]'
+                              : 'bg-white text-[#4B5563] border-[#D1CEC5] hover:border-[#0E7C5B]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 

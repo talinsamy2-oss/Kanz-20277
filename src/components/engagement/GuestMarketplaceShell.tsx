@@ -880,7 +880,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
       data-app-shell={activeShellMode.id}
       data-density={uiDensity}
       data-display-fit={resolvedSiteContent.defaultDisplayFit || 'auto_fit'}
-      className="min-h-screen kanz-theme-root pb-24 lg:pb-10 transition-colors duration-200"
+      className="min-h-screen kanz-theme-root pb-32 lg:pb-12 transition-colors duration-200"
       data-testid="guest-marketplace-shell"
     >
       <GlobalAnnouncementBar
@@ -925,7 +925,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             </span>
           </button>
 
-          <nav className="hidden md:flex items-center gap-4 lg:gap-6 text-xs lg:text-sm font-semibold text-[#D6CEC0] overflow-x-auto no-scrollbar">
+          <nav className="hidden lg:flex items-center gap-3.5 xl:gap-6 text-xs xl:text-sm font-semibold text-[#D6CEC0]">
             <button
               type="button"
               onClick={() => navigateToSection('storefront')}
@@ -935,7 +935,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                   : 'border-transparent hover:text-[#FAF6EE]'
               }`}
             >
-              {PORTAL_LABELS.storefront.full}
+              <span className="xl:hidden">{PORTAL_LABELS.storefront.short}</span>
+              <span className="hidden xl:inline">{PORTAL_LABELS.storefront.full}</span>
             </button>
             <button
               type="button"
@@ -969,7 +970,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                   : 'border-transparent hover:text-[#FAF6EE]'
               }`}
             >
-              {PORTAL_LABELS.healthcare.full}
+              <span className="xl:hidden">الصحة والعيادات</span>
+              <span className="hidden xl:inline">{PORTAL_LABELS.healthcare.full}</span>
             </button>
             <button
               type="button"
@@ -1004,7 +1006,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
               className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] px-2.5 sm:px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#D4AF5A]"
             >
               <HelpCircle className="w-4 h-4 text-[#D4AF5A] shrink-0" />
-              <span className="hidden sm:inline">دليل التصفح</span>
+              <span className="hidden xl:inline">دليل التصفح</span>
+              <span className="hidden sm:inline xl:hidden">دليل</span>
             </button>
             <AppUpdateButton compactMobile />
             <button
@@ -1029,8 +1032,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
           borderColor: 'var(--kanz-guest-header-border, #093A25)',
         }}
       >
-        <div className="max-w-[1520px] mx-auto px-2.5 sm:px-6 pb-2.5 pt-2 flex flex-nowrap items-center gap-1.5 sm:gap-2">
-          <form onSubmit={handleSearchSubmit} className="flex items-center gap-2 flex-1 min-w-0">
+        <div className="max-w-[1520px] mx-auto px-2.5 sm:px-6 pb-2.5 pt-2 flex flex-col sm:flex-row sm:flex-nowrap sm:items-center gap-2">
+          <form onSubmit={handleSearchSubmit} className="flex items-center gap-2 w-full sm:flex-1 min-w-0">
             <div className="relative flex-1 min-w-0 flex items-center bg-white rounded-xl shadow-xs ring-1 ring-white/10 focus-within:ring-2 focus-within:ring-[#C8A24D]">
               <Search className="w-4 h-4 text-[#78716C] absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -1050,7 +1053,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                 }
                 aria-label="بحث في السوق"
                 className={`kanz-light-input w-full min-h-[40px] sm:min-h-[44px] rounded-xl bg-transparent pr-8 sm:pr-9 ${
-                  searchQuery ? 'pl-[34px]' : 'pl-2.5'
+                  searchQuery ? 'pl-[34px]' : 'pl-3'
                 } sm:pl-[78px] text-xs sm:text-sm text-[#1C1917] placeholder:text-[#8C8478] focus:outline-none truncate`}
               />
               <div className="absolute left-1 sm:left-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
@@ -1115,16 +1118,16 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
             )}
           </form>
 
-          {/* Integrated Governorate Filter Select + Nearby GPS Locate beside Search & Sort */}
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-            <div className="relative flex items-center shrink-0">
-              <MapPin className="w-3.5 h-3.5 text-[#D4AF5A] absolute right-1.5 sm:right-2.5 pointer-events-none" />
+          {/* Integrated Governorate Filter Select + Nearby GPS Locate + Sort Row */}
+          <div className="flex items-center gap-1.5 w-full sm:w-auto shrink-0">
+            <div className="relative flex items-center flex-1 sm:flex-none min-w-0">
+              <MapPin className="w-3.5 h-3.5 text-[#D4AF5A] absolute right-2 sm:right-2.5 pointer-events-none" />
               <select
                 data-testid="guest-top-gov-select"
                 aria-label="فرز حسب المحافظة"
                 value={selectedGov}
                 onChange={(e) => setSelectedGov(e.target.value)}
-                className="min-h-[40px] sm:min-h-[44px] max-w-[90px] sm:max-w-[160px] rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-5 sm:pr-7 pl-1 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
+                className="w-full sm:w-auto min-h-[38px] sm:min-h-[44px] sm:max-w-[160px] rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-6 sm:pr-7 pl-2 sm:pl-3 text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
               >
                 <option value="all" className="text-[#121619] bg-white">المحافظات</option>
                 {resolvedActiveGovs.map((g) => (
@@ -1141,29 +1144,26 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
               disabled={nearbyBusy}
               aria-label="تحديد الأقرب مني"
               title="تحديد منطقتي الحالية (الأقرب مني)"
-              className="min-h-[40px] sm:min-h-[44px] w-[36px] sm:w-auto sm:px-3 rounded-xl border border-[#C8A24D]/45 bg-[#25211A] hover:bg-[#312B22] text-[#E5C97B] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
+              className="min-h-[38px] sm:min-h-[44px] px-2.5 sm:px-3 rounded-xl border border-[#C8A24D]/45 bg-[#25211A] hover:bg-[#312B22] text-[#E5C97B] text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
             >
               <LocateFixed className={`w-3.5 h-3.5 shrink-0 ${nearbyBusy ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline whitespace-nowrap">الأقرب</span>
+              <span className="whitespace-nowrap">الأقرب</span>
             </button>
-          </div>
-
-          {/* Integrated Single-Row Sort Select */}
-          <div className="relative flex items-center shrink-0">
-            <ArrowUpDown className="w-3.5 h-3.5 text-[#D4AF5A] absolute right-1.5 sm:right-3 pointer-events-none" />
-            <select
-              data-testid="guest-top-sort-select"
-              aria-label="ترتيب وفرز النتائج"
-              value={sortBy}
-              onChange={(e) => {
-                const next = e.target.value;
-                setSortBy(next);
-                if (next === 'nearest' && !userGeoPoint) {
-                  void handleLocateNearbyRegion();
-                }
-              }}
-              className="min-h-[40px] sm:min-h-[44px] max-w-[82px] sm:max-w-none rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-5 sm:pr-8 pl-1 sm:pl-3 text-[11px] sm:text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
-            >
+            <div className="relative flex items-center flex-1 sm:flex-none min-w-0">
+              <ArrowUpDown className="w-3.5 h-3.5 text-[#D4AF5A] absolute right-2 sm:right-3 pointer-events-none" />
+              <select
+                data-testid="guest-top-sort-select"
+                aria-label="ترتيب وفرز النتائج"
+                value={sortBy}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setSortBy(next);
+                  if (next === 'nearest' && !userGeoPoint) {
+                    void handleLocateNearbyRegion();
+                  }
+                }}
+                className="w-full sm:w-auto min-h-[38px] sm:min-h-[44px] rounded-xl border border-[#3B352B] bg-[#221F1B] hover:bg-[#2C2822] text-[#F2ECE1] pr-6 sm:pr-8 pl-2 sm:pl-3 text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#C8A24D]"
+              >
               {section === 'storefront' && (
                 <>
                   <option value="default" className="text-[#121619] bg-white">الافتراضي</option>
@@ -1197,7 +1197,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                   <option value="salary" className="text-[#121619] bg-white">الأعلى راتباً</option>
                 </>
               )}
-            </select>
+              </select>
+            </div>
           </div>
 
           {(Boolean(searchQuery.trim()) ||
@@ -1515,12 +1516,12 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                     key={secId}
                     data-section-id="products"
                     id="guest-products-section"
-                    className="space-y-3.5 scroll-mt-20"
+                    className="space-y-3.5 scroll-mt-32"
                     aria-label="جميع المنتجات والعروض"
                   >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <h2 className="text-base sm:text-xl font-extrabold text-[#1C1917] dark:text-stone-100 truncate">
+                  <h2 className="text-base sm:text-xl font-extrabold text-[#1C1917] dark:text-stone-100">
                     {activeFilterStore
                       ? `منتجات: ${formatStoreName(activeFilterStore.name)}`
                       : selectedCategoryObj
@@ -2107,7 +2108,7 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
       {resolvedSiteContent.defaultBottomNavEnabled !== false && (
       <nav
         aria-label="التنقل السفلي للضيف"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 grid grid-cols-6 h-16"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 grid grid-cols-6 h-16"
       >
         <button
           type="button"
@@ -2339,8 +2340,8 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
         onCopyCouponNotice={(code) => notifySystem(`تم نسخ كود الخصم: ${code}`, 'success')}
       />
 
-      {/* Floating Cart Button configured from Admin Control Panel */}
-      {floatingCartPlacement.visible && (
+      {/* Floating Cart Button configured from Admin Control Panel — shown on Storefront or when cart has items */}
+      {floatingCartPlacement.visible && (section === 'storefront' || getCartDraftItemCount(undefined) > 0) && (
         <div
           data-float-side={floatingCartPlacement.side}
           style={
@@ -2368,15 +2369,15 @@ export const GuestMarketplaceShell: React.FC<GuestMarketplaceShellProps> = ({
                   }
                 : undefined
             }
-            className={`group relative inline-flex items-center gap-2 px-3.5 sm:px-4 h-11 ${
+            className={`group relative inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 h-10 sm:h-11 ${
               isCustomFloatingButtonColor(floatingCartConfig.bgColor)
                 ? 'hover:brightness-110 border-white/25'
-                : 'bg-gradient-to-l from-[#0E7C5B] to-[#044732] hover:from-[#0B6449] hover:to-[#033726] text-white border-emerald-300/40'
-            } rounded-full sm:rounded-2xl shadow-2xl border text-xs font-bold transition-all hover:scale-105 active:scale-[0.98] cursor-pointer backdrop-blur-md`}
+                : 'bg-gradient-to-l from-[#0E7C5B] to-[#044732] hover:from-[#0B6449] hover:to-[#033726] text-white border-emerald-300/35'
+            } rounded-full shadow-lg shadow-[#0E7C5B]/25 border text-xs font-bold transition-all hover:scale-[1.03] active:scale-[0.98] cursor-pointer backdrop-blur-md`}
           >
             <ShoppingBag className="w-4 h-4 shrink-0 text-amber-300" />
-            <span className="font-black whitespace-nowrap">{floatingCartConfig.label}</span>
-            <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-amber-400 text-[#121619] text-[11px] font-black font-mono-num flex items-center justify-center shadow-xs tabular-nums">
+            <span className="font-bold whitespace-nowrap">{floatingCartConfig.label}</span>
+            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-[#121619] text-[10px] font-black font-mono-num flex items-center justify-center shadow-xs tabular-nums">
               {getCartDraftItemCount(undefined)}
             </span>
           </button>

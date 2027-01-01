@@ -13,6 +13,7 @@ import {
 import type {
   PlatformCategory,
   StoreAccountType,
+  StoreBusinessSectorId,
   StorePermissionKey,
   StoreMember,
   StoreStaffRole,
@@ -26,6 +27,11 @@ import {
   getDefaultStorePermissions,
   hasStorePermission,
 } from '../../utils/businessEngine';
+import {
+  STORE_SECTOR_LIST,
+  getStoreSectorProfile,
+  inferStoreSector,
+} from '../../utils/accountingSectors';
 import { getMainCategories, getSubCategories } from '../../utils/categoryEngine';
 import { formatYER } from '../../utils/commissionEngine';
 import {
@@ -106,6 +112,9 @@ export const StoreManagerControlPanel: React.FC<StoreManagerControlPanelProps> =
   const [invoicePrefix, setInvoicePrefix] = useState(currBiz.invoicePrefix);
   const [receiptFooter, setReceiptFooter] = useState(currBiz.receiptFooterNote || '');
   const [wholesaleEnabled, setWholesaleEnabled] = useState(currBiz.wholesaleEnabled);
+  const [businessSector, setBusinessSector] = useState<StoreBusinessSectorId>(
+    () => inferStoreSector(store).id
+  );
   const [savingSettings, setSavingSettings] = useState(false);
 
   // Categories State
@@ -172,6 +181,7 @@ export const StoreManagerControlPanel: React.FC<StoreManagerControlPanelProps> =
     setInvoicePrefix(biz.invoicePrefix);
     setReceiptFooter(biz.receiptFooterNote || '');
     setWholesaleEnabled(biz.wholesaleEnabled);
+    setBusinessSector(inferStoreSector(store).id);
     setSelectedMainCatId(store.categoryId || '');
     setSelectedSubCatId(store.subCategoryId || '');
   }, [
@@ -228,6 +238,7 @@ export const StoreManagerControlPanel: React.FC<StoreManagerControlPanelProps> =
             invoicePrefix: invoicePrefix.trim().toUpperCase() || 'INV',
             receiptFooterNote: receiptFooter.trim() || undefined,
             wholesaleEnabled,
+            businessSector,
           },
         }),
       });
@@ -545,6 +556,69 @@ export const StoreManagerControlPanel: React.FC<StoreManagerControlPanelProps> =
                       </option>
                     ))}
                   </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Business Sector / Store Type Accounting Profile */}
+            <div className="pt-5 border-t border-[#E2DFD7] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-[#121619]">
+                    نوع النشاط التجاري (تخصيص النظام المحاسبي ونقطة البيع)
+                  </div>
+                  <p className="text-[11px] text-[#6B7280] mt-0.5">
+                    يضبط فئات المصروفات، أسباب التلف، وحدات القياس المقترحة، وخيارات البيع في الكاشير حسب نشاط متجرك.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const profile = getStoreSectorProfile(businessSector);
+                    setLowStockDefault(String(profile.defaultLowStockThreshold));
+                    setReceiptFooter(profile.receiptHint);
+                    onSuccessToast(
+                      `تم تطبيق الإعدادات المقترحة لقطاع (${profile.shortLabel}) — اضغط حفظ لتأكيدها.`
+                    );
+                  }}
+                  className="min-h-[36px] px-3 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] hover:bg-[#EFECE4] text-[#121619] text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                >
+                  تطبيق القيم المقترحة للقطاع
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {STORE_SECTOR_LIST.map((sec) => {
+                  const selected = businessSector === sec.id;
+                  return (
+                    <button
+                      key={sec.id}
+                      type="button"
+                      onClick={() => setBusinessSector(sec.id)}
+                      className={`text-right p-3 rounded-xl border transition-colors cursor-pointer space-y-1 ${
+                        selected
+                          ? 'bg-[#ECFDF5] border-[#0E7C5B] text-[#065F46]'
+                          : 'bg-[#FAF9F6] border-[#E2DFD7] hover:border-[#0E7C5B]/60 text-[#121619]'
+                      }`}
+                    >
+                      <div className="text-xs font-bold leading-snug">
+                        {sec.shortLabel}
+                      </div>
+                      <div className="text-[11px] text-[#6B7280] line-clamp-2 leading-relaxed">
+                        {sec.examples}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="text-[11px] text-[#4B5563] bg-[#FAF9F6] border border-[#E2DFD7] rounded-xl p-3 space-y-1">
+                <div className="font-bold text-[#121619]">
+                  مميزات قطاع ({getStoreSectorProfile(businessSector).label}):
+                </div>
+                <div>
+                  وحدات مقترحة: {getStoreSectorProfile(businessSector).unitPresets.join(' · ')}
+                </div>
+                <div>
+                  فئات مصروفات: {getStoreSectorProfile(businessSector).expenseCategories.slice(0, 6).join(' · ')}
                 </div>
               </div>
             </div>

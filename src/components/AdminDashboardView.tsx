@@ -71,6 +71,8 @@ const LazyAdminCommunityHubPanel = lazy(() =>
     default: m.AdminCommunityHubPanel,
   }))
 );
+import { LatestDevelopmentsCard } from './admin/LatestDevelopmentsCard';
+import { computeLogisticsHubSummary } from '../utils/logisticsHubStats';
 import type {
   ChatMessage,
   CommissionConfig,
@@ -104,6 +106,7 @@ import type {
   StoreVendor,
   StoreDisplayLayoutId,
   SupportedCurrencyCode,
+  TransportDriverBid,
   TransportVehicleType,
   UserRole,
   WalletProvider,
@@ -385,6 +388,7 @@ interface AdminDashboardViewProps {
   onFetchOtpQueue?: () => Promise<PendingWhatsappOtp[]>;
   onAcknowledgeDocument?: (docId: string) => Promise<void>;
   directTransportRequests?: DirectTransportRequest[];
+  transportBids?: TransportDriverBid[];
   harajListings?: HarajListing[];
   harajReports?: HarajReport[];
   onModerateHarajReport?: (
@@ -523,6 +527,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onFetchOtpQueue,
   onAcknowledgeDocument,
   directTransportRequests = [],
+  transportBids = [],
   harajListings = [],
   harajReports = [],
   onModerateHarajReport,
@@ -1923,6 +1928,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       {/* TAB 1: Executive Overview */}
       {tab === 'overview' && (
         <div className="space-y-6">
+          <LatestDevelopmentsCard
+            summary={computeLogisticsHubSummary({
+              orders,
+              transportRequests: directTransportRequests,
+              transportBids,
+              users,
+              stores,
+              driverWallets,
+            })}
+            onSelectAdminTab={(nextTab) => setTab(nextTab)}
+            onNavigateSection={onNavigateSection}
+          />
           {storefrontAnalytics && (
             <section
               data-testid="storefront-analytics-overview"
@@ -8292,8 +8309,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             stores={stores}
             orders={orders}
             transportRequests={directTransportRequests}
+            transportBids={transportBids}
+            driverWallets={driverWallets}
             governorates={governorates}
             onInspectOrder={onInspectOrder}
+            onNavigateSection={onNavigateSection}
+            onNavigateAdminTab={(nextTab) => setTab(nextTab)}
           />
         </Suspense>
       )}

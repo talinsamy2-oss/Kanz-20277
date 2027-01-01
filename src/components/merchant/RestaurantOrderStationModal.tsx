@@ -13,7 +13,7 @@ import {
   ShieldAlert,
   Volume2,
   VolumeX,
-  Columns,
+  LayoutGrid,
   List,
   Flame,
   Store,
@@ -23,11 +23,12 @@ import {
   Shirt,
   Wrench,
   Boxes,
-  Image as ImageIcon,
   Layers,
   ChevronDown,
   ChevronUp,
   ZoomIn,
+  Trash2,
+  RotateCcw,
 } from 'lucide-react';
 import type {
   PlatformOrder,
@@ -40,11 +41,11 @@ import type {
 import {
   ESCROW_STAGE_LABELS,
   formatYER,
-  isStorePickupOrder,
 } from '../../utils/commissionEngine';
 import { resolveOrderEscrowStage } from '../../utils/accountingEngine';
 import { buildPlatformOrderPdfSpec, type PdfDocumentSpec } from '../../utils/pdfExport';
 import { QrPinBadge } from '../QrPinBadge';
+import { Portal3DVisual, type Portal3DAssetKey } from '../common/Portal3DVisual';
 import {
   STORE_ORDER_PLANS,
   resolveOrderStationStage,
@@ -138,6 +139,80 @@ export function getStationStageIcon(
   }
 }
 
+function getStageDotClass(stage: StationStageKey): string {
+  switch (stage) {
+    case 'pending_approval':
+      return 'bg-amber-500';
+    case 'in_preparation':
+      return 'bg-orange-500';
+    case 'ready_for_pickup':
+      return 'bg-sky-500';
+    case 'with_driver':
+      return 'bg-indigo-500';
+    case 'delivered':
+      return 'bg-emerald-500';
+    case 'disputed_or_cancelled':
+      return 'bg-rose-500';
+    default:
+      return 'bg-[#0E7C5B]';
+  }
+}
+
+function resolveDeskHeroAsset(iconKey: DepartmentIconKey): Portal3DAssetKey {
+  switch (iconKey) {
+    case 'gift':
+    case 'shirt':
+      return 'giftHero';
+    case 'chef':
+      return 'expressMoto';
+    case 'boxes':
+      return 'transportCargo';
+    default:
+      return 'deliveryBox';
+  }
+}
+
+function resolveStage3DAsset(
+  stage: StationStageKey,
+  iconKey: DepartmentIconKey
+): Portal3DAssetKey {
+  const isGiftLike = iconKey === 'gift' || iconKey === 'shirt';
+  switch (stage) {
+    case 'pending_approval':
+      return 'giftPending';
+    case 'in_preparation':
+      return isGiftLike ? 'giftPacking' : 'deliveryBox';
+    case 'ready_for_pickup':
+      return 'giftReady';
+    case 'with_driver':
+      return 'expressMoto';
+    default:
+      return resolveDeskHeroAsset(iconKey);
+  }
+}
+
+function getShortStageTabLabel(
+  stage: StationStageKey,
+  iconKey: DepartmentIconKey
+): string {
+  switch (stage) {
+    case 'all':
+      return 'الكل';
+    case 'pending_approval':
+      return 'جديد';
+    case 'in_preparation':
+      return iconKey === 'gift' ? 'قيد التغليف' : iconKey === 'chef' ? 'قيد الطهي' : 'قيد التجهيز';
+    case 'ready_for_pickup':
+      return 'جاهز';
+    case 'with_driver':
+      return 'في الطريق';
+    case 'delivered':
+      return 'مكتمل';
+    case 'disputed_or_cancelled':
+      return 'مراجعة / ملغي';
+  }
+}
+
 const OrderItemThumbnail: React.FC<{
   src?: string;
   title: string;
@@ -166,11 +241,11 @@ const OrderItemThumbnail: React.FC<{
   if (!hasValidImage) {
     return (
       <div
-        className={`${sizeClass} relative rounded-xl bg-[#F3F1EC] border border-[#DFDBD2] flex items-center justify-center text-[#6B7280] shrink-0`}
+        className={`${sizeClass} relative rounded-2xl bg-[#F4F1EA] flex items-center justify-center text-[#0E7C5B]/75 shrink-0`}
         title={title}
       >
-        {getDepartmentIcon(deptIconKey, 'w-5 h-5 opacity-70')}
-        <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-md bg-[#121619] text-white font-mono-num text-[10px] font-extrabold flex items-center justify-center shadow-xs">
+        {getDepartmentIcon(deptIconKey, 'w-5 h-5')}
+        <span className="absolute -top-1 -right-1 min-w-[19px] h-[19px] px-1 rounded-full bg-[#121619] text-white font-mono-num text-[10px] font-bold flex items-center justify-center shadow-xs">
           {qty}×
         </span>
       </div>
@@ -189,7 +264,7 @@ const OrderItemThumbnail: React.FC<{
         })
       }
       title={`معاينة صورة: ${title}`}
-      className={`${sizeClass} relative rounded-xl overflow-hidden border border-[#DFDBD2] bg-white shrink-0 group cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0E7C5B]`}
+      className={`${sizeClass} relative rounded-2xl overflow-hidden bg-[#F4F1EA] shrink-0 group cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0E7C5B]`}
     >
       <img
         src={src}
@@ -197,7 +272,7 @@ const OrderItemThumbnail: React.FC<{
         onError={() => setFailed(true)}
         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
       />
-      <span className="absolute top-0.5 right-0.5 min-w-[19px] h-4.5 px-1 rounded bg-[#121619]/90 text-white font-mono-num text-[10px] font-extrabold flex items-center justify-center">
+      <span className="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#121619]/85 text-white font-mono-num text-[10px] font-bold flex items-center justify-center">
         {qty}×
       </span>
       <span className="absolute inset-0 bg-black/0 group-hover:bg-black/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
@@ -249,6 +324,7 @@ export const RestaurantOrderStationModal: React.FC<
     setSelectedStage(initialStage);
     if (!open) {
       setConfirmCancelOrder(null);
+      setShowAllDepartmentPlans(false);
     }
   }, [initialStage, open]);
 
@@ -367,7 +443,8 @@ export const RestaurantOrderStationModal: React.FC<
 
   if (!open) return null;
 
-  const STAGES: StationStageKey[] = [
+  const TAB_STAGES: StationStageKey[] = [
+    'all',
     'pending_approval',
     'in_preparation',
     'ready_for_pickup',
@@ -376,59 +453,114 @@ export const RestaurantOrderStationModal: React.FC<
     'disputed_or_cancelled',
   ];
 
+  const QUICK_3D_STAGES: Array<{
+    stage: StationStageKey;
+    label: string;
+    subtitle: string;
+    asset: Portal3DAssetKey;
+    floatVariant: 'primary' | 'alt';
+    accentText: string;
+    activeRing: string;
+  }> = [
+    {
+      stage: 'pending_approval',
+      label: 'طلبات جديدة',
+      subtitle: 'بانتظار الاعتماد',
+      asset: resolveStage3DAsset('pending_approval', displayedPlan.iconKey),
+      floatVariant: 'primary',
+      accentText: 'text-amber-700',
+      activeRing: 'border-amber-400 bg-amber-50/70 ring-1 ring-amber-300/60',
+    },
+    {
+      stage: 'in_preparation',
+      label:
+        displayedPlan.iconKey === 'gift'
+          ? 'قيد التغليف'
+          : displayedPlan.iconKey === 'chef'
+            ? 'قيد الطهي'
+            : 'قيد التجهيز',
+      subtitle:
+        displayedPlan.iconKey === 'gift' ? 'فحص وتغليف فاخر' : 'يُجهّز الآن',
+      asset: resolveStage3DAsset('in_preparation', displayedPlan.iconKey),
+      floatVariant: 'alt',
+      accentText: 'text-[#0E7C5B]',
+      activeRing: 'border-[#0E7C5B] bg-emerald-50/70 ring-1 ring-[#0E7C5B]/40',
+    },
+    {
+      stage: 'ready_for_pickup',
+      label: 'جاهز للتسليم',
+      subtitle: displayedPlan.iconKey === 'gift' ? 'مختوم وآمن' : 'بانتظار التسليم',
+      asset: resolveStage3DAsset('ready_for_pickup', displayedPlan.iconKey),
+      floatVariant: 'primary',
+      accentText: 'text-sky-700',
+      activeRing: 'border-sky-400 bg-sky-50/70 ring-1 ring-sky-300/60',
+    },
+  ];
+
   const ALL_DEPT_PLANS = Object.values(STORE_ORDER_PLANS);
+  const heroAsset = resolveDeskHeroAsset(displayedPlan.iconKey);
+  const emptyAsset = resolveStage3DAsset(selectedStage, displayedPlan.iconKey);
+  const isFiltered = selectedStage !== 'all' || searchQuery.trim().length > 0;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={displayedPlan.stationTitleAr}
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-1.5 sm:p-4"
+      className="fixed inset-0 z-50 bg-[#121619]/60 backdrop-blur-sm flex items-center justify-center p-1.5 sm:p-4"
       dir="rtl"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-[#FAF9F6] border border-[#E2DFD7] rounded-2xl w-full max-w-7xl h-[92dvh] max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
-        {/* Compact Pinned Header Bar */}
-        <div className="shrink-0 px-3.5 py-2.5 sm:px-5 sm:py-3 bg-white border-b border-[#E2DFD7] flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-[210px] flex-1">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#0E7C5B]/10 text-[#0E7C5B] flex items-center justify-center font-bold shrink-0">
-              {getDepartmentIcon(displayedPlan.iconKey, 'w-5 h-5')}
+      <div className="bg-[#FBF9F5] border border-[#E7E2D8] rounded-3xl w-full max-w-6xl h-[92dvh] max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
+        {/* Clean Slim Header with Compact Animated 3D Visual */}
+        <div className="shrink-0 px-3.5 py-2.5 sm:px-6 sm:py-3.5 bg-white/95 backdrop-blur-xs border-b border-[#ECE7DE] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 shrink-0">
+              <Portal3DVisual
+                asset={heroAsset}
+                alt={displayedPlan.stationTitleAr}
+                aspectClassName="aspect-square"
+                roundedClassName="rounded-2xl"
+                floatVariant="primary"
+                eager
+                showFloorGlow={false}
+              />
             </div>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <h1 className="text-sm sm:text-lg font-extrabold text-[#121619] truncate">
-                  {displayedPlan.stationTitleAr}
-                </h1>
-                <span className="text-xs font-bold text-[#0E7C5B] font-mono-num shrink-0">
-                  · {storeOrders.length} طلب
+              <h1 className="text-sm sm:text-lg font-extrabold text-[#121619] truncate leading-tight">
+                {displayedPlan.stationTitleAr}
+              </h1>
+              <p className="text-[11px] sm:text-xs text-[#6B7280] truncate mt-0.5">
+                {store.name}
+                <span aria-hidden="true" className="mx-1.5">·</span>
+                <span className="font-mono-num font-bold text-[#0E7C5B]">
+                  {storeOrders.length} طلب
                 </span>
-              </div>
-              <p className="text-[11px] sm:text-xs text-[#4B5563] truncate">
-                {store.name} · قسم: {displayedPlan.departmentNameAr}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Department Plans Toggle */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Collapsible Plan / Switcher Toggle */}
             <button
               type="button"
               onClick={() => setShowAllDepartmentPlans((prev) => !prev)}
               aria-expanded={showAllDepartmentPlans}
-              className={`px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+              className={`px-2.5 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
                 showAllDepartmentPlans
-                  ? 'bg-[#0E7C5B] border-[#0E7C5B] text-white'
-                  : 'bg-[#F7F6F2] border-[#D1CEC5] text-[#121619] hover:border-[#0E7C5B]'
+                  ? 'bg-[#0E7C5B] text-white'
+                  : 'bg-[#F3F0E8] text-[#121619] hover:bg-[#EAE5D9]'
               }`}
+              title="عرض خطة القسم أو التبديل بين الأقسام"
             >
-              <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              <span>خطط الأقسام ({ALL_DEPT_PLANS.length})</span>
+              <Layers className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">خطة القسم</span>
               {showAllDepartmentPlans ? (
-                <ChevronUp className="w-3.5 h-3.5" />
+                <ChevronUp className="w-3.5 h-3.5 hidden sm:block" />
               ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
+                <ChevronDown className="w-3.5 h-3.5 hidden sm:block" />
               )}
             </button>
 
@@ -439,161 +571,135 @@ export const RestaurantOrderStationModal: React.FC<
                 setSoundEnabled((prev) => !prev);
                 playStationChime();
               }}
-              title={
+              aria-label={soundEnabled ? 'كتم التنبيهات الصوتية' : 'تفعيل التنبيهات الصوتية'}
+              title={soundEnabled ? 'كتم التنبيهات الصوتية' : 'تفعيل التنبيهات الصوتية'}
+              className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
                 soundEnabled
-                  ? 'كتم التنبيهات الصوتية'
-                  : 'تفعيل التنبيهات الصوتية'
-              }
-              className={`p-1.5 sm:p-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                soundEnabled
-                  ? 'bg-emerald-50 border-emerald-300 text-[#065F46]'
-                  : 'bg-white border-[#D1CEC5] text-[#4B5563]'
+                  ? 'bg-emerald-50 text-[#0E7C5B] hover:bg-emerald-100'
+                  : 'bg-[#F3F0E8] text-[#6B7280] hover:bg-[#EAE5D9]'
               }`}
             >
               {soundEnabled ? (
-                <>
-                  <Volume2 className="w-4 h-4 text-[#0E7C5B]" />
-                  <span className="hidden md:inline">التنبيه الصوتي</span>
-                </>
+                <Volume2 className="w-4 h-4" />
               ) : (
-                <>
-                  <VolumeX className="w-4 h-4 text-gray-400" />
-                  <span className="hidden md:inline">مكتوم</span>
-                </>
+                <VolumeX className="w-4 h-4" />
               )}
             </button>
 
-            {/* View Mode Toggle */}
-            <div className="flex items-center p-0.5 sm:p-1 bg-[#F3F1EC] border border-[#D1CEC5] rounded-xl text-[11px] sm:text-xs font-bold">
+            {/* View Toggle */}
+            <div className="flex items-center p-0.5 bg-[#F3F0E8] rounded-full">
               <button
                 type="button"
                 onClick={() => setViewMode('kanban')}
-                className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg flex items-center gap-1 cursor-pointer transition-colors ${
+                aria-label="عرض البطاقات"
+                title="عرض البطاقات"
+                className={`px-2.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1 cursor-pointer transition-all ${
                   viewMode === 'kanban'
                     ? 'bg-white text-[#121619] shadow-xs'
-                    : 'text-[#4B5563] hover:text-[#121619]'
+                    : 'text-[#6B7280] hover:text-[#121619]'
                 }`}
               >
-                <Columns className="w-3.5 h-3.5" />
-                <span>البطاقات</span>
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">بطاقات</span>
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode('list')}
-                className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg flex items-center gap-1 cursor-pointer transition-colors ${
+                aria-label="عرض القائمة"
+                title="عرض القائمة"
+                className={`px-2.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1 cursor-pointer transition-all ${
                   viewMode === 'list'
                     ? 'bg-white text-[#121619] shadow-xs'
-                    : 'text-[#4B5563] hover:text-[#121619]'
+                    : 'text-[#6B7280] hover:text-[#121619]'
                 }`}
               >
                 <List className="w-3.5 h-3.5" />
-                <span>قائمة تفصيلية</span>
+                <span className="hidden sm:inline">قائمة</span>
               </button>
             </div>
 
             <button
               type="button"
               onClick={onClose}
-              aria-label="إغلاق المحطة"
-              className="p-1.5 sm:p-2 rounded-xl border border-[#D1CEC5] text-[#4B5563] hover:text-[#121619] hover:bg-[#F3F1EC] cursor-pointer"
+              aria-label="إغلاق المكتب"
+              className="w-9 h-9 rounded-full bg-[#F3F0E8] text-[#4B5563] hover:text-[#121619] hover:bg-[#EAE5D9] flex items-center justify-center cursor-pointer transition-colors"
             >
-              <X className="w-4 h-4 sm:w-5 sm:h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Unified Scrollable Workspace (Ensures zero stacking and guaranteed reachability of bottom orders) */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5 space-y-4">
-          {/* Compact Department Workflow Plan Card */}
-          <div className="bg-[#F4F7F5] border border-[#DCE5DF] rounded-xl px-3.5 py-2.5 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-extrabold text-[#065F46]">
-                  خطة تشغيل {displayedPlan.departmentNameAr}:
-                </span>
-                <span className="text-[#374151]">
-                  {displayedPlan.planSummaryAr}
-                </span>
+        {/* Unified Scrollable Workspace */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-4 sm:px-6 sm:py-5 space-y-5">
+          {/* Collapsible Department Plan & Switcher (Hidden by default for a clutter-free view) */}
+          {showAllDepartmentPlans && (
+            <div className="bg-white border border-[#EAE5DC] rounded-3xl p-4 space-y-3.5 kanz-sheet-enter">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="space-y-0.5">
+                  <div className="font-extrabold text-[#121619]">
+                    خطة {displayedPlan.departmentNameAr}
+                  </div>
+                  <p className="text-[#6B7280]">{displayedPlan.planSummaryAr}</p>
+                </div>
+                {previewDeptType !== activeStorePlan.storeType && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewDeptType(activeStorePlan.storeType)}
+                    className="text-xs font-bold text-[#0E7C5B] hover:underline cursor-pointer shrink-0"
+                  >
+                    العودة لمتجرك ({activeStorePlan.departmentNameAr})
+                  </button>
+                )}
               </div>
-              {previewDeptType !== activeStorePlan.storeType && (
-                <button
-                  type="button"
-                  onClick={() => setPreviewDeptType(activeStorePlan.storeType)}
-                  className="text-[11px] font-bold text-[#0E7C5B] underline cursor-pointer shrink-0"
-                >
-                  العودة لقسم متجرك ({activeStorePlan.departmentNameAr})
-                </button>
-              )}
-            </div>
 
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5">
-              {displayedPlan.workflowStepsAr.map((step) => (
-                <div
-                  key={step}
-                  className="bg-white/95 border border-[#DCE5DF] rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-[#0E7C5B] flex items-center gap-1.5"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#0E7C5B] shrink-0" />
-                  <span className="leading-snug">{step}</span>
-                </div>
-              ))}
-            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-[#F1EDE5]">
+                {displayedPlan.workflowStepsAr.map((step) => (
+                  <div
+                    key={step}
+                    className="text-xs font-semibold text-[#374151] flex items-start gap-2"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#0E7C5B] shrink-0 mt-1.5" />
+                    <span className="leading-snug">{step}</span>
+                  </div>
+                ))}
+              </div>
 
-            {/* Expandable Department Plans Switcher */}
-            {showAllDepartmentPlans && (
-              <div className="pt-2.5 mt-2 border-t border-[#DCE5DF] space-y-2">
-                <div className="text-xs font-bold text-[#121619]">
-                  اختر قسماً لمعاينة خطته وآلية الطلبات المستقلة الخاصة به:
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2">
-                  {ALL_DEPT_PLANS.map((deptPlan) => {
-                    const selected = previewDeptType === deptPlan.storeType;
-                    const isOwnStore =
-                      activeStorePlan.storeType === deptPlan.storeType;
-                    return (
-                      <button
-                        key={deptPlan.storeType}
-                        type="button"
-                        onClick={() => setPreviewDeptType(deptPlan.storeType)}
-                        className={`p-2.5 rounded-xl border text-right transition-all cursor-pointer flex flex-col gap-1 ${
-                          selected
-                            ? 'bg-[#0E7C5B] border-[#0E7C5B] text-white shadow-xs'
-                            : 'bg-white border-[#D1CEC5] text-[#121619] hover:border-[#0E7C5B]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          {getDepartmentIcon(deptPlan.iconKey, 'w-4 h-4')}
-                          {isOwnStore && (
-                            <span
-                              className={`text-[10px] font-bold ${
-                                selected ? 'text-emerald-100' : 'text-[#0E7C5B]'
-                              }`}
-                            >
-                              قسمك الحالي
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-xs font-extrabold leading-snug">
-                          {deptPlan.departmentNameAr}
-                        </div>
-                        <div
-                          className={`text-[10px] leading-tight line-clamp-2 ${
-                            selected ? 'text-white/90' : 'text-[#4B5563]'
+              <div className="pt-3 border-t border-[#F1EDE5] flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                {ALL_DEPT_PLANS.map((deptPlan) => {
+                  const selected = previewDeptType === deptPlan.storeType;
+                  const isOwnStore = activeStorePlan.storeType === deptPlan.storeType;
+                  return (
+                    <button
+                      key={deptPlan.storeType}
+                      type="button"
+                      onClick={() => setPreviewDeptType(deptPlan.storeType)}
+                      className={`px-3 py-2 rounded-2xl text-xs font-bold whitespace-nowrap flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
+                        selected
+                          ? 'bg-[#0E7C5B] text-white'
+                          : 'bg-[#F6F3EC] text-[#121619] hover:bg-[#ECE7DC]'
+                      }`}
+                    >
+                      {getDepartmentIcon(deptPlan.iconKey, 'w-3.5 h-3.5')}
+                      <span>{deptPlan.departmentNameAr}</span>
+                      {isOwnStore && (
+                        <span
+                          className={`text-[10px] ${
+                            selected ? 'text-emerald-100' : 'text-[#0E7C5B]'
                           }`}
                         >
-                          {deptPlan.actionLabels.approveAndStartShortAr} ·{' '}
-                          {deptPlan.actionLabels.markReadyShortAr}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                          · متجرك
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* Global Error Banner */}
           {actionError && (
-            <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-red-800">
+            <div className="bg-red-50 border border-red-200 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-red-800">
               <span className="font-semibold">{actionError}</span>
               <button
                 type="button"
@@ -605,142 +711,224 @@ export const RestaurantOrderStationModal: React.FC<
             </div>
           )}
 
-          {/* Stages Filter & Search Card */}
-          <div className="bg-white border border-[#E2DFD7] rounded-xl p-2.5 sm:p-3 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 sm:flex-wrap sm:overflow-visible">
-              <button
-                type="button"
-                onClick={() => setSelectedStage('all')}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1 ${
-                  selectedStage === 'all'
-                    ? 'bg-[#121619] text-white border-[#121619]'
-                    : 'bg-[#F7F6F2] border-[#D1CEC5] text-[#4B5563] hover:border-[#0E7C5B]'
-                }`}
-              >
-                <span>الكل</span>
-                <span className="font-mono-num text-[11px] opacity-80">
-                  ({stageCounts.all})
-                </span>
-              </button>
+          {/* Compact Animated 3D Stage Summary Cards (3 Clear Visual Shortcuts) */}
+          <div className="grid grid-cols-3 gap-2 sm:gap-3.5">
+            {QUICK_3D_STAGES.map((item) => {
+              const count = stageCounts[item.stage];
+              const isActive = selectedStage === item.stage;
+              return (
+                <button
+                  key={item.stage}
+                  type="button"
+                  onClick={() =>
+                    setSelectedStage(isActive ? 'all' : item.stage)
+                  }
+                  className={`group text-right rounded-2xl sm:rounded-3xl border p-2 sm:p-3 transition-all cursor-pointer flex flex-col sm:flex-row items-center gap-1.5 sm:gap-3 ${
+                    isActive
+                      ? item.activeRing
+                      : 'bg-white border-[#EAE5DC] hover:border-[#D3CBB9] hover:shadow-xs'
+                  }`}
+                >
+                  <div className="w-11 h-11 sm:w-14 sm:h-14 shrink-0 transition-transform duration-200 group-hover:scale-105">
+                    <Portal3DVisual
+                      asset={item.asset}
+                      alt={item.label}
+                      aspectClassName="aspect-square"
+                      roundedClassName="rounded-2xl"
+                      floatVariant={item.floatVariant}
+                      showFloorGlow={false}
+                      interactiveTilt={false}
+                      eager
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1 text-center sm:text-right">
+                    <div
+                      className={`font-mono-num text-lg sm:text-2xl font-extrabold leading-none ${
+                        count > 0 ? item.accentText : 'text-[#9CA3AF]'
+                      }`}
+                    >
+                      {count}
+                    </div>
+                    <div className="text-[11px] sm:text-xs font-extrabold text-[#121619] mt-1 truncate">
+                      {item.label}
+                    </div>
+                    <div className="hidden md:block text-[11px] text-[#6B7280] truncate">
+                      {item.subtitle}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
 
-              {STAGES.map((st) => {
-                const meta = getStationStageMeta(st, displayedPlan.storeType);
+          {/* Clean Underline Tabs & Inline Search */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#EAE5DC]">
+            <div
+              role="tablist"
+              aria-label="مراحل الطلبات"
+              className="flex items-center gap-4 sm:gap-5 overflow-x-auto no-scrollbar -mb-px"
+            >
+              {TAB_STAGES.map((st) => {
                 const count = stageCounts[st];
                 const active = selectedStage === st;
                 return (
                   <button
                     key={st}
                     type="button"
+                    role="tab"
+                    aria-selected={active}
                     onClick={() => setSelectedStage(st)}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                    className={`pb-2.5 text-xs sm:text-[13px] whitespace-nowrap flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer shrink-0 ${
                       active
-                        ? `${meta.bgLight} ${meta.borderLight} ${meta.textColor} ring-1 ring-current`
-                        : 'bg-white border-[#D1CEC5] text-[#4B5563] hover:border-[#0E7C5B]'
+                        ? 'border-[#0E7C5B] text-[#121619] font-extrabold'
+                        : 'border-transparent text-[#6B7280] font-semibold hover:text-[#121619]'
                     }`}
                   >
-                    {getStationStageIcon(st, displayedPlan.iconKey)}
-                    <span>{meta.labelAr}</span>
-                    {count > 0 && (
+                    {st !== 'all' && (
                       <span
-                        className={`font-mono-num text-[11px] font-extrabold ${
-                          st === 'pending_approval'
-                            ? 'text-amber-700'
-                            : 'opacity-80'
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${getStageDotClass(st)} ${
+                          active ? 'opacity-100' : 'opacity-60'
                         }`}
-                      >
-                        ({count})
-                      </span>
+                      />
                     )}
+                    <span>{getShortStageTabLabel(st, displayedPlan.iconKey)}</span>
+                    <span
+                      className={`font-mono-num text-[11px] ${
+                        active ? 'text-[#0E7C5B] font-bold' : 'text-[#9CA3AF]'
+                      }`}
+                    >
+                      {count}
+                    </span>
                   </button>
                 );
               })}
             </div>
 
-            {/* Quick Search */}
-            <div className="relative w-full xl:w-64 shrink-0">
-              <Search className="w-3.5 h-3.5 text-[#6B7280] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="ابحث بالرمز أو العميل أو الصنف..."
-                className="w-full pr-8 pl-3 py-1.5 text-xs bg-[#F7F6F2] border border-[#D1CEC5] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0E7C5B]"
-              />
+            <div className="w-full lg:w-64 shrink-0 pb-2.5">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#6B7280] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="بحث برمز الطلب أو العميل..."
+                  className="w-full pr-9 pl-3 py-1.5 text-xs bg-[#F3F0E8] rounded-full text-[#121619] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#0E7C5B]/35 focus:bg-white transition-colors"
+                />
+              </div>
             </div>
           </div>
 
-          {/* Orders List / Graphical Cards Region */}
+          {/* Orders Region */}
           <div className="pb-2">
-          {filteredOrders.length === 0 ? (
-            <div className="bg-white border border-[#E2DFD7] rounded-2xl p-12 text-center space-y-3">
-              <div className="w-14 h-14 rounded-2xl bg-[#F7F6F2] border border-[#E2DFD7] text-[#0E7C5B] flex items-center justify-center mx-auto">
-                {getDepartmentIcon(displayedPlan.iconKey, 'w-7 h-7')}
-              </div>
-              <h3 className="text-base font-bold text-[#121619]">
-                {displayedPlan.emptyStateTitleAr}
-              </h3>
-              <p className="text-xs text-[#4B5563] max-w-md mx-auto">
-                {displayedPlan.emptyStateSubtitleAr}
-              </p>
-            </div>
-          ) : viewMode === 'kanban' ? (
-            /* Enhanced Graphical Cards View with Requested Item Photos */
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
-              {filteredOrders.map((order) => {
-                const stage = resolveOrderStationStage(order);
-                const meta = getStationStageMeta(stage, displayedPlan.storeType);
-                const stageLabels = getOrderStationStageLabels(
-                  order,
-                  stage,
-                  displayedPlan.storeType
-                );
-                const isPickupOrder = stageLabels.isPickup;
-                const age = calculateOrderAgeMinutes(order.createdAt);
-                const ageInfo = formatOrderAgeAr(age);
-                const isBusy = actionInProgressId === order.id;
-                const escrowStage = resolveOrderEscrowStage(order);
-
-                return (
-                  <div
-                    key={order.id}
-                    className={`bg-white border rounded-2xl p-4 space-y-3.5 shadow-xs transition-shadow hover:shadow-md ${meta.borderLight}`}
+            {filteredOrders.length === 0 ? (
+              <div className="py-10 sm:py-14 px-4 text-center space-y-4">
+                <div className="w-28 h-28 sm:w-36 sm:h-36 mx-auto">
+                  <Portal3DVisual
+                    asset={emptyAsset}
+                    alt={displayedPlan.emptyStateTitleAr}
+                    aspectClassName="aspect-square"
+                    roundedClassName="rounded-3xl"
+                    floatVariant="primary"
+                    showFloorGlow
+                    interactiveTilt
+                    eager
+                  />
+                </div>
+                <div className="space-y-1.5 max-w-md mx-auto">
+                  <h3 className="text-base sm:text-lg font-extrabold text-[#121619]">
+                    {isFiltered
+                      ? 'لا توجد طلبات في هذا التصنيف حالياً'
+                      : displayedPlan.emptyStateTitleAr}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-[#6B7280] leading-relaxed">
+                    {isFiltered
+                      ? 'جرّب العودة لعرض كل الطلبات أو مسح البحث.'
+                      : displayedPlan.emptyStateSubtitleAr}
+                  </p>
+                </div>
+                {isFiltered && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedStage('all');
+                      setSearchQuery('');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#121619] text-white text-xs font-bold hover:bg-[#272D33] cursor-pointer transition-colors"
                   >
-                    {/* Card Top: Code, Age & Stage (Clean Typography, Zero Pill Clutter) */}
-                    <div className="flex items-start justify-between gap-2 border-b border-[#F2EFE9] pb-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono-num font-extrabold text-sm text-[#121619]">
-                            {order.trackingCode}
-                          </span>
-                          {ageInfo.urgent && stage === 'pending_approval' && (
-                            <span className="inline-flex items-center gap-0.5 text-red-700 text-[11px] font-extrabold">
-                              <Flame className="w-3.5 h-3.5" />
-                              عاجل
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>عرض كل الطلبات</span>
+                  </button>
+                )}
+              </div>
+            ) : viewMode === 'kanban' ? (
+              /* Calm Single-Surface Order Cards */
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
+                {filteredOrders.map((order) => {
+                  const stage = resolveOrderStationStage(order);
+                  const meta = getStationStageMeta(stage, displayedPlan.storeType);
+                  const stageLabels = getOrderStationStageLabels(
+                    order,
+                    stage,
+                    displayedPlan.storeType
+                  );
+                  const isPickupOrder = stageLabels.isPickup;
+                  const age = calculateOrderAgeMinutes(order.createdAt);
+                  const ageInfo = formatOrderAgeAr(age);
+                  const isBusy = actionInProgressId === order.id;
+                  const escrowStage = resolveOrderEscrowStage(order);
+                  const canCancel =
+                    stage === 'pending_approval' ||
+                    (stage === 'ready_for_pickup' &&
+                      (isPickupOrder || order.status !== 'driver_assigned'));
+
+                  return (
+                    <article
+                      key={order.id}
+                      className="bg-white border border-[#EAE5DC] rounded-3xl p-4 sm:p-5 space-y-3.5 transition-all hover:border-[#0E7C5B]/35 hover:shadow-md"
+                    >
+                      {/* Top Row: Tracking Code, Age & Stage Dot */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono-num font-extrabold text-sm text-[#121619]">
+                              {order.trackingCode}
                             </span>
-                          )}
+                            {ageInfo.urgent && stage === 'pending_approval' && (
+                              <span className="inline-flex items-center gap-0.5 text-rose-600 text-[11px] font-extrabold">
+                                <Flame className="w-3.5 h-3.5" />
+                                عاجل
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[#6B7280] flex items-center gap-1.5 mt-0.5">
+                            <span>{ageInfo.text}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate">{order.paymentMethod}</span>
+                          </div>
                         </div>
-                        <div className="text-[11px] text-[#4B5563] flex items-center gap-1.5 mt-0.5">
-                          <Clock className="w-3 h-3" />
-                          <span>{ageInfo.text}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{order.paymentMethod}</span>
+
+                        <div
+                          className={`text-xs font-extrabold flex items-center gap-1.5 shrink-0 ${meta.textColor}`}
+                        >
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${getStageDotClass(stage)}`}
+                          />
+                          <span>{stageLabels.badgeLabel}</span>
                         </div>
                       </div>
 
-                      <div
-                        className={`text-xs font-extrabold flex items-center gap-1 shrink-0 ${meta.textColor}`}
-                      >
-                        {getStationStageIcon(stage, displayedPlan.iconKey)}
-                        <span>{stageLabels.badgeLabel}</span>
-                      </div>
-                    </div>
-
-                    {/* Customer Info */}
-                    <div className="bg-[#FAF9F6] border border-[#EBE8E1] rounded-xl p-3 space-y-1 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-[#121619] truncate">
-                          العميل: {order.customerName}
-                        </span>
+                      {/* Clean Customer Line */}
+                      <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[#F2EFE9]">
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-[#121619] truncate">
+                            {order.customerName}
+                          </div>
+                          <div className="text-[11px] text-[#6B7280] truncate">
+                            {isPickupOrder
+                              ? `استلام مباشر من المتجر · ${store.district}`
+                              : `${order.dropoffGovernorate} · ${order.dropoffDistrict}`}
+                          </div>
+                        </div>
                         <a
                           href={buildWhatsAppCustomerMessage(
                             order,
@@ -750,37 +938,16 @@ export const RestaurantOrderStationModal: React.FC<
                           )}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[#075E54] text-[11px] font-bold hover:underline shrink-0"
+                          aria-label={`مراسلة ${order.customerName} عبر واتساب`}
                           title="مراسلة العميل عبر واتساب"
+                          className="w-9 h-9 rounded-full bg-emerald-50 text-[#075E54] hover:bg-emerald-100 flex items-center justify-center shrink-0 transition-colors"
                         >
-                          <MessageCircle className="w-3.5 h-3.5 text-[#25D366]" />
-                          <span>واتساب</span>
+                          <MessageCircle className="w-4 h-4 text-[#16A34A]" />
                         </a>
                       </div>
-                      <div className="text-[#4B5563] text-[11px] leading-relaxed">
-                        {isPickupOrder
-                          ? `استلام مباشر من مقر المتجر (بدون توصيل / بدون سائق) — ${store.governorate} · ${store.district}`
-                          : `${order.dropoffGovernorate} · ${order.dropoffDistrict}${
-                              order.dropoffAddress ? ` · ${order.dropoffAddress}` : ''
-                            }`}
-                      </div>
-                    </div>
 
-                    {/* Requested Items Visual Gallery & Breakdown (صور الأصناف المطلوبة) */}
-                    <div className="space-y-2">
-                      <div className="text-[11px] font-bold text-[#121619] flex items-center justify-between">
-                        <span className="flex items-center gap-1.5">
-                          <ImageIcon className="w-3.5 h-3.5 text-[#0E7C5B]" />
-                          <span>
-                            {displayedPlan.itemsSectionTitleAr} ({order.items.length})
-                          </span>
-                        </span>
-                        <span className="text-[10px] text-[#4B5563]">
-                          انقر على الصورة للتكبير
-                        </span>
-                      </div>
-
-                      <div className="bg-[#FAF9F6] border border-[#EBE8E1] rounded-xl p-2.5 divide-y divide-[#EBE8E1] space-y-2">
+                      {/* Hairline-Divided Items List (No Nested Boxes) */}
+                      <div className="divide-y divide-[#F2EFE9] border-t border-[#F2EFE9]">
                         {order.items.map((it, idx) => {
                           const itemImg = resolveOrderItemImage(it, products);
                           const unitLbl = resolveOrderItemUnitLabel(it, products);
@@ -789,9 +956,7 @@ export const RestaurantOrderStationModal: React.FC<
                           return (
                             <div
                               key={`${it.productId || idx}-${idx}`}
-                              className={`flex items-center gap-2.5 ${
-                                idx > 0 ? 'pt-2' : ''
-                              }`}
+                              className="flex items-center gap-3 py-2.5 first:pt-3 last:pb-1"
                             >
                               <OrderItemThumbnail
                                 src={itemImg}
@@ -805,16 +970,9 @@ export const RestaurantOrderStationModal: React.FC<
                                 <div className="text-xs font-bold text-[#121619] leading-snug line-clamp-2">
                                   {it.title}
                                 </div>
-                                <div className="text-[11px] text-[#4B5563] flex items-center gap-1.5 mt-0.5 font-mono-num">
-                                  <span>الكمية: {it.qty}</span>
-                                  {unitLbl && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <span>{unitLbl}</span>
-                                    </>
-                                  )}
-                                  <span aria-hidden="true">·</span>
-                                  <span>{formatYER(it.unitPrice)}</span>
+                                <div className="text-[11px] text-[#6B7280] font-mono-num mt-0.5 truncate">
+                                  {unitLbl ? `${unitLbl} · ` : ''}
+                                  {formatYER(it.unitPrice)}
                                 </div>
                               </div>
                               <span className="font-mono-num font-extrabold text-[#0E7C5B] shrink-0 text-xs">
@@ -824,340 +982,284 @@ export const RestaurantOrderStationModal: React.FC<
                           );
                         })}
                       </div>
-                    </div>
 
-                    {/* Pickup PIN & Driver Info (Only for delivery orders) OR Direct Pickup Banner */}
-                    {isPickupOrder ? (
-                      stage !== 'delivered' &&
-                      stage !== 'disputed_or_cancelled' && (
-                        <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2 text-xs text-[#065F46]">
-                          <div className="flex items-center gap-2 font-bold">
+                      {/* Slim Contextual Pickup / PIN Notice */}
+                      {isPickupOrder ? (
+                        stage !== 'delivered' &&
+                        stage !== 'disputed_or_cancelled' && (
+                          <div className="px-3 py-2 rounded-2xl bg-emerald-50/75 text-[11px] font-bold text-[#065F46] flex items-center gap-2">
                             <Store className="w-4 h-4 shrink-0 text-[#0E7C5B]" />
-                            <span>
-                              استلام مباشر من المتجر — يحضر العميل بنفسه (بدون سائق)
-                            </span>
+                            <span>استلام العميل مباشرة من المتجر</span>
                           </div>
-                        </div>
-                      )
-                    ) : (
-                      order.pickupPin &&
-                      stage !== 'delivered' &&
-                      stage !== 'disputed_or_cancelled' && (
-                        <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between gap-2">
-                          <div className="space-y-0.5">
-                            <span className="text-[10px] font-bold text-blue-900 block">
-                              رمز الاستلام والتسليم (PIN):
-                            </span>
-                            <span className="font-mono-num text-sm font-extrabold text-blue-950">
-                              {order.pickupPin}
-                            </span>
-                            {order.driverName && (
-                              <div className="text-[10px] text-blue-800">
-                                المندوب المُسند: {order.driverName}
-                              </div>
-                            )}
+                        )
+                      ) : (
+                        order.pickupPin &&
+                        stage !== 'delivered' &&
+                        stage !== 'disputed_or_cancelled' && (
+                          <div className="px-3 py-2 rounded-2xl bg-sky-50/80 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-[11px] font-semibold text-sky-900 block">
+                                رمز التسليم: <strong className="font-mono-num text-sm text-sky-950">{order.pickupPin}</strong>
+                              </span>
+                              {order.driverName && (
+                                <span className="text-[11px] text-sky-800 truncate block">
+                                  المندوب: {order.driverName}
+                                </span>
+                              )}
+                            </div>
+                            <QrPinBadge
+                              kind="pickup"
+                              trackingCode={order.trackingCode}
+                              pin={order.pickupPin}
+                              size={38}
+                            />
                           </div>
-                          <QrPinBadge
-                            kind="pickup"
-                            trackingCode={order.trackingCode}
-                            pin={order.pickupPin}
-                            size={44}
-                          />
-                        </div>
-                      )
-                    )}
+                        )
+                      )}
 
-                    {/* Financial Summary */}
-                    <div className="flex items-center justify-between text-xs pt-1 border-t border-[#F2EFE9]">
-                      <div className="text-[#4B5563]">
-                        صافي مستحقك:{' '}
-                        <span className="font-mono-num font-bold text-[#0E7C5B]">
+                      {/* Direct Pickup Optional Customer PIN Input */}
+                      {stage === 'ready_for_pickup' && isPickupOrder && (
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          value={customerPinInputs[order.id] || ''}
+                          onChange={(e) =>
+                            setCustomerPinInputs((prev) => ({
+                              ...prev,
+                              [order.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="أدخل رمز العميل (اختياري)"
+                          aria-label={`رمز استلام العميل للطلب ${order.trackingCode}`}
+                          className="w-full px-3.5 py-2 text-xs bg-[#F6F3EC] rounded-2xl font-mono-num text-[#121619] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#0E7C5B]/35 focus:bg-white"
+                        />
+                      )}
+
+                      {/* Payout Summary */}
+                      <div className="flex items-baseline justify-between pt-2.5 border-t border-[#F2EFE9] text-xs">
+                        <span className="text-[#6B7280]">صافي مستحقك</span>
+                        <span className="font-mono-num text-sm font-extrabold text-[#0E7C5B]">
                           {formatYER(order.financials.merchantNetPayout)}
                         </span>
                       </div>
-                      <span className="text-[11px] text-[#6B7280] font-mono-num">
-                        الإجمالي: {formatYER(order.financials.orderSubtotal)}
-                      </span>
-                    </div>
 
-                    {/* Stage Transition Action Buttons (Tailored per Store Plan) */}
-                    <div className="pt-1 space-y-2">
-                      {stage === 'pending_approval' && (
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {/* Footer: Single Crisp Primary Action + Quiet Icon Utilities */}
+                      <div className="flex items-center gap-2 pt-0.5">
+                        {stage === 'pending_approval' && (
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() =>
                               handleAdvanceStatus(order, 'merchant_confirmed')
                             }
-                            className="sm:col-span-2 w-full py-2.5 px-3 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
+                            className="flex-1 py-2.5 px-3.5 bg-[#0E7C5B] text-white text-xs font-bold rounded-2xl hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5 transition-colors"
                           >
-                            {getDepartmentIcon(
-                              displayedPlan.iconKey,
-                              'w-4 h-4'
-                            )}
-                            <span>
-                              {displayedPlan.actionLabels.approveAndStartAr}
+                            {getDepartmentIcon(displayedPlan.iconKey, 'w-4 h-4')}
+                            <span className="truncate">
+                              {displayedPlan.actionLabels.approveAndStartShortAr}
                             </span>
                           </button>
+                        )}
+
+                        {stage === 'in_preparation' && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              handleAdvanceStatus(order, 'awaiting_driver')
+                            }
+                            className="flex-1 py-2.5 px-3.5 bg-[#121619] text-white text-xs font-bold rounded-2xl hover:bg-[#272D33] disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5 transition-colors"
+                          >
+                            <PackageCheck className="w-4 h-4" />
+                            <span className="truncate">
+                              {isPickupOrder
+                                ? 'جاهز للاستلام'
+                                : displayedPlan.actionLabels.markReadyShortAr}
+                            </span>
+                          </button>
+                        )}
+
+                        {stage === 'ready_for_pickup' &&
+                          (isPickupOrder ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                const pin = (
+                                  customerPinInputs[order.id] || ''
+                                ).trim();
+                                handleAdvanceStatus(
+                                  order,
+                                  'delivered',
+                                  pin ? { deliveryPin: pin } : undefined
+                                );
+                              }}
+                              className="flex-1 py-2.5 px-3.5 bg-[#0E7C5B] text-white text-xs font-bold rounded-2xl hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5 transition-colors"
+                            >
+                              <CheckCircle2 className="w-4 h-4" />
+                              <span className="truncate">تأكيد تسليم العميل</span>
+                            </button>
+                          ) : order.status === 'driver_assigned' ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                handleAdvanceStatus(order, 'picked_up')
+                              }
+                              className="flex-1 py-2.5 px-3.5 bg-indigo-600 text-white text-xs font-bold rounded-2xl hover:bg-indigo-700 disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5 transition-colors"
+                            >
+                              <Bike className="w-4 h-4" />
+                              <span className="truncate">
+                                {displayedPlan.actionLabels.handoverDriverShortAr}
+                              </span>
+                            </button>
+                          ) : (
+                            <div className="flex-1 min-w-0 py-2.5 px-3 rounded-2xl bg-indigo-50 text-[11px] font-bold text-indigo-800 flex items-center justify-center gap-1.5">
+                              <Bike className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">بانتظار كابتن توصيل</span>
+                            </div>
+                          ))}
+
+                        {stage === 'with_driver' && (
+                          <div className="flex-1 min-w-0 py-2.5 px-3 rounded-2xl bg-indigo-50 text-xs font-bold text-indigo-900 flex items-center justify-center gap-1.5 truncate">
+                            <Bike className="w-4 h-4 shrink-0" />
+                            <span className="truncate">
+                              {order.driverName || 'مع المندوب'}
+                            </span>
+                          </div>
+                        )}
+
+                        {stage === 'delivered' && (
+                          <div className="flex-1 min-w-0 py-2.5 px-3 rounded-2xl bg-emerald-50 text-xs font-bold text-[#065F46] flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1 shrink-0">
+                              <CheckCircle2 className="w-4 h-4" />
+                              <span>مكتمل</span>
+                            </span>
+                            <span className="text-[11px] font-mono-num truncate">
+                              {ESCROW_STAGE_LABELS[escrowStage]}
+                            </span>
+                          </div>
+                        )}
+
+                        {stage === 'disputed_or_cancelled' && (
+                          <div className="flex-1 min-w-0 py-2.5 px-3 rounded-2xl bg-rose-50 text-xs font-bold text-rose-800 truncate">
+                            {order.disputeReason
+                              ? order.disputeReason
+                              : order.status === 'cancelled'
+                                ? 'طلب ملغي'
+                                : meta.labelAr}
+                          </div>
+                        )}
+
+                        {/* Quiet Utility Icon: PDF Invoice */}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenPdfSpec?.(
+                              buildPlatformOrderPdfSpec(order, 'merchant')
+                            )
+                          }
+                          aria-label={`فاتورة الطلب ${order.trackingCode} PDF`}
+                          title="فاتورة الطلب PDF"
+                          className="w-10 h-10 shrink-0 rounded-2xl bg-[#F3F0E8] text-[#121619] hover:bg-[#E7E1D5] flex items-center justify-center cursor-pointer transition-colors"
+                        >
+                          <FileText className="w-4 h-4 text-[#0E7C5B]" />
+                        </button>
+
+                        {/* Quiet Utility Icon: Cancel Order */}
+                        {canCancel && (
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() => setConfirmCancelOrder(order)}
-                            className="w-full py-2.5 px-2 bg-red-50 border border-red-200 text-red-700 text-xs font-bold rounded-xl hover:bg-red-100 disabled:opacity-50 cursor-pointer"
+                            aria-label={`إلغاء الطلب ${order.trackingCode}`}
+                            title={displayedPlan.actionLabels.rejectOrCancelAr}
+                            className="w-10 h-10 shrink-0 rounded-2xl bg-rose-50 text-rose-600 hover:bg-rose-100 disabled:opacity-50 flex items-center justify-center cursor-pointer transition-colors"
                           >
-                            {displayedPlan.actionLabels.rejectOrCancelAr}
+                            <Trash2 className="w-4 h-4" />
                           </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              /* Clean Single-Row List View */
+              <div className="bg-white border border-[#EAE5DC] rounded-3xl overflow-hidden divide-y divide-[#F1EDE5]">
+                {filteredOrders.map((order) => {
+                  const stage = resolveOrderStationStage(order);
+                  const meta = getStationStageMeta(stage, displayedPlan.storeType);
+                  const stageLabels = getOrderStationStageLabels(
+                    order,
+                    stage,
+                    displayedPlan.storeType
+                  );
+                  const isPickupOrder = stageLabels.isPickup;
+                  const age = calculateOrderAgeMinutes(order.createdAt);
+                  const ageInfo = formatOrderAgeAr(age);
+                  const isBusy = actionInProgressId === order.id;
+                  const canCancel =
+                    stage === 'pending_approval' ||
+                    (stage === 'ready_for_pickup' &&
+                      (isPickupOrder || order.status !== 'driver_assigned'));
+
+                  return (
+                    <div
+                      key={order.id}
+                      className="p-3.5 sm:px-5 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[#FBF9F5] transition-colors"
+                    >
+                      <div className="flex items-start gap-3 min-w-0 flex-1">
+                        {/* Stacked Item Thumbnails */}
+                        <div className="flex items-center -space-x-2 space-x-reverse shrink-0">
+                          {order.items.slice(0, 2).map((it, idx) => (
+                            <OrderItemThumbnail
+                              key={`${it.productId || idx}-${idx}`}
+                              src={resolveOrderItemImage(it, products)}
+                              title={it.title}
+                              qty={it.qty}
+                              deptIconKey={displayedPlan.iconKey}
+                              sizeClass="w-11 h-11"
+                              priceText={formatYER(it.unitPrice * it.qty)}
+                              onPreview={setPreviewImageItem}
+                            />
+                          ))}
                         </div>
-                      )}
 
-                      {stage === 'in_preparation' && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() =>
-                            handleAdvanceStatus(order, 'awaiting_driver')
-                          }
-                          className="w-full py-2.5 px-4 bg-blue-600 text-white text-xs font-bold rounded-xl hover:bg-blue-700 disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5 shadow-xs"
-                        >
-                          <PackageCheck className="w-4 h-4" />
-                          <span>
-                            {isPickupOrder
-                              ? 'جاهز للاستلام من المتجر'
-                              : displayedPlan.actionLabels.markReadyAr}
-                          </span>
-                        </button>
-                      )}
-
-                      {stage === 'ready_for_pickup' &&
-                        (isPickupOrder ? (
-                          <div className="space-y-2">
-                            <div className="py-2 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-[#065F46] flex items-center gap-1.5">
-                              <Store className="w-3.5 h-3.5 shrink-0 text-[#0E7C5B]" />
-                              <span>
-                                جاهز بالمتجر — بانتظار حضور العميل للاستلام
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                maxLength={6}
-                                value={customerPinInputs[order.id] || ''}
-                                onChange={(e) =>
-                                  setCustomerPinInputs((prev) => ({
-                                    ...prev,
-                                    [order.id]: e.target.value,
-                                  }))
-                                }
-                                placeholder="رمز العميل (اختياري)"
-                                aria-label={`رمز استلام العميل للطلب ${order.trackingCode}`}
-                                className="w-36 px-2.5 py-2 text-xs bg-white border border-[#D1CEC5] rounded-xl font-mono-num focus:outline-none focus:ring-1 focus:ring-[#0E7C5B]"
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-mono-num font-extrabold text-[#121619]">
+                              {order.trackingCode}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 font-bold ${meta.textColor}`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${getStageDotClass(stage)}`}
                               />
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => {
-                                  const pin = (
-                                    customerPinInputs[order.id] || ''
-                                  ).trim();
-                                  handleAdvanceStatus(
-                                    order,
-                                    'delivered',
-                                    pin ? { deliveryPin: pin } : undefined
-                                  );
-                                }}
-                                className="flex-1 py-2.5 px-3 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5 shadow-xs"
-                              >
-                                <CheckCircle2 className="w-4 h-4" />
-                                <span>تأكيد تسليم الطلب للعميل</span>
-                              </button>
-                            </div>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => setConfirmCancelOrder(order)}
-                              className="w-full py-2 px-2 bg-red-50 border border-red-200 text-red-700 text-[11px] font-bold rounded-xl hover:bg-red-100 disabled:opacity-50 cursor-pointer"
-                            >
-                              {displayedPlan.actionLabels.rejectOrCancelAr}
-                            </button>
-                          </div>
-                        ) : order.status === 'driver_assigned' ? (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleAdvanceStatus(order, 'picked_up')}
-                            className="w-full py-2.5 px-4 bg-indigo-600 text-white text-xs font-bold rounded-xl hover:bg-indigo-700 disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5 shadow-xs"
-                          >
-                            <Bike className="w-4 h-4" />
-                            <span>
-                              {displayedPlan.actionLabels.handoverDriverAr}
-                              {order.driverName ? ` (${order.driverName})` : ''}
+                              {stageLabels.badgeLabel}
                             </span>
-                          </button>
-                        ) : (
-                          <div className="grid grid-cols-3 gap-2 items-center">
-                            <div className="col-span-2 py-2.5 px-3 rounded-xl bg-indigo-50 border border-indigo-200 text-[11px] font-bold text-indigo-900 flex items-center gap-1.5">
-                              <Bike className="w-3.5 h-3.5 shrink-0 text-indigo-600" />
-                              <span className="truncate">
-                                بانتظار قبول كابتن توصيل للاستلام
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => setConfirmCancelOrder(order)}
-                              className="py-2.5 px-2 bg-red-50 border border-red-200 text-red-700 text-[11px] font-bold rounded-xl hover:bg-red-100 disabled:opacity-50 cursor-pointer"
-                            >
-                              {displayedPlan.actionLabels.rejectOrCancelAr}
-                            </button>
-                          </div>
-                        ))}
-
-                      {stage === 'with_driver' && (
-                        <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 flex items-center justify-between">
-                          <span className="font-semibold flex items-center gap-1.5">
-                            <Bike className="w-4 h-4" />
-                            <span>{meta.labelAr}</span>
-                          </span>
-                          <span className="text-[11px] font-bold text-indigo-700">
-                            {order.driverName || 'مع المندوب'}
-                          </span>
-                        </div>
-                      )}
-
-                      {stage === 'delivered' && (
-                        <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-[#065F46] flex items-center justify-between font-bold">
-                          <span className="flex items-center gap-1.5">
-                            <CheckCircle2 className="w-4 h-4" />
-                            <span>{meta.labelAr}</span>
-                          </span>
-                          <span className="text-[11px] font-mono-num">
-                            {ESCROW_STAGE_LABELS[escrowStage]}
-                          </span>
-                        </div>
-                      )}
-
-                      {stage === 'disputed_or_cancelled' && (
-                        <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1">
-                          <div className="font-bold flex items-center gap-1.5">
-                            <AlertTriangle className="w-4 h-4 text-rose-600" />
-                            <span>
-                              {order.status === 'cancelled'
-                                ? 'طلب ملغي'
-                                : meta.labelAr}
+                            <span className="text-[#9CA3AF] font-mono-num">
+                              · {ageInfo.text}
                             </span>
                           </div>
-                          {order.disputeReason && (
-                            <p className="text-[11px] text-rose-800">
-                              السبب: {order.disputeReason}
-                            </p>
-                          )}
-                        </div>
-                      )}
-
-                      {/* PDF Invoice Button */}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenPdfSpec?.(
-                            buildPlatformOrderPdfSpec(order, 'merchant')
-                          )
-                        }
-                        className="w-full py-2 bg-white border border-[#D1CEC5] text-[#121619] hover:border-[#0E7C5B] text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-[#0E7C5B]" />
-                        <span>فاتورة الطلب PDF</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            /* Detailed Compact List View with Visual Thumbnails Strip */
-            <div className="bg-white border border-[#E2DFD7] rounded-2xl overflow-hidden divide-y divide-[#E2DFD7]">
-              {filteredOrders.map((order) => {
-                const stage = resolveOrderStationStage(order);
-                const meta = getStationStageMeta(stage, displayedPlan.storeType);
-                const stageLabels = getOrderStationStageLabels(
-                  order,
-                  stage,
-                  displayedPlan.storeType
-                );
-                const isPickupOrder = stageLabels.isPickup;
-                const age = calculateOrderAgeMinutes(order.createdAt);
-                const ageInfo = formatOrderAgeAr(age);
-                const isBusy = actionInProgressId === order.id;
-
-                return (
-                  <div
-                    key={order.id}
-                    className="p-4 sm:p-5 space-y-3 hover:bg-[#FAF9F6]"
-                  >
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                      <div className="space-y-1.5 min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="font-mono-num font-extrabold text-sm text-[#121619]">
-                            {order.trackingCode}
-                          </span>
-                          <span aria-hidden="true" className="text-[#9CA3AF]">
-                            ·
-                          </span>
-                          <span
-                            className={`font-bold flex items-center gap-1 ${meta.textColor}`}
-                          >
-                            {getStationStageIcon(stage, displayedPlan.iconKey)}
-                            <span>{stageLabels.labelAr}</span>
-                          </span>
-                          <span aria-hidden="true" className="text-[#9CA3AF]">
-                            ·
-                          </span>
-                          <span className="text-[#4B5563] font-mono-num flex items-center gap-1">
-                            <Clock className="w-3 h-3" />
-                            <span>{ageInfo.text}</span>
-                          </span>
-                        </div>
-                        <div className="text-sm font-bold text-[#121619]">
-                          {isPickupOrder
-                            ? `${order.customerName} — استلام مباشر من المتجر (بدون توصيل)`
-                            : `${order.customerName} — ${order.dropoffGovernorate} (${order.dropoffDistrict})`}
-                        </div>
-
-                        {/* Horizontal Visual Item Thumbnails Strip */}
-                        <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                          {order.items.map((it, idx) => {
-                            const itemImg = resolveOrderItemImage(it, products);
-                            return (
-                              <div
-                                key={`${it.productId || idx}-${idx}`}
-                                className="flex items-center gap-2 bg-white border border-[#E2DFD7] rounded-xl p-1.5 pr-1.5 pl-2.5"
-                              >
-                                <OrderItemThumbnail
-                                  src={itemImg}
-                                  title={it.title}
-                                  qty={it.qty}
-                                  deptIconKey={displayedPlan.iconKey}
-                                  sizeClass="w-10 h-10"
-                                  priceText={formatYER(it.unitPrice * it.qty)}
-                                  onPreview={setPreviewImageItem}
-                                />
-                                <div className="text-xs">
-                                  <div className="font-bold text-[#121619] max-w-[160px] truncate">
-                                    {it.title}
-                                  </div>
-                                  <div className="text-[11px] text-[#4B5563] font-mono-num">
-                                    {it.qty} × {formatYER(it.unitPrice)}
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })}
+                          <div className="text-sm font-bold text-[#121619] truncate">
+                            {order.customerName}
+                            <span className="text-xs font-normal text-[#6B7280] mr-2">
+                              {isPickupOrder
+                                ? 'استلام من المتجر'
+                                : `${order.dropoffGovernorate} · ${order.dropoffDistrict}`}
+                            </span>
+                          </div>
+                          <div className="text-xs text-[#6B7280] truncate">
+                            {order.items.map((it) => `${it.title} (${it.qty})`).join('، ')}
+                          </div>
                         </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <span className="font-mono-num font-extrabold text-[#0E7C5B] text-sm ml-2">
+                        <span className="font-mono-num font-extrabold text-[#0E7C5B] text-sm ml-1">
                           {formatYER(order.financials.merchantNetPayout)}
                         </span>
 
@@ -1170,10 +1272,10 @@ export const RestaurantOrderStationModal: React.FC<
                           )}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="px-3 py-1.5 rounded-xl border border-emerald-300 bg-emerald-50 text-[#065F46] text-xs font-bold flex items-center gap-1 hover:bg-emerald-100"
+                          aria-label="واتساب"
+                          className="w-9 h-9 rounded-full bg-emerald-50 text-[#16A34A] hover:bg-emerald-100 flex items-center justify-center transition-colors"
                         >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          <span>واتساب</span>
+                          <MessageCircle className="w-4 h-4" />
                         </a>
 
                         <button
@@ -1183,10 +1285,25 @@ export const RestaurantOrderStationModal: React.FC<
                               buildPlatformOrderPdfSpec(order, 'merchant')
                             )
                           }
-                          className="px-3 py-1.5 rounded-xl border border-[#0E7C5B] text-[#0E7C5B] text-xs font-bold hover:bg-[#0E7C5B]/5 cursor-pointer"
+                          aria-label="فاتورة PDF"
+                          title="فاتورة PDF"
+                          className="w-9 h-9 rounded-full bg-[#F3F0E8] text-[#0E7C5B] hover:bg-[#E7E1D5] flex items-center justify-center cursor-pointer transition-colors"
                         >
-                          فاتورة PDF
+                          <FileText className="w-4 h-4" />
                         </button>
+
+                        {canCancel && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setConfirmCancelOrder(order)}
+                            aria-label="إلغاء الطلب"
+                            title="إلغاء الطلب"
+                            className="w-9 h-9 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-100 disabled:opacity-50 flex items-center justify-center cursor-pointer transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
 
                         {stage === 'pending_approval' && (
                           <button
@@ -1195,7 +1312,7 @@ export const RestaurantOrderStationModal: React.FC<
                             onClick={() =>
                               handleAdvanceStatus(order, 'merchant_confirmed')
                             }
-                            className="px-4 py-1.5 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer"
+                            className="px-4 py-2 bg-[#0E7C5B] text-white text-xs font-bold rounded-full hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer"
                           >
                             {displayedPlan.actionLabels.approveAndStartShortAr}
                           </button>
@@ -1208,7 +1325,7 @@ export const RestaurantOrderStationModal: React.FC<
                             onClick={() =>
                               handleAdvanceStatus(order, 'awaiting_driver')
                             }
-                            className="px-4 py-1.5 bg-blue-600 text-white text-xs font-bold rounded-xl hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                            className="px-4 py-2 bg-[#121619] text-white text-xs font-bold rounded-full hover:bg-[#272D33] disabled:opacity-50 cursor-pointer"
                           >
                             {isPickupOrder
                               ? 'جاهز للاستلام'
@@ -1224,9 +1341,9 @@ export const RestaurantOrderStationModal: React.FC<
                               onClick={() =>
                                 handleAdvanceStatus(order, 'delivered')
                               }
-                              className="px-4 py-1.5 bg-[#0E7C5B] text-white text-xs font-bold rounded-xl hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer"
+                              className="px-4 py-2 bg-[#0E7C5B] text-white text-xs font-bold rounded-full hover:bg-[#0B6449] disabled:opacity-50 cursor-pointer"
                             >
-                              تأكيد تسليم العميل
+                              تأكيد التسليم
                             </button>
                           ) : order.status === 'driver_assigned' ? (
                             <button
@@ -1235,70 +1352,59 @@ export const RestaurantOrderStationModal: React.FC<
                               onClick={() =>
                                 handleAdvanceStatus(order, 'picked_up')
                               }
-                              className="px-4 py-1.5 bg-indigo-600 text-white text-xs font-bold rounded-xl hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                              className="px-4 py-2 bg-indigo-600 text-white text-xs font-bold rounded-full hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
                             >
                               {displayedPlan.actionLabels.handoverDriverShortAr}
                             </button>
                           ) : (
-                            <span className="px-3 py-1.5 bg-indigo-50 border border-indigo-200 text-indigo-900 text-[11px] font-bold rounded-xl">
+                            <span className="px-3 py-1.5 bg-indigo-50 text-indigo-800 text-[11px] font-bold rounded-full">
                               بانتظار كابتن
                             </span>
                           ))}
                       </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Slim Pinned Footer Summary Strip */}
-        <div className="shrink-0 px-3.5 py-2.5 sm:px-5 sm:py-3 bg-white border-t border-[#E2DFD7] flex flex-wrap items-center justify-between gap-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#4B5563]">
+        {/* Slim Footer */}
+        <div className="shrink-0 px-4 py-2.5 sm:px-6 sm:py-3 bg-white border-t border-[#ECE7DE] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#6B7280]">
             <span>
-              {displayedPlan.stageMeta.pending_approval.labelAr}:{' '}
-              <strong className="text-amber-700 font-mono-num font-bold">
-                {stageCounts.pending_approval}
-              </strong>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {displayedPlan.stageMeta.in_preparation.labelAr}:{' '}
-              <strong className="text-orange-700 font-mono-num font-bold">
-                {stageCounts.in_preparation}
-              </strong>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {displayedPlan.stageMeta.ready_for_pickup.labelAr}:{' '}
-              <strong className="text-blue-700 font-mono-num font-bold">
-                {stageCounts.ready_for_pickup}
-              </strong>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {displayedPlan.stageMeta.with_driver.labelAr}:{' '}
-              <strong className="text-indigo-700 font-mono-num font-bold">
+              في الطريق:{' '}
+              <strong className="text-indigo-700 font-mono-num">
                 {stageCounts.with_driver}
               </strong>
             </span>
             <span aria-hidden="true">·</span>
             <span>
-              مكتملة:{' '}
-              <strong className="text-emerald-700 font-mono-num font-bold">
+              مكتمل:{' '}
+              <strong className="text-[#0E7C5B] font-mono-num">
                 {stageCounts.delivered}
               </strong>
             </span>
+            {stageCounts.disputed_or_cancelled > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>
+                  مراجعة/ملغي:{' '}
+                  <strong className="text-rose-600 font-mono-num">
+                    {stageCounts.disputed_or_cancelled}
+                  </strong>
+                </span>
+              </>
+            )}
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2 bg-[#121619] text-white font-bold rounded-xl hover:bg-[#272D33] cursor-pointer"
+            className="px-5 py-2 rounded-full bg-[#121619] text-white font-bold hover:bg-[#272D33] cursor-pointer transition-colors"
           >
-            إغلاق المحطة
+            إغلاق
           </button>
         </div>
       </div>
@@ -1314,32 +1420,31 @@ export const RestaurantOrderStationModal: React.FC<
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl max-w-md w-full max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-[#E2DFD7]"
+            className="bg-white rounded-3xl max-w-md w-full max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-[#EAE5DC]"
           >
-            <div className="p-3.5 border-b border-[#E2DFD7] flex items-center justify-between gap-2 shrink-0">
+            <div className="p-4 border-b border-[#F1EDE5] flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
                 <h3 className="text-sm font-extrabold text-[#121619] truncate">
                   {previewImageItem.title}
                 </h3>
-                <div className="text-xs text-[#4B5563] font-mono-num">
-                  الكمية المطلوبة: {previewImageItem.qty} ·{' '}
-                  {previewImageItem.priceText}
+                <div className="text-xs text-[#6B7280] font-mono-num">
+                  الكمية: {previewImageItem.qty} · {previewImageItem.priceText}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setPreviewImageItem(null)}
                 aria-label="إغلاق المعاينة"
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-[#F7F6F2] text-[#4B5563] shrink-0 cursor-pointer"
+                className="w-9 h-9 flex items-center justify-center rounded-full bg-[#F3F0E8] hover:bg-[#E7E1D5] text-[#4B5563] shrink-0 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="bg-[#FAF9F6] p-4 flex items-center justify-center">
+            <div className="bg-[#FBF9F5] p-4 flex items-center justify-center">
               <img
                 src={previewImageItem.src}
                 alt={previewImageItem.title}
-                className="max-h-[60vh] w-full object-contain rounded-xl"
+                className="max-h-[60vh] w-full object-contain rounded-2xl"
               />
             </div>
           </div>
@@ -1363,11 +1468,11 @@ export const RestaurantOrderStationModal: React.FC<
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto shadow-2xl border border-[#E2DFD7]"
+            className="bg-white rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto shadow-2xl border border-[#EAE5DC]"
           >
-            <div className="p-4 sm:p-5 border-b border-[#F2EFE9] flex items-start justify-between gap-3">
+            <div className="p-5 border-b border-[#F1EDE5] flex items-start justify-between gap-3">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
                   <AlertTriangle className="w-5 h-5" />
                 </div>
                 <div>
@@ -1377,8 +1482,8 @@ export const RestaurantOrderStationModal: React.FC<
                   >
                     تأكيد إلغاء الطلب
                   </h3>
-                  <p className="text-xs text-[#4B5563] mt-0.5 font-mono-num">
-                    رقم الطلب: {confirmCancelOrder.trackingCode} ·{' '}
+                  <p className="text-xs text-[#6B7280] mt-0.5 font-mono-num">
+                    {confirmCancelOrder.trackingCode} ·{' '}
                     {confirmCancelOrder.customerName}
                   </p>
                 </div>
@@ -1388,40 +1493,38 @@ export const RestaurantOrderStationModal: React.FC<
                 disabled={actionInProgressId === confirmCancelOrder.id}
                 onClick={() => setConfirmCancelOrder(null)}
                 aria-label="إغلاق رسالة التأكيد"
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-[#F7F6F2] text-[#4B5563] shrink-0 cursor-pointer disabled:opacity-50"
+                className="w-9 h-9 flex items-center justify-center rounded-full bg-[#F3F0E8] hover:bg-[#E7E1D5] text-[#4B5563] shrink-0 cursor-pointer disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 sm:p-5 space-y-3">
+            <div className="p-5 space-y-4">
               <p
                 id="station-cancel-confirm-desc"
                 className="text-xs sm:text-sm text-[#374151] leading-relaxed"
               >
-                هل أنت متأكد من رغبتك في إلغاء هذا الطلب؟ في حال التأكيد لن
-                يمكن التراجع عن الإلغاء، وسيتم إرجاع المبلغ المدفوع (إن وجد)
-                إلى محفظة العميل تلقائياً.
+                هل أنت متأكد من إلغاء هذا الطلب؟ لن يمكن التراجع بعد التأكيد،
+                وسيُعاد أي مبلغ مدفوع إلى محفظة العميل تلقائياً.
               </p>
 
-              <div className="bg-[#FAF9F6] border border-[#E2DFD7] rounded-xl p-3 flex items-center justify-between text-xs">
-                <span className="text-[#4B5563]">
-                  عدد الأصناف: {confirmCancelOrder.items.length}
+              <div className="bg-[#FBF9F5] rounded-2xl px-4 py-3 flex items-center justify-between text-xs">
+                <span className="text-[#6B7280]">
+                  الأصناف: {confirmCancelOrder.items.length}
                 </span>
                 <span className="font-mono-num font-extrabold text-[#121619]">
-                  الإجمالي:{' '}
                   {formatYER(confirmCancelOrder.financials.orderSubtotal)}
                 </span>
               </div>
 
-              <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-2">
+              <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2">
                 <button
                   type="button"
                   disabled={actionInProgressId === confirmCancelOrder.id}
                   onClick={() => setConfirmCancelOrder(null)}
-                  className="px-4 py-2.5 rounded-xl border border-[#D1CEC5] bg-white text-[#121619] text-xs font-bold hover:bg-[#F7F6F2] cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2.5 rounded-full bg-[#F3F0E8] text-[#121619] text-xs font-bold hover:bg-[#E7E1D5] cursor-pointer disabled:opacity-50"
                 >
-                  تراجع وإبقاء الطلب
+                  تراجع
                 </button>
                 <button
                   type="button"
@@ -1431,11 +1534,11 @@ export const RestaurantOrderStationModal: React.FC<
                     await handleAdvanceStatus(targetOrder, 'cancelled');
                     setConfirmCancelOrder(null);
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-red-600 text-white text-xs font-extrabold hover:bg-red-700 cursor-pointer disabled:opacity-50"
+                  className="px-5 py-2.5 rounded-full bg-rose-600 text-white text-xs font-extrabold hover:bg-rose-700 cursor-pointer disabled:opacity-50"
                 >
                   {actionInProgressId === confirmCancelOrder.id
-                    ? 'جاري إلغاء الطلب...'
-                    : 'نعم، تأكيد إلغاء الطلب'}
+                    ? 'جارٍ الإلغاء...'
+                    : 'نعم، إلغاء الطلب'}
                 </button>
               </div>
             </div>

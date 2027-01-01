@@ -15,6 +15,10 @@ import {
 import {
   buildGenderMatchedTtsStyle,
   buildTtsStyleDirective,
+  inferSpeechEngineMode,
+  mergeAiAssistantSettings,
+  resolveSpeechEngineOrder,
+  sanitizeSpeechEngineOrder,
 } from '../../utils/kanzAiHelpers';
 
 test('runLahgtnaVoiceCalibrationAudit validates all 5 Yemeni dialect presets (male & female pairs) and detune math', () => {
@@ -157,3 +161,42 @@ test('buildGenderMatchedTtsStyle never applies male elder merchant prompt to fem
   });
   assert.ok(/male/i.test(storefrontMaleStyle));
 });
+
+test('speech engine priority chain: granular ordering, fallback resolution, and mode inference', () => {
+  // 1. Sanitization fills missing and guarantees all core engines
+  const order1 = sanitizeSpeechEngineOrder(['piper', 'gemini']);
+  assert.deepEqual(order1, ['piper', 'gemini', 'azure', 'browser']);
+
+  // 2. Resolve speech engine order filters out browser and preserves user sequence
+  const resolve1 = resolveSpeechEngineOrder({ speechEngineOrder: ['piper', 'azure', 'gemini', 'browser'] });
+  assert.deepEqual(resolve1, ['piper', 'azure', 'gemini']);
+
+  const resolve2 = resolveSpeechEngineOrder({ speechEngineOrder: ['gemini', 'piper', 'azure', 'browser'] });
+  assert.deepEqual(resolve2, ['gemini', 'piper', 'azure']);
+
+  // 3. Infer mode
+  assert.equal(inferSpeechEngineMode(['azure', 'gemini', 'piper', 'browser']), 'auto_hybrid');
+  assert.equal(inferSpeechEngineMode(['azure', 'piper', 'gemini', 'browser']), 'azure_preferred');
+  assert.equal(inferSpeechEngineMode(['gemini', 'azure', 'piper', 'browser']), 'gemini_preferred');
+  assert.equal(inferSpeechEngineMode(['piper', 'azure', 'gemini', 'browser']), 'piper_preferred');
+  assert.equal(inferSpeechEngineMode(['gemini', 'piper', 'azure', 'browser']), 'custom_order');
+
+  // 4. Persistence through mergeAiAssistantSettings
+  const merged = mergeAiAssistantSettings({
+    speechEngineOrder: ['piper', 'azure', 'gemini', 'browser'],
+    speechEngine: 'piper_preferred',
+  });
+  assert.deepEqual(merged.speechEngineOrder, ['piper', 'azure', 'gemini', 'browser']);
+  assert.equal(merged.primarySpeechEngine, 'piper');
+  assert.equal(merged.speechEngine, 'piper_preferred');
+
+  // 5. Defaults prioritize Gemini Live / Gemini Neural first
+  const defaultMerged = mergeAiAssistantSettings(undefined);
+  assert.equal(defaultMerged.speechEngine, 'gemini_preferred');
+  assert.equal(defaultMerged.primarySpeechEngine, 'gemini');
+  assert.deepEqual(defaultMerged.speechEngineOrder, ['gemini', 'azure', 'piper', 'browser']);
+  assert.deepEqual(sanitizeSpeechEngineOrder(undefined), ['gemini', 'azure', 'piper', 'browser']);
+  assert.deepEqual(resolveSpeechEngineOrder(undefined), ['gemini', 'azure', 'piper']);
+  assert.deepEqual(sanitizeSpeechEngineOrder(undefined, 'auto_hybrid'), ['azure', 'gemini', 'piper', 'browser']);
+});
+

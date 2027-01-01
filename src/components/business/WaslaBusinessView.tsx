@@ -44,6 +44,8 @@ import {
   groupKanzBusinessTabs,
   resolveBusinessTabGroup,
 } from '../../utils/merchantStorefrontHelpers';
+import { inferStoreSector } from '../../utils/accountingSectors';
+import type { FinanceReportSubTab } from './FinanceReportsPanel';
 import { UnifiedAccountingBridge } from '../merchant/UnifiedAccountingBridge';
 import type {
   AccessibleBusinessStore,
@@ -190,6 +192,8 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
   const [invoiceComposePreset, setInvoiceComposePreset] = useState<
     'sale' | 'purchase' | null
   >(null);
+  const [financeInitialSubTab, setFinanceInitialSubTab] =
+    useState<FinanceReportSubTab>('overview');
 
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -976,6 +980,7 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
           {/* Unified Executive Accounting Overview & Quick Actions */}
           <UnifiedAccountingBridge
             storeName={workspace.store.name}
+            sectorLabel={inferStoreSector(workspace.store).shortLabel}
             summary={overviewStats.unifiedAccounting}
             formatPrice={formatYER}
             activePlatformOrdersCount={overviewStats.activePlatformOrdersCount}
@@ -986,8 +991,19 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
               if (tab === 'invoices' && preset) {
                 setInvoiceComposePreset(preset);
               }
+              if (tab === 'finance') {
+                setFinanceInitialSubTab('overview');
+              }
               setActiveTab(tab);
             }}
+            onOpenDailyClosing={
+              canPerm('view_financial_reports')
+                ? () => {
+                    setFinanceInitialSubTab('closing');
+                    setActiveTab('finance');
+                  }
+                : undefined
+            }
             onExportFinancialPdf={
               canPerm('view_financial_reports')
                 ? () => {
@@ -1200,6 +1216,7 @@ export const WaslaBusinessView: React.FC<WaslaBusinessViewProps> = ({
             categories={categories}
             governorates={governorates}
             isOnline={isOnline}
+            initialSubTab={financeInitialSubTab}
             onRefresh={refreshAll}
             onApiRequest={apiRequest}
             onQueueOffline={handleQueueOffline}

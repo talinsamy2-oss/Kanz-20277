@@ -21,6 +21,7 @@ import {
   resolveSpeechEngineOrder,
   sanitizeAiConversationHistory,
   sanitizeAiPromptText,
+  sanitizeSpeechEngineOrder,
   splitArabicTextForTts,
   validateAiImageAttachment,
   type AiAssistantMode,
@@ -32,8 +33,10 @@ import {
   mimeTypeFromFilename,
 } from './mediaFileHelpers';
 import type {
+  AiAssistantSettings,
   GeminiPrebuiltVoiceName,
   PlatformUser,
+  VoiceSpeechEngine,
   YemeniDialectRegion,
 } from '../src/types/platform';
 import {
@@ -691,6 +694,53 @@ export function registerAiRoutes({
   const SERVER_TTS_CACHE_MAX = 160;
   const SERVER_TTS_CACHE_TTL_MS = 60 * 60_000;
   const serverTtsAudioCache = new Map<string, ServerTtsCacheEntry>();
+  let lastVoiceConfigSignature = '';
+
+  function syncTtsCacheWithSettings(settings: Partial<AiAssistantSettings> | null | undefined): void {
+    const order = resolveSpeechEngineOrder(settings);
+    const sig = [
+      settings?.activePersonaId || '',
+      settings?.voiceName || '',
+      settings?.dialect || '',
+      settings?.ttsModel || '',
+      settings?.useServerGeminiTts === false ? '0' : '1',
+      settings?.speechEngine || '',
+      order.join('-'),
+      String(settings?.defaultRate ?? ''),
+    ].join('|');
+    if (lastVoiceConfigSignature && lastVoiceConfigSignature !== sig) {
+      serverTtsAudioCache.clear();
+    }
+    lastVoiceConfigSignature = sig;
+  }
+
+  function resolveRequestEngineOrder(
+    settings: Partial<AiAssistantSettings> | null | undefined,
+    reqSpeechEngine?: string,
+    reqSpeechEngineOrder?: unknown
+  ): Array<'azure' | 'gemini' | 'piper'> {
+    if (Array.isArray(reqSpeechEngineOrder) && reqSpeechEngineOrder.length > 0) {
+      return sanitizeSpeechEngineOrder(
+        reqSpeechEngineOrder,
+        (reqSpeechEngine as VoiceSpeechEngine | undefined) || settings?.speechEngine
+      ).filter(
+        (e): e is 'azure' | 'gemini' | 'piper' => e === 'azure' || e === 'gemini' || e === 'piper'
+      );
+    }
+    if (typeof reqSpeechEngine === 'string' && reqSpeechEngine.trim()) {
+      return sanitizeSpeechEngineOrder(undefined, reqSpeechEngine as VoiceSpeechEngine).filter(
+        (e): e is 'azure' | 'gemini' | 'piper' => e === 'azure' || e === 'gemini' || e === 'piper'
+      );
+    }
+    return resolveSpeechEngineOrder(settings);
+  }
+
+  function expectedDiskEngineForPrimary(primary?: 'azure' | 'gemini' | 'piper'): string | null {
+    if (primary === 'gemini') return 'gemini_neural';
+    if (primary === 'azure') return 'azure_ye_neural';
+    if (primary === 'piper') return 'piper_neural_local';
+    return null;
+  }
 
   function getGeminiTtsHealthStatus(useServerGeminiTts: boolean): {
     geminiTtsStatus: 'ready' | 'cooldown' | 'disabled' | 'unconfigured';
@@ -738,6 +788,7 @@ export function registerAiRoutes({
     const { settings, persona, voiceName, dialect } = resolveActiveAiPersona(
       db.config?.aiAssistantSettings
     );
+    syncTtsCacheWithSettings(settings);
     const privateState = resolveEffectivePrivateAiState({
       config: db.config,
       dbSecret: db.privateAiSecret,
@@ -747,6 +798,7 @@ export function registerAiRoutes({
     const localNeuralTts = getLocalNeuralTtsStatus();
     const azureSpeech = getAzureSpeechStatus();
     const geminiHealth = getGeminiTtsHealthStatus(settings.useServerGeminiTts !== false);
+    const effectiveOrder = sanitizeSpeechEngineOrder(settings.speechEngineOrder, settings.speechEngine);
     res.json({
       aiConfigured,
       geminiTtsAvailable:
@@ -777,7 +829,9 @@ export function registerAiRoutes({
       activePersonaName: persona.name,
       activeVoiceName: voiceName,
       activeDialect: dialect,
-      speechEngine: settings.speechEngine || 'auto_hybrid',
+      speechEngine: settings.speechEngine || 'gemini_preferred',
+      primarySpeechEngine: settings.primarySpeechEngine || effectiveOrder[0] || 'gemini',
+      speechEngineOrder: effectiveOrder,
       voiceLibraries: {
         engine: 'Lahgtna-OmniVoice',
         calibration: voiceCalibration,
@@ -791,10 +845,12 @@ export function registerAiRoutes({
 
   app.get('/api/ai/tts/public/health', (_req, res) => {
     const { settings } = resolveActiveAiPersona(db.config?.aiAssistantSettings);
+    syncTtsCacheWithSettings(settings);
     const localNeuralTts = getLocalNeuralTtsStatus();
     const azureSpeech = getAzureSpeechStatus();
     const aiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
     const geminiHealth = getGeminiTtsHealthStatus(settings.useServerGeminiTts !== false);
+    const effectiveOrder = sanitizeSpeechEngineOrder(settings.speechEngineOrder, settings.speechEngine);
     res.json({
       aiConfigured,
       geminiTtsAvailable:
@@ -815,7 +871,9 @@ export function registerAiRoutes({
       azureSpeechLabel: azureSpeech.engineLabelAr,
       arabicFallbackAvailable: true,
       ttsModel: settings.ttsModel || 'gemini-3.8-flash-tts',
-      speechEngine: settings.speechEngine || 'auto_hybrid',
+      speechEngine: settings.speechEngine || 'gemini_preferred',
+      primarySpeechEngine: settings.primarySpeechEngine || effectiveOrder[0] || 'gemini',
+      speechEngineOrder: effectiveOrder,
     });
   });
 
@@ -2152,6 +2210,9 @@ export function registerAiRoutes({
       ttsModel?: string;
       speechRate?: number;
       section?: string;
+      speechEngine?: string;
+      speechEngineOrder?: unknown;
+      bypassCache?: boolean;
       preferGeminiNeural?: boolean;
     };
 
@@ -2258,13 +2319,24 @@ export function registerAiRoutes({
             section: resolvedSection,
           });
 
+    syncTtsCacheWithSettings(settings);
+    const engineOrder = resolveRequestEngineOrder(
+      settings,
+      body.speechEngine,
+      body.speechEngineOrder
+    );
+    const bypassCache = body.bypassCache === true;
+    const resolvedGender: 'male' | 'female' =
+      resolvedVoice === 'Kore' || resolvedVoice === 'Zephyr' ? 'female' : 'male';
+    const expectedDiskEngine = expectedDiskEngineForPrimary(engineOrder[0]);
+
     const ttsStyleKey = crypto
       .createHash('sha256')
-      .update(`${persona.id}|${persona.gender}|${styleDirective}`)
+      .update(`${persona.id}|${resolvedGender}|${styleDirective}`)
       .digest('hex')
       .slice(0, 16);
-    const ttsCacheKey = `v7|${ttsText}|${resolvedTtsModel}|${resolvedVoice}|${resolvedDialect}|${resolvedSection || 'default'}|${resolvedRate}|${ttsStyleKey}|${useGeminiEngine ? 'g' : 'c'}`;
-    const cachedHit = getCachedServerTts(ttsCacheKey);
+    const ttsCacheKey = `v8|${ttsText}|${resolvedTtsModel}|${resolvedVoice}|${resolvedDialect}|${resolvedSection || 'default'}|${resolvedRate}|${ttsStyleKey}|${engineOrder.join('-')}|${useGeminiEngine ? 'g' : 'c'}`;
+    const cachedHit = bypassCache ? null : getCachedServerTts(ttsCacheKey);
     if (cachedHit) {
       res.json({
         audioBase64: cachedHit.clips[0],
@@ -2283,7 +2355,7 @@ export function registerAiRoutes({
       return;
     }
 
-    if (!callerDisablesGemini) {
+    if (!callerDisablesGemini && !bypassCache) {
       const naturalCandidate =
         formatNaturalArabicForTts(rawText, 640, resolvedDialect) || rawText;
       const diskCandidates = Array.from(
@@ -2293,13 +2365,16 @@ export function registerAiRoutes({
       let diskClip: ReturnType<typeof getSovereignVoiceClipFromDisk> = null;
       for (const candidateText of diskCandidates) {
         for (const candidateRate of rateCandidates) {
-          diskClip = getSovereignVoiceClipFromDisk(resolvedVoiceBankDir, {
+          const hit = getSovereignVoiceClipFromDisk(resolvedVoiceBankDir, {
             ttsText: candidateText,
             voiceName: resolvedVoice,
             dialect: resolvedDialect,
             speechRate: candidateRate,
           });
-          if (diskClip) break;
+          if (hit && (!expectedDiskEngine || hit.engine === expectedDiskEngine)) {
+            diskClip = hit;
+            break;
+          }
         }
         if (diskClip) break;
       }
@@ -2327,8 +2402,6 @@ export function registerAiRoutes({
       }
     }
 
-    const engineOrder = resolveSpeechEngineOrder(settings);
-
     let synthesizedResult: {
       audioBase64: string;
       clips: string[];
@@ -2344,7 +2417,7 @@ export function registerAiRoutes({
           const azureResult = await synthesizeAzureYeWav({
             text: ttsText,
             speechRate: resolvedRate,
-            gender: persona?.gender === 'male' ? 'male' : persona?.gender === 'female' ? 'female' : null,
+            gender: resolvedGender,
           });
           if (azureResult?.wavBase64) {
             synthesizedResult = {
@@ -2487,6 +2560,9 @@ export function registerAiRoutes({
       ttsModel?: string;
       speechRate?: number;
       section?: string;
+      speechEngine?: string;
+      speechEngineOrder?: unknown;
+      bypassCache?: boolean;
       preferGeminiNeural?: boolean;
     };
     const rawText = sanitizeAiPromptText(body.text, 240);
@@ -2569,13 +2645,24 @@ export function registerAiRoutes({
       personaStylePrompt: persona.ttsStylePrompt,
       section: resolvedSection,
     });
+    syncTtsCacheWithSettings(settings);
+    const engineOrder = resolveRequestEngineOrder(
+      settings,
+      body.speechEngine,
+      body.speechEngineOrder
+    );
+    const bypassCache = body.bypassCache === true;
+    const resolvedGender: 'male' | 'female' =
+      resolvedVoice === 'Kore' || resolvedVoice === 'Zephyr' ? 'female' : 'male';
+    const expectedDiskEngine = expectedDiskEngineForPrimary(engineOrder[0]);
+
     const publicStyleKey = crypto
       .createHash('sha256')
-      .update(`${persona.id}|${persona.gender}|${styleDirective}`)
+      .update(`${persona.id}|${resolvedGender}|${styleDirective}`)
       .digest('hex')
       .slice(0, 16);
-    const publicCacheKey = `pub_v7|${ttsText}|${resolvedTtsModel}|${resolvedVoice}|${resolvedDialect}|${resolvedSection || 'default'}|${resolvedRate}|${publicStyleKey}|${useGeminiEngine ? 'g' : 'c'}`;
-    const cachedHit = getCachedServerTts(publicCacheKey);
+    const publicCacheKey = `pub_v8|${ttsText}|${resolvedTtsModel}|${resolvedVoice}|${resolvedDialect}|${resolvedSection || 'default'}|${resolvedRate}|${publicStyleKey}|${engineOrder.join('-')}|${useGeminiEngine ? 'g' : 'c'}`;
+    const cachedHit = bypassCache ? null : getCachedServerTts(publicCacheKey);
     if (cachedHit) {
       res.json({
         audioBase64: cachedHit.clips[0],
@@ -2593,7 +2680,7 @@ export function registerAiRoutes({
       return;
     }
 
-    if (!callerDisablesGemini) {
+    if (!callerDisablesGemini && !bypassCache) {
       const naturalCandidate =
         formatNaturalArabicForTts(rawText, 240, resolvedDialect) || rawText;
       const diskCandidates = Array.from(
@@ -2603,13 +2690,16 @@ export function registerAiRoutes({
       let diskClip: ReturnType<typeof getSovereignVoiceClipFromDisk> = null;
       for (const candidateText of diskCandidates) {
         for (const candidateRate of rateCandidates) {
-          diskClip = getSovereignVoiceClipFromDisk(resolvedVoiceBankDir, {
+          const hit = getSovereignVoiceClipFromDisk(resolvedVoiceBankDir, {
             ttsText: candidateText,
             voiceName: resolvedVoice,
             dialect: resolvedDialect,
             speechRate: candidateRate,
           });
-          if (diskClip) break;
+          if (hit && (!expectedDiskEngine || hit.engine === expectedDiskEngine)) {
+            diskClip = hit;
+            break;
+          }
         }
         if (diskClip) break;
       }
@@ -2636,8 +2726,6 @@ export function registerAiRoutes({
       }
     }
 
-    const engineOrder = resolveSpeechEngineOrder(settings);
-
     let pubSynthesizedResult: {
       audioBase64: string;
       clips: string[];
@@ -2653,6 +2741,7 @@ export function registerAiRoutes({
           const azureResult = await synthesizeAzureYeWav({
             text: ttsText,
             speechRate: resolvedRate,
+            gender: resolvedGender,
           });
           if (azureResult?.wavBase64) {
             pubSynthesizedResult = {

@@ -387,7 +387,7 @@ export const HelperCharactersAdminTab: React.FC<HelperCharactersAdminTabProps> =
                   </div>
                   <input
                     type="range"
-                    min={72}
+                    min={48}
                     max={128}
                     step={2}
                     value={config.characterSizePx}
@@ -405,7 +405,7 @@ export const HelperCharactersAdminTab: React.FC<HelperCharactersAdminTabProps> =
                   </div>
                   <input
                     type="range"
-                    min={64}
+                    min={44}
                     max={112}
                     step={2}
                     value={config.mobileCharacterSizePx}

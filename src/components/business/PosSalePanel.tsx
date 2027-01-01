@@ -24,6 +24,7 @@ import {
 } from '../../utils/businessEngine';
 import { WALLET_LABELS, formatYER } from '../../utils/commissionEngine';
 import { normalizeBarcode } from '../../utils/catalogBarcode';
+import { inferStoreSector } from '../../utils/accountingSectors';
 import { buildBusinessInvoicePdfSpec, type PdfDocumentSpec } from '../../utils/pdfExport';
 import { BarcodeCameraModal } from '../BarcodeCameraModal';
 import { DocumentExportModal } from './DocumentExportModal';
@@ -50,8 +51,10 @@ export const PosSalePanel: React.FC<BusinessCommonProps> = ({
   const { store, products, contacts } = workspace;
   const settings = store.businessSettings;
   const allowNegative = Boolean(settings?.allowNegativeStock);
+  const sector = useMemo(() => inferStoreSector(store), [store]);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('all');
   const [barcodeInput, setBarcodeInput] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [cart, setCart] = useState<PosCartLine[]>([]);
@@ -61,6 +64,10 @@ export const PosSalePanel: React.FC<BusinessCommonProps> = ({
   const [invoiceDiscountInput, setInvoiceDiscountInput] = useState('0');
   const [paymentMethod, setPaymentMethod] = useState<WalletProvider>('cod');
   const [paidAmountInput, setPaidAmountInput] = useState('');
+  const [cashTenderedInput, setCashTenderedInput] = useState('');
+  const [posModeId, setPosModeId] = useState(sector.posModeTags[0]?.id || '');
+  const [posRefValue, setPosRefValue] = useState('');
+  const [posNote, setPosNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [lastReceipt, setLastReceipt] = useState<BusinessInvoice | null>(null);
   const [exportSpec, setExportSpec] = useState<PdfDocumentSpec | null>(null);
@@ -70,16 +77,34 @@ export const PosSalePanel: React.FC<BusinessCommonProps> = ({
     [products]
   );
 
+  const productCategories = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of physicalProducts) {
+      const cat = (p.category || '').trim();
+      if (cat) set.add(cat);
+    }
+    return Array.from(set).slice(0, 12);
+  }, [physicalProducts]);
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return physicalProducts.slice(0, 24);
-    return physicalProducts.filter(
+    const byCat =
+      selectedCategory === 'all'
+        ? physicalProducts
+        : physicalProducts.filter((p) => (p.category || '').trim() === selectedCategory);
+    if (!q) return byCat.slice(0, 32);
+    return byCat.filter(
       (p) =>
         p.title.toLowerCase().includes(q) ||
         (p.barcode || '').toLowerCase().includes(q) ||
         (p.sku || '').toLowerCase().includes(q)
     );
-  }, [physicalProducts, searchQuery]);
+  }, [physicalProducts, searchQuery, selectedCategory]);
+
+  const activePosMode = useMemo(
+    () => sector.posModeTags.find((m) => m.id === posModeId) || sector.posModeTags[0],
+    [sector, posModeId]
+  );
 
   const customers = useMemo(
     () =>
@@ -203,6 +228,11 @@ export const PosSalePanel: React.FC<BusinessCommonProps> = ({
       paidAmountInput.trim() === '' ? totals.grandTotal : Math.max(0, Math.round(Number(paidAmountInput) || 0));
     const cleanInvoiceDiscount = Math.max(0, Math.round(Number(invoiceDiscountInput) || 0));
 
+    const noteParts = [`نقطة البيع (${sector.shortLabel})`];
+    if (activePosMode) noteParts.push(activePosMode.label);
+    if (posRefValue.trim()) noteParts.push(posRefValue.trim());
+    if (posNote.trim()) noteParts.push(posNote.trim());
+
     const payload = {
       invoiceType: 'sale',
       contactId: contactId || undefined,
@@ -220,7 +250,17 @@ export const PosSalePanel: React.FC<BusinessCommonProps> = ({
       paidAmount: resolvedPaid,
       paymentMethod,
       operationId: opId,
-      notes: 'بيع سريع عبر نقطة البيع (POS)',
+      notes: noteParts.join(' · '),
+    };
+
+    const resetAfterSave = () => {
+      setCart([]);
+      setPaidAmountInput('');
+      setCashTenderedInput('');
+      setInvoiceDiscountInput('0');
+      setPosRefValue('');
+      setPosNote('');
+      setCustomerPhone('');
     };
 
     if (!isOnline) {
@@ -231,9 +271,7 @@ export const PosSalePanel: React.FC<BusinessCommonProps> = ({
         payload,
         `بيع POS بقيمة ${formatYER(totals.grandTotal)}`
       );
-      setCart([]);
-      setPaidAmountInput('');
-      setInvoiceDiscountInput('0');
+      resetAfterSave();
       return;
     }
 
@@ -247,10 +285,7 @@ export const PosSalePanel: React.FC<BusinessCommonProps> = ({
         }
       );
       setLastReceipt(res.invoice);
-      setCart([]);
-      setPaidAmountInput('');
-      setInvoiceDiscountInput('0');
-      setCustomerPhone('');
+      resetAfterSave();
       onSuccessToast(`تم إصدار فاتورة البيع ${res.invoice.invoiceNumber} بنجاح.`);
       await onRefresh();
     } catch (err) {
@@ -278,10 +313,15 @@ export const PosSalePanel: React.FC<BusinessCommonProps> = ({
       <div className="lg:col-span-7 space-y-4">
         <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-[#121619] flex items-center gap-2">
-              <ScanBarcode className="w-5 h-5 text-[#0E7C5B]" />
-              <span>نقطة البيع بالباركود (POS)</span>
-            </h2>
+            <div className="min-w-0">
+              <h2 className="text-base font-bold text-[#121619] flex items-center gap-2">
+                <ScanBarcode className="w-5 h-5 text-[#0E7C5B] shrink-0" />
+                <span>نقطة البيع بالباركود (POS)</span>
+              </h2>
+              <div className="text-[11px] text-[#6B7280] mt-0.5">
+                مخصصة لقطاع: {sector.shortLabel}
+              </div>
+            </div>
             <button
               type="button"
               onClick={() => setScannerOpen(true)}
@@ -328,6 +368,36 @@ export const PosSalePanel: React.FC<BusinessCommonProps> = ({
               />
             </div>
           </div>
+
+          {productCategories.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('all')}
+                className={`min-h-[34px] px-3 rounded-lg text-xs font-bold shrink-0 whitespace-nowrap cursor-pointer border transition-colors ${
+                  selectedCategory === 'all'
+                    ? 'bg-[#1C1917] text-white border-[#1C1917]'
+                    : 'bg-[#FAF9F6] text-[#4B5563] border-[#E2DFD7] hover:border-[#0E7C5B]'
+                }`}
+              >
+                الكل ({physicalProducts.length})
+              </button>
+              {productCategories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold shrink-0 whitespace-nowrap cursor-pointer border transition-colors ${
+                    selectedCategory === cat
+                      ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
+                      : 'bg-[#FAF9F6] text-[#4B5563] border-[#E2DFD7] hover:border-[#0E7C5B]'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[430px] overflow-y-auto pt-1">
             {filteredProducts.length === 0 ? (
@@ -560,13 +630,114 @@ export const PosSalePanel: React.FC<BusinessCommonProps> = ({
             )}
           </div>
 
+          {/* Sector-Specific Checkout Mode & Note */}
+          <div className="border-t border-[#E2DFD7] pt-3.5 space-y-2.5">
+            <div className="text-xs font-semibold text-[#4B5563]">
+              نوع البيع / تفاصيل الطلب ({sector.shortLabel})
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {sector.posModeTags.map((tag) => {
+                const active = activePosMode?.id === tag.id;
+                return (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    onClick={() => setPosModeId(tag.id)}
+                    className={`min-h-[34px] px-3 rounded-lg text-xs font-bold border cursor-pointer whitespace-nowrap transition-colors ${
+                      active
+                        ? 'bg-[#ECFDF5] border-[#0E7C5B] text-[#065F46]'
+                        : 'bg-[#FAF9F6] border-[#E2DFD7] text-[#4B5563] hover:border-[#0E7C5B]/60'
+                    }`}
+                  >
+                    {tag.label}
+                  </button>
+                );
+              })}
+            </div>
+            {(activePosMode?.requiresRef || sector.posRefLabel) && (
+              <input
+                type="text"
+                value={posRefValue}
+                onChange={(e) => setPosRefValue(e.target.value)}
+                placeholder={
+                  activePosMode?.refPlaceholder ||
+                  sector.posRefPlaceholder ||
+                  'مرجع إضافي (طاولة / IMEI / وزن / مقاس)'
+                }
+                aria-label={sector.posRefLabel || 'مرجع الطلب'}
+                className="w-full min-h-[40px] px-3 py-1.5 text-xs border border-[#D1CEC5] rounded-xl bg-[#FAF9F6] focus:outline-none focus:border-[#0E7C5B]"
+              />
+            )}
+            <input
+              type="text"
+              value={posNote}
+              onChange={(e) => setPosNote(e.target.value)}
+              placeholder={sector.posNotePlaceholder}
+              aria-label={sector.posNoteLabel}
+              className="w-full min-h-[40px] px-3 py-1.5 text-xs border border-[#D1CEC5] rounded-xl bg-[#FAF9F6] focus:outline-none focus:border-[#0E7C5B]"
+            />
+          </div>
+
           <div className="border-t border-[#E2DFD7] pt-4 space-y-3.5">
+            {/* 1-Click Payment Presets */}
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-[#4B5563]">
+                اختيار سريع للسداد
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentMethod('cod');
+                    setPaidAmountInput('');
+                  }}
+                  className={`min-h-[38px] px-2 rounded-lg text-xs font-bold border cursor-pointer whitespace-nowrap ${
+                    paymentMethod === 'cod' && paidAmountInput.trim() === ''
+                      ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
+                      : 'bg-[#FAF9F6] text-[#121619] border-[#E2DFD7] hover:border-[#0E7C5B]'
+                  }`}
+                >
+                  نقدي كامل
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentMethod('cod');
+                    setPaidAmountInput('0');
+                    setCashTenderedInput('');
+                  }}
+                  className={`min-h-[38px] px-2 rounded-lg text-xs font-bold border cursor-pointer whitespace-nowrap ${
+                    paidAmountInput.trim() === '0'
+                      ? 'bg-amber-700 text-white border-amber-700'
+                      : 'bg-[#FAF9F6] text-[#121619] border-[#E2DFD7] hover:border-amber-600'
+                  }`}
+                >
+                  آجل (ذمم)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (paymentMethod === 'cod') setPaymentMethod('jaib');
+                    setPaidAmountInput('');
+                    setCashTenderedInput('');
+                  }}
+                  className={`min-h-[38px] px-2 rounded-lg text-xs font-bold border cursor-pointer whitespace-nowrap ${
+                    paymentMethod !== 'cod'
+                      ? 'bg-[#1C1917] text-white border-[#1C1917]'
+                      : 'bg-[#FAF9F6] text-[#121619] border-[#E2DFD7] hover:border-[#1C1917]'
+                  }`}
+                >
+                  محفظة إلكترونية
+                </button>
+              </div>
+            </div>
+
             <div>
               <label
                 htmlFor="pos-payment-method"
                 className="block text-xs font-semibold text-[#4B5563] mb-1.5"
               >
-                طريقة الدفع
+                طريقة الدفع التفصيلية
               </label>
               <select
                 id="pos-payment-method"
@@ -579,6 +750,8 @@ export const PosSalePanel: React.FC<BusinessCommonProps> = ({
                 <option value="onecash">{WALLET_LABELS.onecash}</option>
                 <option value="jawali">{WALLET_LABELS.jawali}</option>
                 <option value="floosak">{WALLET_LABELS.floosak}</option>
+                <option value="kuraimi">{WALLET_LABELS.kuraimi}</option>
+                <option value="sabacash">{WALLET_LABELS.sabacash}</option>
               </select>
             </div>
 
@@ -617,6 +790,38 @@ export const PosSalePanel: React.FC<BusinessCommonProps> = ({
                 />
               </div>
             </div>
+
+            {paymentMethod === 'cod' && cart.length > 0 && paidAmountInput.trim() !== '0' && (
+              <div className="p-3 rounded-xl bg-[#FAF9F6] border border-[#E2DFD7] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2">
+                  <label htmlFor="pos-cash-tendered" className="font-semibold text-[#4B5563] whitespace-nowrap">
+                    المستلم من العميل:
+                  </label>
+                  <input
+                    id="pos-cash-tendered"
+                    type="number"
+                    min={0}
+                    value={cashTenderedInput}
+                    onChange={(e) => setCashTenderedInput(e.target.value)}
+                    placeholder={String(totals.grandTotal)}
+                    className="w-28 min-h-[36px] px-2.5 py-1 text-xs font-mono-num border border-[#D1CEC5] rounded-lg bg-white"
+                  />
+                </div>
+                {Number(cashTenderedInput) > 0 && (
+                  <div className="font-bold font-mono-num">
+                    {Number(cashTenderedInput) >= totals.grandTotal ? (
+                      <span className="text-[#0E7C5B]">
+                        الباقي للعميل: {formatYER(Math.round(Number(cashTenderedInput)) - totals.grandTotal)}
+                      </span>
+                    ) : (
+                      <span className="text-amber-700">
+                        ناقص عن الإجمالي: {formatYER(totals.grandTotal - Math.round(Number(cashTenderedInput)))}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="border-t border-[#E2DFD7] pt-3.5 space-y-1.5 text-xs text-[#4B5563]">

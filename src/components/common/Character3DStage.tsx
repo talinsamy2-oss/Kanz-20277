@@ -185,6 +185,7 @@ export interface Character3DStageProps {
   darkSurface?: boolean;
   interactive?: boolean;
   forceCssFallback?: boolean;
+  circular?: boolean;
   alt?: string;
   className?: string;
   onClick?: () => void;
@@ -199,6 +200,7 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
   darkSurface = false,
   interactive = true,
   forceCssFallback = false,
+  circular = false,
   alt,
   className = '',
   onClick,
@@ -611,6 +613,44 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
   };
 
   if (useFallback) {
+    if (circular) {
+      return (
+        <div
+          role={onClick ? 'button' : 'img'}
+          tabIndex={onClick ? 0 : undefined}
+          aria-label={alt || MASCOT_ASSETS[mascotId].altAr}
+          onClick={onClick}
+          onKeyDown={(e) => {
+            if (onClick && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              onClick();
+            }
+          }}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={handlePointerLeave}
+          style={{
+            width: size,
+            height: size,
+            transform: `perspective(420px) rotateX(${cssTilt.rx}deg) rotateY(${cssTilt.ry}deg)`,
+            transition: 'transform 180ms ease-out',
+          }}
+          className={`relative shrink-0 rounded-full overflow-hidden flex items-center justify-center bg-gradient-to-b from-[#F7F6F2] to-white select-none ${
+            onClick ? 'cursor-pointer' : ''
+          } ${className}`}
+        >
+          <ExpressiveMascot
+            id={mascotId}
+            size="sm"
+            motion="none"
+            darkSurface={darkSurface}
+            alt={alt}
+            className="!w-full !h-full !p-0 !rounded-full overflow-hidden"
+            imageClassName="!w-full !h-full !object-cover !object-top scale-[1.08]"
+          />
+        </div>
+      );
+    }
+
     const fallbackSize = size >= 120 ? 'lg' : size >= 88 ? 'md' : 'sm';
     return (
       <div
@@ -670,9 +710,9 @@ export const Character3DStage: React.FC<Character3DStageProps> = ({
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
       style={{ width: size, height: size }}
-      className={`relative shrink-0 inline-flex items-center justify-center overflow-visible select-none ${
-        onClick ? 'cursor-pointer' : ''
-      } ${className}`}
+      className={`relative shrink-0 inline-flex items-center justify-center ${
+        circular ? 'rounded-full overflow-hidden' : 'overflow-visible'
+      } select-none ${onClick ? 'cursor-pointer' : ''} ${className}`}
     />
   );
 };

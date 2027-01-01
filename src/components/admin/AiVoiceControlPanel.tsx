@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   Cpu,
+  ExternalLink,
   Layers,
   Play,
   RefreshCw,
@@ -136,8 +137,8 @@ function serializeVoiceSettings(s: AiAssistantSettings): string {
     ttsModel: m.ttsModel || 'gemini-3.8-flash-tts',
     defaultRate: Number((m.defaultRate ?? 1.08).toFixed(2)),
     defaultPitch: Number((m.defaultPitch ?? 1.0).toFixed(2)),
-    speechEngine: m.speechEngine || 'auto_hybrid',
-    primarySpeechEngine: m.primarySpeechEngine || 'azure',
+    speechEngine: m.speechEngine || 'gemini_preferred',
+    primarySpeechEngine: m.primarySpeechEngine || 'gemini',
     speechEngineOrder: m.speechEngineOrder || DEFAULT_SPEECH_ENGINE_ORDER,
     helperCharactersConfig: sanitizeHelperCharactersConfig(m.helperCharactersConfig),
   });
@@ -247,7 +248,7 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
       voiceName,
       defaultPitch: 1.0,
       personas: prev.personas.map((p) =>
-        p.id === prev.activePersonaId && !p.isBuiltIn
+        p.id === prev.activePersonaId
           ? { ...p, voiceName, gender: isFemale ? 'female' : 'male', pitch: 1.0 }
           : p
       ),
@@ -259,12 +260,12 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
       ...prev,
       dialect,
       personas: prev.personas.map((p) =>
-        p.id === prev.activePersonaId && !p.isBuiltIn
+        p.id === prev.activePersonaId
           ? {
               ...p,
               dialect,
-              ttsStylePrompt: YEMENI_DIALECT_LABELS[dialect].speechStyleHint,
-              systemPromptAddon: YEMENI_DIALECT_LABELS[dialect].promptRule,
+              ttsStylePrompt: YEMENI_DIALECT_LABELS[dialect]?.speechStyleHint || p.ttsStylePrompt,
+              systemPromptAddon: YEMENI_DIALECT_LABELS[dialect]?.promptRule || p.systemPromptAddon,
             }
           : p
       ),
@@ -457,7 +458,9 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
         ttsModel: draft.ttsModel || 'gemini-3.8-flash-tts',
         speechRate: draft.defaultRate ?? 1.08,
         pitch: 1.0,
-        speechEngine: draft.speechEngine || 'auto_hybrid',
+        speechEngine: draft.speechEngine || 'gemini_preferred',
+        speechEngineOrder: currentEngineOrder,
+        bypassCache: true,
         preferGeminiNeural: draft.useServerGeminiTts !== false,
         signal: controller.signal,
         onAudioElement: (el) => {
@@ -652,6 +655,28 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
               <p className="text-[10px] text-[#4B5563] mt-1.5">
                 أعلى أولوية عند التوفر · لا يُستبدل بوصف «يمني» لمحركات أخرى
               </p>
+              {!health?.azureSpeechAvailable && (
+                <div className="mt-2.5 pt-2 border-t border-[#E2DFD7] flex flex-wrap gap-1.5">
+                  <a
+                    href="https://azure.microsoft.com/en-us/free/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#D1D5DB] hover:border-[#0078D4] hover:text-[#0078D4] px-2 py-1 text-[10px] font-bold text-[#121619] transition-colors"
+                  >
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                    تسجيل مجاني في Azure
+                  </a>
+                  <a
+                    href="https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#0078D4] hover:bg-[#005A9E] px-2 py-1 text-[10px] font-bold text-white transition-colors"
+                  >
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                    جلب المفتاح والمنطقة
+                  </a>
+                </div>
+              )}
             </div>
 
             {/* Gemini */}
@@ -982,6 +1007,22 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                   <button
                     type="button"
+                    onClick={() => handleApplyPresetOrder(['gemini', 'azure', 'piper', 'browser'])}
+                    className={`p-2.5 rounded-xl border text-right cursor-pointer transition-all ${
+                      currentEngineOrder[0] === 'gemini' && currentEngineOrder[1] === 'azure'
+                        ? 'bg-blue-50 border-blue-400 text-blue-950 font-bold shadow-2xs ring-1 ring-blue-300'
+                        : 'bg-white border-[#E2DFD7] text-[#121619] hover:border-[#2563EB]'
+                    }`}
+                  >
+                    <div className="text-[11px] font-bold flex items-center justify-between">
+                      <span>Gemini ⬅️ Azure ⬅️ Piper</span>
+                      <span className="text-[9px] px-1.5 py-0.2 rounded bg-blue-100 text-blue-800 font-bold">الافتراضي</span>
+                    </div>
+                    <div className="text-[10px] text-[#6B7280] mt-0.5">Gemini Live / صوت ذكي افتراضي سريع بنبرات متعددة</div>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => handleApplyPresetOrder(['azure', 'gemini', 'piper', 'browser'])}
                     className={`p-2.5 rounded-xl border text-right cursor-pointer transition-all ${
                       currentEngineOrder[0] === 'azure' && currentEngineOrder[1] === 'gemini'
@@ -994,22 +1035,6 @@ export const AiVoiceControlPanel: React.FC<AiVoiceControlPanelProps> = ({
                       <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 font-bold">يمني أولاً</span>
                     </div>
                     <div className="text-[10px] text-[#6B7280] mt-0.5">أفضل دقة للهجة اليمنية الرسمية</div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleApplyPresetOrder(['gemini', 'azure', 'piper', 'browser'])}
-                    className={`p-2.5 rounded-xl border text-right cursor-pointer transition-all ${
-                      currentEngineOrder[0] === 'gemini' && currentEngineOrder[1] === 'azure'
-                        ? 'bg-blue-50 border-blue-400 text-blue-950 font-bold shadow-2xs ring-1 ring-blue-300'
-                        : 'bg-white border-[#E2DFD7] text-[#121619] hover:border-[#2563EB]'
-                    }`}
-                  >
-                    <div className="text-[11px] font-bold flex items-center justify-between">
-                      <span>Gemini ⬅️ Azure ⬅️ Piper</span>
-                      <span className="text-[9px] px-1.5 py-0.2 rounded bg-blue-100 text-blue-800 font-bold">ذكاء سريع</span>
-                    </div>
-                    <div className="text-[10px] text-[#6B7280] mt-0.5">استجابة سريعة ونبرات متعددة</div>
                   </button>
 
                   <button

@@ -165,6 +165,7 @@ export interface InvoiceCalculationInput {
     conversionFactor: number;
     qty: number;
     unitPrice: number;
+    expiryDate?: string;
     discount?: number;
   }[];
   invoiceDiscount?: number;
@@ -186,6 +187,23 @@ export interface InvoiceCalculationResult {
   status: BusinessInvoiceStatus;
 }
 
+export function roundQty3(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(value * 1000) / 1000;
+}
+
+export function normalizeInvoiceQty(value: unknown, fallback = 1): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  const rounded = roundQty3(num);
+  return rounded > 0 ? rounded : 0.001;
+}
+
+function multiplyMinorByQty(minor: bigint, qty: number): bigint {
+  const qtyMilli = BigInt(Math.max(0, Math.round(qty * 1000)));
+  return (minor * qtyMilli + 500n) / 1000n;
+}
+
 export function calculateBusinessInvoiceTotals(
   input: InvoiceCalculationInput
 ): InvoiceCalculationResult {
@@ -193,10 +211,10 @@ export function calculateBusinessInvoiceTotals(
   let itemDiscountsMinor = 0n;
 
   const computedItems: BusinessInvoiceItem[] = input.items.map((item) => {
-    const qty = Math.max(1, Math.round(Number(item.qty) || 1));
+    const qty = normalizeInvoiceQty(item.qty, 1);
     const factor = Math.max(1, Math.round(Number(item.conversionFactor) || 1));
     const unitPriceMinor = parseMoneyToMinor(Math.max(0, Number(item.unitPrice) || 0));
-    const lineGrossMinor = unitPriceMinor * BigInt(qty);
+    const lineGrossMinor = multiplyMinorByQty(unitPriceMinor, qty);
     const rawDiscountMinor = parseMoneyToMinor(Math.max(0, Number(item.discount) || 0));
     const discountMinor =
       rawDiscountMinor > lineGrossMinor ? lineGrossMinor : rawDiscountMinor;
@@ -204,6 +222,11 @@ export function calculateBusinessInvoiceTotals(
 
     subtotalMinor += lineGrossMinor;
     itemDiscountsMinor += discountMinor;
+
+    const cleanExpiry =
+      typeof item.expiryDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.expiryDate.trim())
+        ? item.expiryDate.trim()
+        : undefined;
 
     return {
       productId: item.productId,
@@ -213,10 +236,11 @@ export function calculateBusinessInvoiceTotals(
       unitName: item.unitName || 'قطعة',
       conversionFactor: factor,
       qty,
-      baseQty: qty * factor,
+      baseQty: roundQty3(qty * factor),
       unitPrice: minorToYerInt(unitPriceMinor),
       discount: minorToYerInt(discountMinor),
       lineTotal: minorToYerInt(lineTotalMinor),
+      ...(cleanExpiry ? { expiryDate: cleanExpiry } : {}),
     };
   });
 
@@ -323,12 +347,12 @@ export function applyStockMovementToProduct(params: {
   | { ok: false; error: string } {
   const { product, movementType, allowNegativeStock } = params;
   const factor = Math.max(1, Math.round(params.conversionFactor || 1));
-  const cleanUnitQty = Math.round(Number(params.unitQty) || 0);
-  const absBaseQty = Math.abs(cleanUnitQty) * factor;
+  const cleanUnitQty = roundQty3(Number(params.unitQty) || 0);
+  const absBaseQty = roundQty3(Math.abs(cleanUnitQty) * factor);
 
   let qtyDelta = 0;
   if (typeof params.signedDeltaOverride === 'number') {
-    qtyDelta = Math.round(params.signedDeltaOverride);
+    qtyDelta = roundQty3(params.signedDeltaOverride);
   } else if (
     movementType === 'sale' ||
     movementType === 'damage' ||
@@ -339,8 +363,8 @@ export function applyStockMovementToProduct(params: {
     qtyDelta = absBaseQty;
   }
 
-  const qtyBefore = Math.round(product.stockQty ?? 0);
-  const qtyAfter = qtyBefore + qtyDelta;
+  const qtyBefore = roundQty3(product.stockQty ?? 0);
+  const qtyAfter = roundQty3(qtyBefore + qtyDelta);
 
   if (product.trackInventory !== false && !product.isService) {
     if (qtyAfter < 0 && !allowNegativeStock) {
@@ -796,8 +820,10 @@ export function computeStoreFinancialSummary(params: {
         if (unitPurchaseCost === undefined) {
           allSaleItemsHaveCost = false;
         } else {
-          cogsMinor +=
-            parseMoneyToMinor(unitPurchaseCost) * BigInt(item.baseQty || item.qty);
+          cogsMinor += multiplyMinorByQty(
+            parseMoneyToMinor(unitPurchaseCost),
+            Number(item.baseQty || item.qty) || 0
+          );
         }
       }
     } else if (inv.invoiceType === 'credit_note') {

@@ -7,6 +7,7 @@ import {
   matchInstantKnowledgeRule,
   normalizeArabicVoiceText,
   resolveEffectiveSectionCharacter,
+  resolveFloatingAssistantAnchorStyle,
   sanitizeHelperCharactersConfig,
   type HelperKnowledgeRule,
 } from './helperCharactersConfig';
@@ -57,7 +58,7 @@ test('sanitizeHelperCharactersConfig clamps values and drops invalid mascot/sect
 
   assert.equal(clean.idleTimeoutSeconds, 120);
   assert.equal(clean.reactionCooldownSec, 5);
-  assert.equal(clean.characterSizePx, 72);
+  assert.equal(clean.characterSizePx, 48);
   assert.equal(clean.mobileCharacterSizePx, 112);
   assert.equal(clean.speechSpeed, 1.35);
   assert.equal(clean.speechPitch, 0.75);
@@ -131,6 +132,92 @@ test('computeCharacterAnchorStyle maps all corner/middle presets accurately', ()
     sanitizeHelperCharactersConfig({ anchorPreset: 'mid-left', offsetXPx: 12 })
   );
   assert.deepEqual(midLeft, { left: '12px', top: '50%', transform: 'translateY(-50%)' });
+});
+
+test('resolveFloatingAssistantAnchorStyle avoids mobile nav, cart overlap, and right sidebar rail', () => {
+  const base = DEFAULT_HELPER_CHARACTERS_CONFIG;
+
+  // Mobile with bottom nav and cart on left -> assistant stays on right, 12px above 64px nav
+  const mobileOpposite = resolveFloatingAssistantAnchorStyle({
+    config: base,
+    isMobile: true,
+    hasMobileBottomNav: true,
+    mobileBottomNavHeightPx: 64,
+    cartRect: { side: 'left', bottomPx: 76, heightPx: 40 },
+  });
+  assert.equal(mobileOpposite.side, 'right');
+  assert.deepEqual(mobileOpposite.style, { right: '12px', bottom: '76px' });
+
+  // Mobile when both share the left corner -> assistant lifts cleanly above cart (76 + 40 + 10 = 126)
+  const mobileSameCorner = resolveFloatingAssistantAnchorStyle({
+    config: sanitizeHelperCharactersConfig({ anchorPreset: 'bottom-left', defaultBottomPx: 20 }),
+    isMobile: true,
+    hasMobileBottomNav: true,
+    mobileBottomNavHeightPx: 64,
+    cartRect: { side: 'left', bottomPx: 76, heightPx: 40 },
+  });
+  assert.equal(mobileSameCorner.side, 'left');
+  assert.deepEqual(mobileSameCorner.style, { left: '12px', bottom: '126px' });
+
+  // Desktop without right sidebar and cart on left -> opposite bottom-right corner
+  const desktopGuest = resolveFloatingAssistantAnchorStyle({
+    config: base,
+    isMobile: false,
+    hasMobileBottomNav: false,
+    hasRightSidebarRail: false,
+    cartRect: { side: 'left', bottomPx: 20, heightPx: 44 },
+  });
+  assert.equal(desktopGuest.side, 'right');
+  assert.deepEqual(desktopGuest.style, { right: '16px', bottom: '20px' });
+
+  // Desktop WITH docked right sidebar and cart on left -> docks neatly above cart on left rail (20 + 44 + 12 = 76)
+  const desktopSidebarWithCart = resolveFloatingAssistantAnchorStyle({
+    config: base,
+    isMobile: false,
+    hasMobileBottomNav: false,
+    hasRightSidebarRail: true,
+    cartRect: { side: 'left', bottomPx: 20, heightPx: 44 },
+  });
+  assert.equal(desktopSidebarWithCart.side, 'left');
+  assert.deepEqual(desktopSidebarWithCart.style, { left: '16px', bottom: '76px' });
+
+  // Desktop WITH docked right sidebar and NO cart -> rests low on left rail
+  const desktopSidebarNoCart = resolveFloatingAssistantAnchorStyle({
+    config: base,
+    isMobile: false,
+    hasMobileBottomNav: false,
+    hasRightSidebarRail: true,
+    cartRect: null,
+  });
+  assert.equal(desktopSidebarNoCart.side, 'left');
+  assert.deepEqual(desktopSidebarNoCart.style, { left: '16px', bottom: '20px' });
+});
+
+test('sanitizeHelperCharactersConfig upgrades exact untouched legacy default tuple while preserving custom values', () => {
+  const upgraded = sanitizeHelperCharactersConfig({
+    characterSizePx: 88,
+    mobileCharacterSizePx: 76,
+    anchorPreset: 'bottom-left',
+    defaultSide: 'left',
+    defaultBottomPx: 80,
+  });
+  assert.equal(upgraded.characterSizePx, 60);
+  assert.equal(upgraded.mobileCharacterSizePx, 52);
+  assert.equal(upgraded.anchorPreset, 'bottom-right');
+  assert.equal(upgraded.defaultSide, 'right');
+  assert.equal(upgraded.defaultBottomPx, 20);
+
+  const custom = sanitizeHelperCharactersConfig({
+    characterSizePx: 88,
+    mobileCharacterSizePx: 76,
+    anchorPreset: 'bottom-left',
+    defaultSide: 'left',
+    defaultBottomPx: 96,
+  });
+  assert.equal(custom.characterSizePx, 88);
+  assert.equal(custom.mobileCharacterSizePx, 76);
+  assert.equal(custom.anchorPreset, 'bottom-left');
+  assert.equal(custom.defaultBottomPx, 96);
 });
 
 test('matchInstantKnowledgeRule normalizes Arabic, prioritizes higher priority, and enforces permissions', () => {

@@ -25,11 +25,30 @@ import {
   buildStoreTrialBalancePdfSpec,
   type PdfDocumentSpec,
 } from '../../utils/pdfExport';
+import {
+  computeContactAgingSummary,
+  computeDailyCashClosing,
+  computeProfitAndLossBreakdown,
+  computeTopSellingProducts,
+  getTodayDateKey,
+  inferStoreSector,
+} from '../../utils/accountingSectors';
 import { DocumentExportModal } from './DocumentExportModal';
 import type { BusinessCommonProps } from './businessTypes';
 import { businessErpAiLib } from '../../lib/ai';
 
-export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
+export type FinanceReportSubTab =
+  | 'overview'
+  | 'closing'
+  | 'analytics'
+  | 'expenses'
+  | 'audit';
+
+interface FinanceReportsPanelProps extends BusinessCommonProps {
+  initialSubTab?: FinanceReportSubTab;
+}
+
+export const FinanceReportsPanel: React.FC<FinanceReportsPanelProps> = ({
   workspace,
   isOnline,
   onRefresh,
@@ -37,6 +56,7 @@ export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
   onQueueOffline,
   onSuccessToast,
   onErrorToast,
+  initialSubTab,
 }) => {
   const {
     store,
@@ -61,20 +81,40 @@ export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
     [storeRole, permissions]
   );
   const canAddExpense = hasStorePermission(memberAccess, 'manage_expenses');
+  const sector = useMemo(() => inferStoreSector(store), [store]);
 
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
-  const [expCategory, setExpCategory] = useState('إيجار وتشغيل');
+  const [expCategory, setExpCategory] = useState(
+    () => sector.expenseCategories[0] || 'إيجار وتشغيل'
+  );
   const [expTitle, setExpTitle] = useState('');
   const [expAmount, setExpAmount] = useState('');
   const [expMethod, setExpMethod] = useState<WalletProvider>('cod');
   const [savingExp, setSavingExp] = useState(false);
   const [showExpenseModal, setShowExpenseModal] = useState(false);
-  const [subTab, setSubTab] = useState<'overview' | 'expenses' | 'audit'>('overview');
+  const [subTab, setSubTab] = useState<FinanceReportSubTab>(
+    initialSubTab || 'overview'
+  );
+  const [closingDate, setClosingDate] = useState(() => getTodayDateKey());
+  const [openingFloatInput, setOpeningFloatInput] = useState('0');
+  const [actualCashInput, setActualCashInput] = useState('');
   const [exportSpec, setExportSpec] = useState<PdfDocumentSpec | null>(null);
   const [aiInsightBusy, setAiInsightBusy] = useState(false);
   const [aiInsightText, setAiInsightText] = useState('');
   const [aiInsightEngine, setAiInsightEngine] = useState<string>('');
+
+  useEffect(() => {
+    if (initialSubTab) setSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  useEffect(() => {
+    setExpCategory((prev) =>
+      sector.expenseCategories.includes(prev)
+        ? prev
+        : sector.expenseCategories[0] || 'أخرى'
+    );
+  }, [sector]);
 
   useEffect(() => {
     if (!showExpenseModal) return;
@@ -131,10 +171,148 @@ export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
         (p) =>
           p.trackInventory !== false &&
           !p.isService &&
-          (p.stockQty ?? 0) <= (p.minStock ?? 5)
+          (p.stockQty ?? 0) <= (p.minStock ?? sector.defaultLowStockThreshold)
       ).length,
-    [products]
+    [products, sector.defaultLowStockThreshold]
   );
+
+  const filteredInvoicesForPeriod = useMemo(() => {
+    const fromMs = fromDate ? new Date(fromDate).getTime() : null;
+    const toMs = toDate ? new Date(`${toDate}T23:59:59.999Z`).getTime() : null;
+    return invoices.filter((inv) => {
+      const t = new Date(inv.createdAt).getTime();
+      if (Number.isNaN(t)) return true;
+      if (fromMs !== null && t < fromMs) return false;
+      if (toMs !== null && t > toMs) return false;
+      return true;
+    });
+  }, [invoices, fromDate, toDate]);
+
+  const filteredExpensesForPeriod = useMemo(() => {
+    const fromMs = fromDate ? new Date(fromDate).getTime() : null;
+    const toMs = toDate ? new Date(`${toDate}T23:59:59.999Z`).getTime() : null;
+    return expenses.filter((exp) => {
+      const t = new Date(exp.expenseDate || exp.createdAt).getTime();
+      if (Number.isNaN(t)) return true;
+      if (fromMs !== null && t < fromMs) return false;
+      if (toMs !== null && t > toMs) return false;
+      return true;
+    });
+  }, [expenses, fromDate, toDate]);
+
+  const cashAccountBalance = useMemo(() => {
+    const cashAcc = accounts.find((a) => a.code === '1010');
+    const bankAcc = accounts.find((a) => a.code === '1020');
+    return Math.max(0, (cashAcc?.balance || 0) + (bankAcc?.balance || 0));
+  }, [accounts]);
+
+  const pnl = useMemo(
+    () =>
+      computeProfitAndLossBreakdown({
+        invoices: filteredInvoicesForPeriod,
+        expenses: filteredExpensesForPeriod,
+        products,
+        contacts,
+        platformNetRevenue: summary.platformOrdersMerchantNet,
+        cashBalance: cashAccountBalance,
+      }),
+    [
+      filteredInvoicesForPeriod,
+      filteredExpensesForPeriod,
+      products,
+      contacts,
+      summary.platformOrdersMerchantNet,
+      cashAccountBalance,
+    ]
+  );
+
+  const cashClosing = useMemo(
+    () =>
+      computeDailyCashClosing({
+        dateKey: closingDate,
+        openingFloat: Number(openingFloatInput) || 0,
+        actualCountedCash:
+          actualCashInput.trim() === '' ? 0 : Number(actualCashInput) || 0,
+        invoices,
+        expenses,
+        platformOrders,
+      }),
+    [closingDate, openingFloatInput, actualCashInput, invoices, expenses, platformOrders]
+  );
+
+  const topProducts = useMemo(
+    () => computeTopSellingProducts(filteredInvoicesForPeriod, products, 10),
+    [filteredInvoicesForPeriod, products]
+  );
+
+  const aging = useMemo(
+    () => computeContactAgingSummary(contacts, invoices),
+    [contacts, invoices]
+  );
+
+  const handleExportClosingPdf = () => {
+    const spec: PdfDocumentSpec = {
+      id: `z-report-${store.id}-${closingDate}`,
+      fileName: `z-report-${store.businessSettings?.invoicePrefix || store.id}-${closingDate}`,
+      kind: 'report',
+      brandTitle: store.name,
+      brandSubtitle: `كنز أعمال · قطاع ${sector.shortLabel}`,
+      title: `تقرير إغلاق الصندوق اليومي (Z-Report)`,
+      subtitle: `تاريخ الوردية: ${closingDate}`,
+      docNumber: `Z-${closingDate.replace(/-/g, '')}`,
+      dateLabel: new Date().toLocaleDateString('ar-YE'),
+      issuerName: store.name,
+      metaPairs: [
+        { label: 'تاريخ الإغلاق', value: closingDate },
+        { label: 'عدد فواتير البيع', value: String(cashClosing.salesInvoiceCount) },
+        { label: 'طلبات المنصة المكتملة', value: String(cashClosing.platformOrdersCount) },
+        {
+          label: 'حالة المطابقة',
+          value:
+            actualCashInput.trim() === ''
+              ? 'لم يُدخل الجرد الفعلي'
+              : cashClosing.varianceStatus === 'balanced'
+                ? 'متطابق تماماً'
+                : cashClosing.varianceStatus === 'over'
+                  ? `زيادة (${formatYER(cashClosing.variance)})`
+                  : `عجز (${formatYER(Math.abs(cashClosing.variance))})`,
+        },
+      ],
+      summaryBoxes: [
+        { label: 'إجمالي المبيعات', value: formatYER(cashClosing.grossSalesTotal), tone: 'emerald' },
+        { label: 'النقد المتوقع بالصندوق', value: formatYER(cashClosing.expectedCashInDrawer) },
+        {
+          label: 'النقد الفعلي المعدود',
+          value: actualCashInput.trim() === '' ? '—' : formatYER(cashClosing.actualCountedCash),
+        },
+        {
+          label: 'صافي التدفق النقدي',
+          value: formatYER(cashClosing.netCashFlowToday),
+          tone: cashClosing.netCashFlowToday >= 0 ? 'emerald' : 'rose',
+        },
+      ],
+      columns: [
+        { key: 'item', label: 'البند', weight: 3, align: 'right' },
+        { key: 'amount', label: 'المبلغ (ر.ي)', weight: 1, align: 'left', isNumeric: true },
+      ],
+      rows: [
+        { item: 'رصيد العهدة الافتتاحي بالصندوق', amount: formatYER(cashClosing.openingFloat) },
+        { item: 'مبيعات نقدية محصلة اليوم', amount: formatYER(cashClosing.cashSalesCollected) },
+        { item: 'تحصيل ديون عملاء نقداً', amount: formatYER(cashClosing.cashDebtCollections) },
+        { item: 'مبيعات عبر المحافظ الإلكترونية', amount: formatYER(cashClosing.walletSalesCollected) },
+        { item: 'مبيعات آجلة (على الحساب)', amount: formatYER(cashClosing.creditSalesCreated) },
+        { item: 'مصروفات مدفوعة نقداً من الصندوق', amount: `-${formatYER(cashClosing.cashExpensesTotal)}` },
+        { item: 'مرتجعات مبيعات نقدية', amount: `-${formatYER(cashClosing.cashReturnsTotal)}` },
+        { item: 'مشتريات مسددة نقداً', amount: `-${formatYER(cashClosing.purchasePaidCash)}` },
+        { item: 'صافي طلبات منصة كنز اليمن اليوم', amount: formatYER(cashClosing.platformNetToday) },
+      ],
+      totals: [
+        { label: 'النقد المتوقع بالدرج', value: formatYER(cashClosing.expectedCashInDrawer), highlight: true },
+      ],
+      footerNote: sector.receiptHint,
+    };
+    setExportSpec(spec);
+  };
 
   const handleAnalyzePerformanceAi = async () => {
     setAiInsightBusy(true);
@@ -218,10 +396,15 @@ export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
       {/* Shared Period Filter + PDF + Sub-tabs Header */}
       <div className="bg-white border border-[#E2DFD7] rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-bold text-[#121619] flex items-center gap-2">
-            <BarChart3 className="w-5 h-5 text-[#0E7C5B]" />
-            <span>الماليات والتقارير</span>
-          </h2>
+          <div className="min-w-0">
+            <h2 className="text-base font-bold text-[#121619] flex items-center gap-2">
+              <BarChart3 className="w-5 h-5 text-[#0E7C5B] shrink-0" />
+              <span>الماليات والتقارير</span>
+            </h2>
+            <div className="text-[11px] text-[#6B7280] mt-0.5">
+              مخصص لقطاع: {sector.label}
+            </div>
+          </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <div className="flex items-center gap-1 bg-[#F7F6F2] p-1 rounded-xl border border-[#E2DFD7]">
               <button
@@ -291,30 +474,48 @@ export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
           </div>
         </div>
 
-        {/* Clean 3-tab Switcher */}
-        <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[#F7F6F2] rounded-xl border border-[#E2DFD7] w-fit">
+        {/* Clean 5-tab Switcher */}
+        <div className="flex items-center gap-1 p-1 bg-[#F7F6F2] rounded-xl border border-[#E2DFD7] overflow-x-auto max-w-full">
           <button
             type="button"
             onClick={() => setSubTab('overview')}
-            className={`min-h-[36px] px-3.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+            className={`min-h-[36px] px-3 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               subTab === 'overview' ? 'bg-white text-[#121619] shadow-xs' : 'text-[#4B5563] hover:text-[#121619]'
             }`}
           >
-            الملخص المالي والحسابات
+            الأرباح والحسابات
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('closing')}
+            className={`min-h-[36px] px-3 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+              subTab === 'closing' ? 'bg-white text-[#121619] shadow-xs' : 'text-[#4B5563] hover:text-[#121619]'
+            }`}
+          >
+            إغلاق الصندوق اليومي
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('analytics')}
+            className={`min-h-[36px] px-3 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+              subTab === 'analytics' ? 'bg-white text-[#121619] shadow-xs' : 'text-[#4B5563] hover:text-[#121619]'
+            }`}
+          >
+            الأكثر مبيعاً والديون
           </button>
           <button
             type="button"
             onClick={() => setSubTab('expenses')}
-            className={`min-h-[36px] px-3.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+            className={`min-h-[36px] px-3 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               subTab === 'expenses' ? 'bg-white text-[#121619] shadow-xs' : 'text-[#4B5563] hover:text-[#121619]'
             }`}
           >
-            المصروفات التشغيلية ({expenses.length})
+            المصروفات ({expenses.length})
           </button>
           <button
             type="button"
             onClick={() => setSubTab('audit')}
-            className={`min-h-[36px] px-3.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+            className={`min-h-[36px] px-3 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               subTab === 'audit' ? 'bg-white text-[#121619] shadow-xs' : 'text-[#4B5563] hover:text-[#121619]'
             }`}
           >
@@ -402,16 +603,104 @@ export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
           </div>
         </div>
 
-        <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E2DFD7] text-xs text-[#4B5563] space-y-1">
-          <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-[#121619]">
-            <span>صافي التدفق التشغيلي المسجل: {formatYER(summary.grossOperatingSurplusOrDeficit)}</span>
-            {summary.estimatedCogsForInvoices !== null && (
-              <span className="font-mono-num text-[#0E7C5B]">
-                تكلفة البضاعة المباعة الموثقة: {formatYER(summary.estimatedCogsForInvoices)}
+        {/* Simple Profit & Loss + Expense Category Breakdown + Zakat Estimator */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+          <div className="lg:col-span-7 p-4 rounded-2xl bg-[#FAF9F6] border border-[#E2DFD7] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[#121619]">
+                قائمة الدخل والأرباح والخسائر المبسطة
+              </h3>
+              <span className="text-[11px] text-[#6B7280] font-mono-num">
+                تغطية تكلفة الشراء: {pnl.cogsCoveragePercent}%
               </span>
-            )}
+            </div>
+            <div className="divide-y divide-[#E2DFD7] text-xs">
+              <div className="py-2 flex items-center justify-between gap-2">
+                <span className="text-[#4B5563]">صافي المبيعات المباشرة + مستحق المنصة</span>
+                <span className="font-mono-num font-bold text-[#121619]">{formatYER(pnl.totalRevenue)}</span>
+              </div>
+              <div className="py-2 flex items-center justify-between gap-2">
+                <span className="text-[#4B5563]">تكلفة البضاعة المباعة (حسب أسعار الشراء المسجلة)</span>
+                <span className="font-mono-num font-semibold text-[#B91C1C]">-{formatYER(pnl.estimatedCogs)}</span>
+              </div>
+              <div className="py-2 flex items-center justify-between gap-2">
+                <span className="font-bold text-[#121619]">مجمل الربح (هامش {pnl.grossMarginPercent}%)</span>
+                <span className="font-mono-num font-bold text-[#0E7C5B]">{formatYER(pnl.grossProfit)}</span>
+              </div>
+              <div className="py-2 flex items-center justify-between gap-2">
+                <span className="text-[#4B5563]">إجمالي المصروفات التشغيلية</span>
+                <span className="font-mono-num font-semibold text-[#B91C1C]">-{formatYER(pnl.totalExpenses)}</span>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-2 text-sm">
+                <span className="font-bold text-[#121619]">
+                  {pnl.netOperatingProfit >= 0 ? 'صافي الربح التشغيلي' : 'صافي الخسارة التشغيلية'}
+                  {' '}({pnl.netMarginPercent}%)
+                </span>
+                <span
+                  className={`font-mono-num font-extrabold ${
+                    pnl.netOperatingProfit >= 0 ? 'text-[#0E7C5B]' : 'text-[#B91C1C]'
+                  }`}
+                >
+                  {formatYER(pnl.netOperatingProfit)}
+                </span>
+              </div>
+            </div>
+            <p className="text-[11px] text-[#6B7280] leading-relaxed">
+              {summary.documentedGrossMarginNote}
+            </p>
           </div>
-          <p>{summary.documentedGrossMarginNote}</p>
+
+          <div className="lg:col-span-5 p-4 rounded-2xl bg-[#FAF9F6] border border-[#E2DFD7] space-y-3">
+            <h3 className="text-sm font-bold text-[#121619]">
+              توزيع المصروفات حسب الفئة وتقدير الزكاة
+            </h3>
+            {pnl.expenseByCategory.length === 0 ? (
+              <div className="text-xs text-[#6B7280] py-4 text-center border border-dashed border-[#D1CEC5] rounded-xl">
+                سجّل مصروفات متجرك ليظهر لك توزيعها بالنسبة والمبلغ.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {pnl.expenseByCategory.slice(0, 5).map((row) => (
+                  <div key={row.category} className="space-y-1 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[#121619] truncate">{row.category}</span>
+                      <span className="font-mono-num text-[#4B5563] shrink-0">
+                        {formatYER(row.amount)} ({row.sharePercent}%)
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 bg-[#E2DFD7] rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-[#0E7C5B] rounded-full"
+                        style={{ width: `${Math.max(2, Math.min(100, row.sharePercent))}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-[#E2DFD7] space-y-1 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-[#121619]">تقدير الزكاة السنوية (2.5%)</span>
+                <span className="font-mono-num font-bold text-[#0E7C5B]">
+                  {formatYER(pnl.estimatedAnnualZakat)}
+                </span>
+              </div>
+              <div className="text-[11px] text-[#6B7280] font-mono-num">
+                الوعاء: سيولة + مخزون ({formatYER(pnl.inventoryValue)}) + ذمم لنا - التزامات علينا = {formatYER(pnl.zakatableBase)}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Sector Accounting Tips */}
+        <div className="p-3.5 rounded-xl bg-white border border-[#E2DFD7] text-xs text-[#4B5563] space-y-1">
+          <div className="font-bold text-[#121619]">
+            إرشادات محاسبية لقطاع ({sector.shortLabel})
+          </div>
+          {sector.accountingTips.map((tip, idx) => (
+            <div key={idx}>• {tip}</div>
+          ))}
         </div>
 
         {/* Dedicated Business ERP AI Library Card */}
@@ -524,6 +813,255 @@ export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
           </div>
         )}
 
+        {/* Daily Cash Drawer Closing (Z-Report) Sub-Tab */}
+        {subTab === 'closing' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#121619]">
+                  إغلاق الصندوق اليومي ومطابقة الوردية (Z-Report)
+                </h3>
+                <p className="text-xs text-[#6B7280] mt-0.5">
+                  يقارن النقد المتوقع بالدرج (الافتتاحي + المبيعات والتحصيل النقدي - المصروفات والمرتجعات النقدية) بما تم عدّه فعلياً.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleExportClosingPdf}
+                className="min-h-[38px] px-4 rounded-xl bg-[#0E7C5B] hover:bg-[#0B6449] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Printer className="w-4 h-4" />
+                <span>تقرير Z (PDF / واتساب)</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded-2xl bg-[#FAF9F6] border border-[#E2DFD7]">
+              <div>
+                <label htmlFor="closing-date" className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                  تاريخ الوردية
+                </label>
+                <input
+                  id="closing-date"
+                  type="date"
+                  value={closingDate}
+                  onChange={(e) => setClosingDate(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                />
+              </div>
+              <div>
+                <label htmlFor="opening-float" className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                  العهدة الافتتاحية بالدرج (ر.ي)
+                </label>
+                <input
+                  id="opening-float"
+                  type="number"
+                  min={0}
+                  value={openingFloatInput}
+                  onChange={(e) => setOpeningFloatInput(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                />
+              </div>
+              <div>
+                <label htmlFor="actual-cash" className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                  المبلغ الفعلي المعدود في الصندوق (ر.ي)
+                </label>
+                <input
+                  id="actual-cash"
+                  type="number"
+                  min={0}
+                  value={actualCashInput}
+                  onChange={(e) => setActualCashInput(e.target.value)}
+                  placeholder={`المتوقع: ${cashClosing.expectedCashInDrawer}`}
+                  className="w-full min-h-[42px] px-3 py-2 text-sm font-mono-num border border-[#D1CEC5] rounded-xl bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-xl bg-white border border-[#E2DFD7]">
+                <div className="text-xs text-[#6B7280]">مبيعات اليوم ({cashClosing.salesInvoiceCount} فاتورة)</div>
+                <div className="text-base font-bold font-mono-num text-[#121619] mt-1">
+                  {formatYER(cashClosing.grossSalesTotal)}
+                </div>
+                <div className="text-[11px] text-[#6B7280] font-mono-num mt-0.5">
+                  محافظ: {formatYER(cashClosing.walletSalesCollected)} · آجل: {formatYER(cashClosing.creditSalesCreated)}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-xl bg-white border border-[#E2DFD7]">
+                <div className="text-xs text-[#6B7280]">داخل للصندوق (نقدي)</div>
+                <div className="text-base font-bold font-mono-num text-[#0E7C5B] mt-1">
+                  +{formatYER(cashClosing.cashSalesCollected + cashClosing.cashDebtCollections)}
+                </div>
+                <div className="text-[11px] text-[#6B7280] font-mono-num mt-0.5">
+                  تحصيل ديون نقدي: {formatYER(cashClosing.cashDebtCollections)}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-xl bg-white border border-[#E2DFD7]">
+                <div className="text-xs text-[#6B7280]">خارج من الصندوق (نقدي)</div>
+                <div className="text-base font-bold font-mono-num text-[#B91C1C] mt-1">
+                  -{formatYER(cashClosing.cashExpensesTotal + cashClosing.cashReturnsTotal + cashClosing.purchasePaidCash)}
+                </div>
+                <div className="text-[11px] text-[#6B7280] font-mono-num mt-0.5">
+                  مصروف: {formatYER(cashClosing.cashExpensesTotal)} · مرتجع: {formatYER(cashClosing.cashReturnsTotal)}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0]">
+                <div className="text-xs text-[#065F46]">المبلغ المتوقع داخل الدرج</div>
+                <div className="text-base font-extrabold font-mono-num text-[#0E7C5B] mt-1">
+                  {formatYER(cashClosing.expectedCashInDrawer)}
+                </div>
+                <div className="text-[11px] text-[#047857] font-mono-num mt-0.5">
+                  طلبات المنصة: {formatYER(cashClosing.platformNetToday)}
+                </div>
+              </div>
+            </div>
+
+            {actualCashInput.trim() !== '' && (
+              <div
+                className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-sm font-bold ${
+                  cashClosing.varianceStatus === 'balanced'
+                    ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+                    : cashClosing.varianceStatus === 'over'
+                      ? 'bg-sky-50 border-sky-200 text-sky-900'
+                      : 'bg-rose-50 border-rose-200 text-rose-900'
+                }`}
+              >
+                <span>
+                  {cashClosing.varianceStatus === 'balanced'
+                    ? 'نتيجة الجرد: الصندوق متطابق تماماً بدون عجز أو زيادة.'
+                    : cashClosing.varianceStatus === 'over'
+                      ? 'نتيجة الجرد: توجد زيادة نقدية في الصندوق.'
+                      : 'نتيجة الجرد: يوجد عجز نقدي في الصندوق — يرجى مراجعة الفواتير والمصروفات.'}
+                </span>
+                <span className="font-mono-num">
+                  {cashClosing.variance > 0 ? '+' : ''}
+                  {formatYER(cashClosing.variance)}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Top-Selling Products & Debt Aging Sub-Tab */}
+        {subTab === 'analytics' && (
+          <div className="space-y-5">
+            {/* Top Products Table */}
+            <div className="space-y-2.5">
+              <h3 className="text-sm font-bold text-[#121619]">
+                الأصناف الأكثر مبيعاً وربحية
+              </h3>
+              {topProducts.length === 0 ? (
+                <div className="text-xs text-[#6B7280] py-8 text-center border border-dashed border-[#D1CEC5] rounded-xl">
+                  لا توجد مبيعات كافية في هذه الفترة لعرض الأصناف الأكثر مبيعاً.
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-[#E2DFD7] rounded-2xl">
+                  <table className="w-full text-xs text-right">
+                    <thead className="bg-[#FAF9F6] text-[#4B5563] border-b border-[#E2DFD7]">
+                      <tr>
+                        <th className="py-2.5 px-3 font-bold">#</th>
+                        <th className="py-2.5 px-3 font-bold">الصنف</th>
+                        <th className="py-2.5 px-3 font-bold">الكمية المباعة</th>
+                        <th className="py-2.5 px-3 font-bold">إجمالي المبيعات</th>
+                        <th className="py-2.5 px-3 font-bold">الربح التقديري</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2DFD7]">
+                      {topProducts.map((row, idx) => (
+                        <tr key={`${row.productId}-${idx}`} className="bg-white">
+                          <td className="py-2.5 px-3 font-mono-num text-[#6B7280]">{idx + 1}</td>
+                          <td className="py-2.5 px-3 font-semibold text-[#121619]">{row.title}</td>
+                          <td className="py-2.5 px-3 font-mono-num">
+                            {row.qtySold} {row.unitName}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono-num font-bold text-[#121619]">
+                            {formatYER(row.revenue)}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono-num font-semibold text-[#0E7C5B]">
+                            {row.estimatedProfit !== null ? formatYER(row.estimatedProfit) : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Debt Aging Buckets */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="p-4 rounded-2xl bg-[#FAF9F6] border border-[#E2DFD7] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-bold text-[#121619]">أعمار ديون العملاء (لنا)</h4>
+                  {aging.overdueReceivableCount > 0 && (
+                    <span className="text-[11px] font-bold text-rose-700 font-mono-num">
+                      {aging.overdueReceivableCount} فاتورة فوق 30 يوماً
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                  {aging.receivableBuckets.map((b) => (
+                    <div key={b.id} className="p-2.5 rounded-xl bg-white border border-[#E2DFD7]">
+                      <div className="text-[11px] text-[#6B7280]">{b.label}</div>
+                      <div className="font-mono-num font-bold text-[#121619] mt-0.5">
+                        {formatYER(b.amount)}
+                      </div>
+                      <div className="text-[10px] text-[#6B7280] font-mono-num">
+                        {b.count} فاتورة
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {aging.topDebtors.length > 0 && (
+                  <div className="divide-y divide-[#E2DFD7] text-xs pt-1">
+                    {aging.topDebtors.map((d) => (
+                      <div key={d.id} className="py-2 flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#121619] truncate">
+                          {d.name} {d.phone ? `· ${d.phone}` : ''}
+                        </span>
+                        <span className="font-mono-num font-bold text-[#0E7C5B] shrink-0">
+                          {formatYER(d.balance)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#FAF9F6] border border-[#E2DFD7] space-y-3">
+                <h4 className="text-sm font-bold text-[#121619]">أعمار مستحقات الموردين (علينا)</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                  {aging.payableBuckets.map((b) => (
+                    <div key={b.id} className="p-2.5 rounded-xl bg-white border border-[#E2DFD7]">
+                      <div className="text-[11px] text-[#6B7280]">{b.label}</div>
+                      <div className="font-mono-num font-bold text-[#121619] mt-0.5">
+                        {formatYER(b.amount)}
+                      </div>
+                      <div className="text-[10px] text-[#6B7280] font-mono-num">
+                        {b.count} فاتورة
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {aging.topCreditors.length > 0 && (
+                  <div className="divide-y divide-[#E2DFD7] text-xs pt-1">
+                    {aging.topCreditors.map((c) => (
+                      <div key={c.id} className="py-2 flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#121619] truncate">
+                          {c.name} {c.phone ? `· ${c.phone}` : ''}
+                        </span>
+                        <span className="font-mono-num font-bold text-amber-800 shrink-0">
+                          {formatYER(c.balance)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Expenses Sub-Tab */}
         {subTab === 'expenses' && (
           <div className="space-y-4">
@@ -633,17 +1171,22 @@ export const FinanceReportsPanel: React.FC<BusinessCommonProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <select
-              value={expCategory}
-              onChange={(e) => setExpCategory(e.target.value)}
-              className="w-full min-h-[42px] px-3 py-2 text-xs border border-[#D1CEC5] rounded-xl bg-white"
-            >
-              <option value="إيجار وتشغيل">إيجار وتشغيل</option>
-              <option value="رواتب وأجور">رواتب وأجور</option>
-              <option value="كهرباء وإنترنت">كهرباء وإنترنت</option>
-              <option value="نقل وتغليف">نقل وتغليف</option>
-              <option value="صيانة ونثريات">صيانة ونثريات</option>
-            </select>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
+                فئة المصروف (مخصصة لقطاع: {sector.shortLabel})
+              </label>
+              <select
+                value={expCategory}
+                onChange={(e) => setExpCategory(e.target.value)}
+                className="w-full min-h-[42px] px-3 py-2 text-xs border border-[#D1CEC5] rounded-xl bg-white"
+              >
+                {sector.expenseCategories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
             <input
               type="text"
               required

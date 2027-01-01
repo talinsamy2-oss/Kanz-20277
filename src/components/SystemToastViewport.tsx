@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info, Volume2, X } from 'lucide-react';
 import {
   SYSTEM_NOTIFICATION_EVENT,
   type SystemNotificationDetail,
@@ -128,13 +128,40 @@ const ToastItem: React.FC<{
       aria-live={toast.level === 'error' ? 'assertive' : 'polite'}
       className={`pointer-events-auto overflow-hidden rounded-xl border shadow-[0_12px_36px_rgba(16,24,20,0.24)] ${style.className}`}
     >
-      <div className="flex items-center gap-3 px-3.5 py-3 sm:px-4">
-        <span className="shrink-0" aria-hidden="true">{style.icon}</span>
+      <div className="flex items-start gap-3 px-3.5 py-3 sm:px-4">
+        <span className="shrink-0 mt-0.5" aria-hidden="true">{style.icon}</span>
         <div className="min-w-0 flex-1">
           <div className="text-xs font-extrabold">{style.label}</div>
           <p className="mt-1 text-sm sm:text-base font-semibold leading-relaxed wrap-break-word">
             {toast.message}
           </p>
+          {(toast.onAction || toast.onSpeak) && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {toast.onAction && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    toast.onAction?.();
+                    onDismiss(toast.id);
+                  }}
+                  className="px-3 py-1 rounded-lg bg-[#121619] text-white text-xs font-bold hover:bg-[#272D33] cursor-pointer"
+                >
+                  {toast.actionLabel || 'فتح التفاصيل'}
+                </button>
+              )}
+              {toast.onSpeak && (
+                <button
+                  type="button"
+                  onClick={() => toast.onSpeak?.()}
+                  aria-label="قراءة التنبيه صوتياً"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/80 border border-black/10 text-xs font-bold text-[#121619] hover:bg-white cursor-pointer"
+                >
+                  <Volume2 className="w-3.5 h-3.5 text-[#0E7C5B]" />
+                  <span>قراءة صوتية</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
         <button
           type="button"

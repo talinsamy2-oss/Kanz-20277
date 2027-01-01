@@ -569,16 +569,16 @@ export const DEFAULT_AI_ASSISTANT_SETTINGS: AiAssistantSettings = {
   ttsModel: 'gemini-3.8-flash-tts',
   customGreeting: 'أهلاً بك في كنز اليمن، كيف أخدمك اليوم؟',
   personas: DEFAULT_AI_PERSONAS.map((p) => ({ ...p, pitch: 1.0, speechRate: 1.08 })),
-  speechEngine: 'auto_hybrid',
-  primarySpeechEngine: 'azure',
-  speechEngineOrder: ['azure', 'gemini', 'piper', 'browser'],
+  speechEngine: 'gemini_preferred',
+  primarySpeechEngine: 'gemini',
+  speechEngineOrder: ['gemini', 'azure', 'piper', 'browser'],
   defaultPitch: 1.0,
   defaultRate: 1.08,
 };
 
 export const DEFAULT_SPEECH_ENGINE_ORDER: Array<'azure' | 'gemini' | 'piper' | 'browser'> = [
-  'azure',
   'gemini',
+  'azure',
   'piper',
   'browser',
 ];
@@ -600,8 +600,8 @@ export function sanitizeSpeechEngineOrder(
   }
 
   if (result.length === 0) {
-    if (fallbackEngine === 'gemini_preferred') {
-      return ['gemini', 'azure', 'piper', 'browser'];
+    if (fallbackEngine === 'auto_hybrid') {
+      return ['azure', 'gemini', 'piper', 'browser'];
     }
     if (fallbackEngine === 'piper_preferred') {
       return ['piper', 'azure', 'gemini', 'browser'];
@@ -609,12 +609,12 @@ export function sanitizeSpeechEngineOrder(
     if (fallbackEngine === 'azure_preferred') {
       return ['azure', 'piper', 'gemini', 'browser'];
     }
-    return ['azure', 'gemini', 'piper', 'browser'];
+    return ['gemini', 'azure', 'piper', 'browser'];
   }
 
   const all: Array<'azure' | 'gemini' | 'piper' | 'browser'> = [
-    'azure',
     'gemini',
+    'azure',
     'piper',
     'browser',
   ];
@@ -899,6 +899,7 @@ export function repairAndUpgradeAiAssistantSettings(
       speechEngine: (() => {
         const val = raw?.speechEngine;
         if (
+          val === 'auto_hybrid' ||
           val === 'azure_preferred' ||
           val === 'gemini_preferred' ||
           val === 'piper_preferred' ||
@@ -909,7 +910,7 @@ export function repairAndUpgradeAiAssistantSettings(
         ) {
           return val;
         }
-        return 'auto_hybrid';
+        return 'gemini_preferred';
       })(),
       primarySpeechEngine:
         raw?.primarySpeechEngine === 'azure' ||
@@ -917,7 +918,7 @@ export function repairAndUpgradeAiAssistantSettings(
         raw?.primarySpeechEngine === 'piper' ||
         raw?.primarySpeechEngine === 'browser'
           ? raw.primarySpeechEngine
-          : (raw?.speechEngineOrder?.[0] as any) || 'azure',
+          : (raw?.speechEngineOrder?.[0] as any) || 'gemini',
       speechEngineOrder: sanitizeSpeechEngineOrder(raw?.speechEngineOrder, raw?.speechEngine),
       defaultPitch: resolvedPitch,
       defaultRate: resolvedRate,
@@ -982,6 +983,7 @@ export function mergeAiAssistantSettings(
     speechEngine: (() => {
       const val = raw?.speechEngine;
       if (
+        val === 'auto_hybrid' ||
         val === 'azure_preferred' ||
         val === 'gemini_preferred' ||
         val === 'piper_preferred' ||
@@ -992,7 +994,7 @@ export function mergeAiAssistantSettings(
       ) {
         return val;
       }
-      return 'auto_hybrid';
+      return 'gemini_preferred';
     })(),
     primarySpeechEngine:
       raw?.primarySpeechEngine === 'azure' ||
@@ -1000,7 +1002,7 @@ export function mergeAiAssistantSettings(
       raw?.primarySpeechEngine === 'piper' ||
       raw?.primarySpeechEngine === 'browser'
         ? raw.primarySpeechEngine
-        : (raw?.speechEngineOrder?.[0] as any) || 'azure',
+        : (raw?.speechEngineOrder?.[0] as any) || 'gemini',
     speechEngineOrder: sanitizeSpeechEngineOrder(raw?.speechEngineOrder, raw?.speechEngine),
     defaultPitch:
       typeof raw?.defaultPitch === 'number' && Number.isFinite(raw.defaultPitch)

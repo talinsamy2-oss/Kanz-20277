@@ -1101,13 +1101,13 @@ export const DatabaseControlPanel: React.FC<DatabaseControlPanelProps> = ({
             role="tab"
             aria-selected={activeTab === tab}
             onClick={() => setActiveTab(tab)}
-            className={`min-h-[52px] px-2 sm:px-3 rounded-lg text-right transition-all cursor-pointer ${
+            className={`min-w-0 min-h-[48px] sm:min-h-[52px] px-1.5 sm:px-3 rounded-lg text-center sm:text-right transition-all cursor-pointer ${
               activeTab === tab
                 ? 'bg-[#0E7C5B] text-white shadow-sm'
                 : 'text-[#4B5563] hover:bg-white'
             }`}
           >
-            <span className="block text-xs sm:text-sm font-bold">{label}</span>
+            <span className="block text-[11px] sm:text-sm font-bold leading-tight truncate">{label}</span>
             <span className={`hidden sm:block text-[10px] mt-0.5 ${activeTab === tab ? 'text-white/75' : 'text-[#6B7280]'}`}>
               {description}
             </span>

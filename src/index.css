@@ -418,7 +418,7 @@ html.kanz-lite-mode .kanz-lite-hide-media {
   bottom: var(--kanz-float-bottom-mobile, 76px);
 }
 
-@media (min-width: 768px) {
+@media (min-width: 1024px) {
   .kanz-float-positioned {
     bottom: var(--kanz-float-bottom-desktop, 20px);
   }
@@ -813,3 +813,147 @@ html.kanz-easy-mode :focus-visible {
   height: 1px;
   background: linear-gradient(90deg, transparent, #d1cec5 20%, #d1cec5 80%, transparent);
 }
+
+/* ─── Animated 3D Portal Stages (compositor-only, respects reduced-motion & lite-mode) ─── */
+@keyframes kanz3dFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0) rotateX(1.2deg) rotateY(-1.4deg);
+  }
+}
+
+@keyframes kanz3dTiltAlt {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) rotateX(-1deg) rotateY(1.6deg);
+  }
+}
+
+@keyframes kanz3dShadowBreath {
+  0%, 100% {
+    transform: scaleX(1) scaleY(1);
+    opacity: 0.28;
+  }
+  50% {
+    transform: scaleX(0.9) scaleY(0.88);
+    opacity: 0.16;
+  }
+}
+
+.kanz-3d-stage {
+  perspective: 1100px;
+  transform-style: preserve-3d;
+}
+
+.kanz-3d-float {
+  animation: kanz3dFloat 5.2s ease-in-out infinite;
+  will-change: transform;
+  transform-style: preserve-3d;
+}
+
+.kanz-3d-float-alt {
+  animation: kanz3dTiltAlt 5.8s ease-in-out infinite;
+  will-change: transform;
+  transform-style: preserve-3d;
+}
+
+.kanz-3d-shadow {
+  animation: kanz3dShadowBreath 5.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.kanz-lite-mode .kanz-3d-float,
+.kanz-lite-mode .kanz-3d-float-alt,
+.kanz-lite-mode .kanz-3d-shadow {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kanz-3d-float,
+  .kanz-3d-float-alt,
+  .kanz-3d-shadow,
+  .kanz-radar-ring,
+  .kanz-radar-ring-delayed,
+  .kanz-radar-sweep,
+  .kanz-driver-radar-card--alert,
+  .kanz-radar-chip-pulse {
+    animation: none !important;
+  }
+}
+
+/* ─── Driver Nearby Orders Radar Card (.kanz-driver-radar-card) ─── */
+@keyframes kanzRadarRingExpand {
+  0% {
+    transform: scale(0.82);
+    opacity: 0.72;
+  }
+  70% {
+    transform: scale(1.75);
+    opacity: 0.12;
+  }
+  100% {
+    transform: scale(1.95);
+    opacity: 0;
+  }
+}
+
+@keyframes kanzRadarCardPulseGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.32), 0 12px 28px -12px rgba(14, 124, 91, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0.1), 0 14px 34px -10px rgba(16, 185, 129, 0.55);
+  }
+}
+
+@keyframes kanzRadarSweepSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes kanzRadarChipFloat {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+.kanz-driver-radar-card {
+  position: relative;
+  transition: border-color 240ms ease, box-shadow 240ms ease, background-color 240ms ease;
+}
+
+.kanz-driver-radar-card--alert {
+  animation: kanzRadarCardPulseGlow 2.4s ease-in-out infinite;
+}
+
+.kanz-radar-ring {
+  animation: kanzRadarRingExpand 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.kanz-radar-ring-delayed {
+  animation: kanzRadarRingExpand 2.2s cubic-bezier(0.22, 1, 0.36, 1) 1.1s infinite;
+  will-change: transform, opacity;
+}
+
+.kanz-radar-sweep {
+  animation: kanzRadarSweepSpin 4.5s linear infinite;
+  will-change: transform;
+}
+
+.kanz-radar-chip-pulse {
+  animation: kanzRadarChipFloat 2.6s ease-in-out infinite;
+}
+
+

@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Calculator,
   CheckCircle2,
   ClipboardCheck,
   FilePlus2,
@@ -14,6 +15,7 @@ import type { UnifiedMerchantAccountingSummary } from '../../utils/merchantStore
 
 interface UnifiedAccountingBridgeProps {
   storeName: string;
+  sectorLabel?: string;
   summary: UnifiedMerchantAccountingSummary;
   formatPrice: (yer: number) => string;
   activePlatformOrdersCount?: number;
@@ -24,12 +26,14 @@ interface UnifiedAccountingBridgeProps {
     tab: BusinessTabId,
     invoicePreset?: 'sale' | 'purchase'
   ) => void;
+  onOpenDailyClosing?: () => void;
   onOpenWalletDrawer?: () => void;
   onExportFinancialPdf?: () => void;
 }
 
 export const UnifiedAccountingBridge: React.FC<UnifiedAccountingBridgeProps> = ({
   storeName,
+  sectorLabel,
   summary,
   formatPrice,
   activePlatformOrdersCount,
@@ -37,6 +41,7 @@ export const UnifiedAccountingBridge: React.FC<UnifiedAccountingBridgeProps> = (
   totalProductsCount,
   activeOffersCount,
   onJumpToBusinessTab,
+  onOpenDailyClosing,
   onOpenWalletDrawer,
   onExportFinancialPdf,
 }) => {
@@ -52,6 +57,12 @@ export const UnifiedAccountingBridge: React.FC<UnifiedAccountingBridgeProps> = (
         <div className="space-y-0.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#7A7062]">
             <span className="truncate">الملخص المالي الموحد · {storeName}</span>
+            {sectorLabel && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="truncate">قطاع: {sectorLabel}</span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <span
               className={`inline-flex items-center gap-1 font-bold ${
@@ -194,6 +205,17 @@ export const UnifiedAccountingBridge: React.FC<UnifiedAccountingBridgeProps> = (
             <Receipt className="w-4 h-4 text-[#C8A24D]" />
             <span>سند قبض / صرف</span>
           </button>
+
+          {onOpenDailyClosing && (
+            <button
+              type="button"
+              onClick={onOpenDailyClosing}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-[#FAF8F4] hover:bg-[#EFE8D8] border border-[#0E7C5B]/35 text-[#0E7C5B] text-xs font-bold cursor-pointer whitespace-nowrap"
+            >
+              <Calculator className="w-4 h-4" />
+              <span>إغلاق الصندوق اليومي</span>
+            </button>
+          )}
 
           <button
             type="button"

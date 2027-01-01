@@ -23,7 +23,7 @@ cp .env.example .env
 
 ### صوت يمني عبر Azure (موصى به)
 
-- أضف `AZURE_SPEECH_KEY` و `AZURE_SPEECH_REGION` في البيئة. **سلسلة الأولوية:** Azure ar-YE (مريم/صالح) ← Gemini Neural ← Piper المحلي ← سحابة عربية ← متصفح.
+- أضف `AZURE_SPEECH_KEY` و `AZURE_SPEECH_REGION` في البيئة. **للحصول على المفتاح:** سجّل حساباً مجانياً عبر [Azure Free Account](https://azure.microsoft.com/en-us/free/) ثم أنشئ مورد Speech عبر [بوابة Azure](https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices) (اختر خطة `Free F0`) وانسخ `Key 1` والمنطقة (`Region`) من قسم **Keys and Endpoint**.
 - SSML محسّن: وقفات طبيعية بعد الفواصل والجمل، معدل وإيقاع دافئ واضح، دون مبالغة لهجوية أو فصحى جامدة.
 - هذه الأصوات هي أفضل خيار يمني متاح رسمياً حالياً (Neural قياسي). لا تُسمَّ أصوات Piper الأردنية أو الفصحى «يمنية».
 

@@ -50,6 +50,16 @@ export const ALL_NOTIFICATION_SECTIONS: NotificationSectionMeta[] = [
     description: 'حالة الطلب، رموز الاستلام، والضمان المالي والنزاعات.',
   },
   {
+    id: 'healthcare',
+    label: 'المستشفيات والعيادات',
+    description: 'حجوزات المواعيد، تأكيدات الدفع، الاستشارات الطبية، وطلبات التوريد الدوائي.',
+  },
+  {
+    id: 'doctor',
+    label: 'بوابة الطبيب',
+    description: 'المواعيد المسندة للطبيب، مكالمات الفيديو المباشرة، ورسائل المرضى.',
+  },
+  {
     id: 'merchant',
     label: 'بوابة التاجر',
     description: 'الطلبات الواردة للمتجر وتأكيدات الدفع والتسوية.',
@@ -113,6 +123,11 @@ export const ALL_NOTIFICATION_EVENT_TYPES: NotificationEventTypeMeta[] = [
     description: 'رحلات النقل المباشر وعروض السائقين.',
   },
   {
+    id: 'healthcare_activity',
+    label: 'المواعيد والاستشارات الطبية',
+    description: 'حجوزات المستشفيات والعيادات، مكالمات الفيديو، وتوريدات الصيدليات.',
+  },
+  {
     id: 'craft_quotes',
     label: 'طلبات وتسعيرات المهن',
     description: 'طلبات الصيانة وعروض الأسعار المهنية.',
@@ -120,7 +135,7 @@ export const ALL_NOTIFICATION_EVENT_TYPES: NotificationEventTypeMeta[] = [
   {
     id: 'chat_message',
     label: 'الرسائل والمحادثات',
-    description: 'رسائل الدردشة في الطلبات والحراج والتفاوض.',
+    description: 'رسائل الدردشة في الطلبات والحراج والتفاوض والاستشارات.',
   },
   {
     id: 'system_alert',
@@ -129,6 +144,8 @@ export const ALL_NOTIFICATION_EVENT_TYPES: NotificationEventTypeMeta[] = [
   },
 ];
 
+export const NOTIFICATION_PREFS_SCHEMA_VERSION = 2;
+
 const VALID_SECTIONS = new Set<NotificationSection>(
   ALL_NOTIFICATION_SECTIONS.map((s) => s.id)
 );
@@ -136,6 +153,36 @@ const VALID_SECTIONS = new Set<NotificationSection>(
 const VALID_EVENT_TYPES = new Set<NotificationEventType>(
   ALL_NOTIFICATION_EVENT_TYPES.map((e) => e.id)
 );
+
+export function clampVoiceReadoutRate(value: unknown, fallback = 1.1): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(1.4, Math.max(0.85, Math.round(num * 20) / 20));
+}
+
+export function mapLegacyNotificationEventType(
+  rawType?: string | null
+): NotificationEventType {
+  const t = String(rawType || '').trim().toLowerCase();
+  if (VALID_EVENT_TYPES.has(t as NotificationEventType)) {
+    return t as NotificationEventType;
+  }
+  if (t.includes('healthcare_message') || t.includes('chat') || t.includes('message')) {
+    return 'chat_message';
+  }
+  if (t.includes('healthcare') || t.includes('medical') || t.includes('appointment') || t.includes('doctor')) {
+    return 'healthcare_activity';
+  }
+  if (t.includes('price')) return 'price_update';
+  if (t.includes('offer') || t.includes('discount')) return 'offer_discount';
+  if (t.includes('order')) return 'order_status';
+  if (t.includes('transport') || t.includes('driver')) return 'transport_activity';
+  if (t.includes('haraj')) return 'haraj_activity';
+  if (t.includes('real_estate') || t.includes('property')) return 'real_estate_activity';
+  if (t.includes('craft')) return 'craft_quotes';
+  if (t.includes('product')) return 'new_product';
+  return 'system_alert';
+}
 
 export function createDefaultNotificationPreferences(
   userId: string,
@@ -146,11 +193,63 @@ export function createDefaultNotificationPreferences(
     enabled: true,
     mobilePushEnabled: true,
     soundEnabled: true,
+    voiceReadoutEnabled: false,
+    voiceReadoutUrgentOnly: false,
+    voiceReadoutRate: 1.1,
+    schemaVersion: NOTIFICATION_PREFS_SCHEMA_VERSION,
     enabledSections: ALL_NOTIFICATION_SECTIONS.map((s) => s.id),
     enabledEventTypes: ALL_NOTIFICATION_EVENT_TYPES.map((e) => e.id),
     followedStores: [],
     followedProducts: [],
     updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Idempotently upgrades legacy notification preferences (schemaVersion < 2)
+ * so existing hospitals, doctors, merchants, drivers, and customers start
+ * receiving healthcare/doctor alerts without wiping any existing choices.
+ */
+export function migrateNotificationPreferences(
+  prefs: UserNotificationPreferences
+): { prefs: UserNotificationPreferences; migrated: boolean } {
+  const version = Number(prefs.schemaVersion || 1);
+  if (version >= NOTIFICATION_PREFS_SCHEMA_VERSION) {
+    return { prefs, migrated: false };
+  }
+  const nextSections = Array.from(
+    new Set<NotificationSection>([
+      ...(Array.isArray(prefs.enabledSections) ? prefs.enabledSections : []),
+      'healthcare',
+      'doctor',
+    ])
+  ).filter((s) => VALID_SECTIONS.has(s));
+
+  const nextEventTypes = Array.from(
+    new Set<NotificationEventType>([
+      ...(Array.isArray(prefs.enabledEventTypes) ? prefs.enabledEventTypes : []),
+      'healthcare_activity',
+    ])
+  ).filter((e) => VALID_EVENT_TYPES.has(e));
+
+  return {
+    migrated: true,
+    prefs: {
+      ...prefs,
+      voiceReadoutEnabled:
+        typeof prefs.voiceReadoutEnabled === 'boolean'
+          ? prefs.voiceReadoutEnabled
+          : false,
+      voiceReadoutUrgentOnly:
+        typeof prefs.voiceReadoutUrgentOnly === 'boolean'
+          ? prefs.voiceReadoutUrgentOnly
+          : false,
+      voiceReadoutRate: clampVoiceReadoutRate(prefs.voiceReadoutRate, 1.1),
+      schemaVersion: NOTIFICATION_PREFS_SCHEMA_VERSION,
+      enabledSections: nextSections,
+      enabledEventTypes: nextEventTypes,
+      updatedAt: new Date().toISOString(),
+    },
   };
 }
 
@@ -283,6 +382,21 @@ export function sanitizeNotificationPreferences(
       typeof input.soundEnabled === 'boolean'
         ? input.soundEnabled
         : base.soundEnabled,
+    voiceReadoutEnabled:
+      typeof input.voiceReadoutEnabled === 'boolean'
+        ? input.voiceReadoutEnabled
+        : Boolean(base.voiceReadoutEnabled),
+    voiceReadoutUrgentOnly:
+      typeof input.voiceReadoutUrgentOnly === 'boolean'
+        ? input.voiceReadoutUrgentOnly
+        : Boolean(base.voiceReadoutUrgentOnly),
+    voiceReadoutRate: clampVoiceReadoutRate(
+      input.voiceReadoutRate !== undefined
+        ? input.voiceReadoutRate
+        : base.voiceReadoutRate,
+      1.1
+    ),
+    schemaVersion: NOTIFICATION_PREFS_SCHEMA_VERSION,
     enabledSections,
     enabledEventTypes,
     followedStores,
@@ -362,6 +476,24 @@ export function canUserAccessNotificationSection(
       return hasPermission(user, 'direct_transport') || user.role === 'admin';
     case 'tracking':
       return hasPermission(user, 'track_orders') || user.role === 'admin';
+    case 'healthcare':
+      return (
+        hasPermission(user, 'view_storefront') ||
+        user.role === 'hospital' ||
+        user.role === 'clinic' ||
+        user.role === 'doctor' ||
+        user.role === 'pharmacy' ||
+        user.role === 'medical_wholesaler' ||
+        user.role === 'admin'
+      );
+    case 'doctor':
+      return (
+        user.role === 'doctor' ||
+        user.role === 'hospital' ||
+        user.role === 'clinic' ||
+        user.role === 'admin' ||
+        user.role === 'staff'
+      );
     case 'merchant':
       return (
         (hasPermission(user, 'merchant_portal') && user.role !== 'craftsman') ||

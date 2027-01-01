@@ -402,7 +402,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       resolveFloatingButtonPlacement({
         button: 'cart',
         settings: floatingButtons,
-        kanzLivePresent: true,
+        kanzLivePresent: false,
         hasMobileBottomNav: siteContent.defaultBottomNavEnabled !== false,
       }),
     [floatingButtons, siteContent.defaultBottomNavEnabled]
@@ -6111,11 +6111,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             onClick={() => setCartOpen(true)}
             aria-label={`${floatingCartConfig.label} العائمة`}
             data-testid="floating-cart-btn"
-            className={`group relative inline-flex items-center gap-2 px-3.5 sm:px-4 h-11 ${
+            className={`group relative inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 h-10 sm:h-11 ${
               isCustomFloatingButtonColor(floatingCartConfig.bgColor)
                 ? 'hover:brightness-110 border-white/25'
-                : 'bg-gradient-to-l from-[#0E7C5B] to-[#044732] hover:from-[#0B6449] hover:to-[#033726] text-white border-emerald-300/40'
-            } rounded-full sm:rounded-2xl shadow-2xl border text-xs font-bold transition-all hover:scale-105 active:scale-[0.98] cursor-pointer backdrop-blur-md`}
+                : 'bg-gradient-to-l from-[#0E7C5B] to-[#044732] hover:from-[#0B6449] hover:to-[#033726] text-white border-emerald-300/35'
+            } rounded-full shadow-lg shadow-[#0E7C5B]/25 border text-xs font-bold transition-all hover:scale-[1.03] active:scale-[0.98] cursor-pointer backdrop-blur-md`}
             style={
               isCustomFloatingButtonColor(floatingCartConfig.bgColor)
                 ? {
@@ -6131,8 +6131,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             }
           >
             <ShoppingBag className="w-4 h-4 shrink-0 text-amber-300" />
-            <span className="font-black whitespace-nowrap">{floatingCartConfig.label}</span>
-            <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-amber-400 text-black text-[11px] font-black font-mono-num flex items-center justify-center shadow-xs">
+            <span className="font-bold whitespace-nowrap">{floatingCartConfig.label}</span>
+            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-[#121619] text-[10px] font-black font-mono-num tabular-nums flex items-center justify-center shadow-xs">
               {totalItemsInCart}
             </span>
           </button>

@@ -418,16 +418,23 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
 
     try {
       const easyVoice = resolveCharacterVoiceProfile('easy_mode');
+      const resolvedVoiceName =
+        easyAiSettings.voiceName || easyVoice.voiceName;
+      const resolvedGender: 'male' | 'female' =
+        resolvedVoiceName === 'Kore' || resolvedVoiceName === 'Zephyr'
+          ? 'female'
+          : 'male';
       await speakArabicText({
         text: clean,
         personaId: easyPersona.id,
-        voiceName: easyVoice.voiceName,
-        dialect: 'yemeni_balanced',
+        voiceName: resolvedVoiceName,
+        dialect: easyAiSettings.dialect || 'yemeni_balanced',
         section: 'easy_mode',
-        ttsModel: 'gemini-3.8-flash-tts',
-        speechRate: Math.min(1.05, Math.max(0.88, getStoredVoiceSpeed() || 0.96)),
-        gender: easyVoice.gender,
-        speechEngine: 'auto_hybrid',
+        ttsModel: easyAiSettings.ttsModel || 'gemini-3.8-flash-tts',
+        speechRate: Math.min(1.15, Math.max(0.85, getStoredVoiceSpeed() || easyAiSettings.defaultRate || 0.96)),
+        gender: resolvedGender,
+        speechEngine: easyAiSettings.speechEngine || 'gemini_preferred',
+        speechEngineOrder: easyAiSettings.speechEngineOrder,
         preferGeminiNeural: easyAiSettings.useServerGeminiTts !== false,
         signal: controller.signal,
         onAudioElement: (el) => {

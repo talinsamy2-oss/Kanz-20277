@@ -873,10 +873,14 @@ export function registerTransportHarajRoutes(
       request.status = 'cancelled';
       request.updatedAt = now;
 
+      const notifiedDriverIds: string[] = [];
       db.transportBids.forEach((b) => {
         if (b.requestId === request.id && b.status === 'pending') {
           b.status = 'rejected';
           b.updatedAt = now;
+          if (!notifiedDriverIds.includes(b.driverId)) {
+            notifiedDriverIds.push(b.driverId);
+          }
         }
       });
 
@@ -887,6 +891,20 @@ export function registerTransportHarajRoutes(
         request.trackingCode,
         'warning'
       );
+      if (notifiedDriverIds.length > 0) {
+        dispatchNotification?.({
+          section: 'driver',
+          eventType: 'transport_activity',
+          kind: 'transport:updated',
+          title: `تم إلغاء طلب النقل ${request.trackingCode}`,
+          body: `قام العميل بإلغاء طلب "${request.cargoTitle}" قبل اختيار سائق.`,
+          entityType: 'transport',
+          entityId: request.id,
+          transportId: request.id,
+          actorUserId: actor.id,
+          targetUserIds: notifiedDriverIds,
+        });
+      }
       saveDb();
       res.json({ request });
     });

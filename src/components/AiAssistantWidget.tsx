@@ -314,16 +314,23 @@ export const AiAssistantWidget: React.FC<AiAssistantWidgetProps> = ({
     setIsSpeaking(true);
 
     try {
+      const resolvedVoiceName =
+        activeSettings.voiceName || activePersona.voiceName;
+      const resolvedGender: 'male' | 'female' =
+        resolvedVoiceName === 'Kore' || resolvedVoiceName === 'Zephyr'
+          ? 'female'
+          : 'male';
       await playArabicSpeech({
         text: cleanText,
         personaId: activePersona.id,
-        voiceName: activePersona.voiceName,
-        dialect: 'yemeni_balanced',
+        voiceName: resolvedVoiceName,
+        dialect: activeSettings.dialect || 'yemeni_balanced',
         section: 'storefront',
-        ttsModel: 'gemini-3.8-flash-tts',
-        speechRate: voiceSpeed,
-        gender: activePersona.gender,
-        speechEngine: 'auto_hybrid',
+        ttsModel: activeSettings.ttsModel || 'gemini-3.8-flash-tts',
+        speechRate: voiceSpeed || activeSettings.defaultRate || 1.0,
+        gender: resolvedGender,
+        speechEngine: activeSettings.speechEngine || 'gemini_preferred',
+        speechEngineOrder: activeSettings.speechEngineOrder,
         preferGeminiNeural: activeSettings.useServerGeminiTts !== false,
         publicFallbackOnly: !currentUser,
         signal: controller.signal,

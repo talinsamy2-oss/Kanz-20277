@@ -24,9 +24,9 @@ import {
   resolveCharacterVoiceProfile,
 } from '../../utils/sectionCharacters';
 import {
-  computeCharacterAnchorStyle,
   matchInstantKnowledgeRule,
   resolveEffectiveSectionCharacter,
+  resolveFloatingAssistantAnchorStyle,
   sanitizeHelperCharactersConfig,
   type HelperCharactersAdminConfig,
   type HelperKnowledgeRule,
@@ -184,6 +184,110 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
     }
     return null;
   });
+
+  const [layoutMetrics, setLayoutMetrics] = useState<{
+    hasMobileBottomNav: boolean;
+    mobileBottomNavHeightPx: number;
+    hasRightSidebarRail: boolean;
+    cartRect: { side: 'left' | 'right'; bottomPx: number; heightPx: number } | null;
+  }>({
+    hasMobileBottomNav: false,
+    mobileBottomNavHeightPx: 64,
+    hasRightSidebarRail: false,
+    cartRect: null,
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const measure = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+
+      let hasMobileBottomNav = false;
+      let mobileBottomNavHeightPx = 64;
+      if (vw < 1024) {
+        const navCandidates = document.querySelectorAll<HTMLElement>(
+          'nav[aria-label="التنقل السفلي للضيف"], [data-testid="mobile-bottom-nav"], nav.fixed.bottom-0'
+        );
+        for (const el of navCandidates) {
+          const r = el.getBoundingClientRect();
+          if (r.height >= 40 && r.width >= vw * 0.6 && r.bottom >= vh - 8) {
+            hasMobileBottomNav = true;
+            mobileBottomNavHeightPx = Math.round(r.height);
+            break;
+          }
+        }
+      }
+
+      let hasRightSidebarRail = false;
+      if (vw >= 1024) {
+        const railCandidates = document.querySelectorAll<HTMLElement>(
+          '[data-app-shell="sidebar_rail"] aside, aside[aria-label], aside'
+        );
+        for (const el of railCandidates) {
+          const r = el.getBoundingClientRect();
+          if (r.width >= 180 && r.height >= vh * 0.5 && r.right >= vw - 12 && r.left > vw * 0.55) {
+            hasRightSidebarRail = true;
+            break;
+          }
+        }
+      }
+
+      let cartRect: { side: 'left' | 'right'; bottomPx: number; heightPx: number } | null = null;
+      const cartBtn = document.querySelector<HTMLElement>('[data-testid="floating-cart-btn"]');
+      if (cartBtn) {
+        const r = cartBtn.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          const centerX = r.left + r.width / 2;
+          const side: 'left' | 'right' = centerX > vw / 2 ? 'right' : 'left';
+          cartRect = {
+            side,
+            bottomPx: Math.max(0, Math.round(vh - r.bottom)),
+            heightPx: Math.round(r.height),
+          };
+        }
+      }
+
+      setLayoutMetrics((prev) => {
+        const sameCart =
+          (prev.cartRect === null && cartRect === null) ||
+          (prev.cartRect !== null &&
+            cartRect !== null &&
+            prev.cartRect.side === cartRect.side &&
+            Math.abs(prev.cartRect.bottomPx - cartRect.bottomPx) <= 1 &&
+            Math.abs(prev.cartRect.heightPx - cartRect.heightPx) <= 1);
+        if (
+          prev.hasMobileBottomNav === hasMobileBottomNav &&
+          prev.mobileBottomNavHeightPx === mobileBottomNavHeightPx &&
+          prev.hasRightSidebarRail === hasRightSidebarRail &&
+          sameCart
+        ) {
+          return prev;
+        }
+        return {
+          hasMobileBottomNav,
+          mobileBottomNavHeightPx,
+          hasRightSidebarRail,
+          cartRect,
+        };
+      });
+    };
+
+    measure();
+    const rafId = window.requestAnimationFrame(measure);
+    const timerId = window.setTimeout(measure, 300);
+    window.addEventListener('resize', measure, { passive: true });
+    const observer =
+      typeof MutationObserver !== 'undefined' ? new MutationObserver(measure) : null;
+    observer?.observe(document.body, { childList: true, subtree: false });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+      window.removeEventListener('resize', measure);
+      observer?.disconnect();
+    };
+  }, [activeSection, isMobile, isCharacterEnabled]);
 
   const instantRulesRef = useRef<HelperKnowledgeRule[]>([]);
   const recentCommandsRef = useRef<string[]>([]);
@@ -469,18 +573,13 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
         currentSection,
         currentProfile.nameAr
       );
-      const useCustomAdminVoice =
-        aiCfg.voiceName && aiCfg.voiceName !== DEFAULT_AI_ASSISTANT_SETTINGS.voiceName;
-      const resolvedVoiceName = useCustomAdminVoice
-        ? aiCfg.voiceName
-        : voiceMeta.voiceName;
-      const resolvedGender: 'male' | 'female' = useCustomAdminVoice
-        ? resolvedVoiceName === 'Kore' || resolvedVoiceName === 'Zephyr'
+      const resolvedVoiceName = aiCfg.voiceName || voiceMeta.voiceName;
+      const resolvedGender: 'male' | 'female' =
+        resolvedVoiceName === 'Kore' || resolvedVoiceName === 'Zephyr'
           ? 'female'
-          : 'male'
-        : voiceMeta.gender;
+          : 'male';
 
-      // Guaranteed Arabic TTS pipeline (honors admin Gemini/dialect/model/rate toggles live)
+      // Guaranteed Arabic TTS pipeline (honors admin Gemini/dialect/model/rate/priority toggles live)
       let startedSpeech = false;
       const maxWaitBeforeFallback = window.setTimeout(() => {
         if (!startedSpeech && !controller.signal.aborted) {
@@ -496,7 +595,8 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
           dialect: aiCfg.dialect || 'yemeni_balanced',
           section: currentSection,
           ttsModel: aiCfg.ttsModel || 'gemini-3.8-flash-tts',
-          speechEngine: aiCfg.speechEngine || 'auto_hybrid',
+          speechEngine: aiCfg.speechEngine || 'gemini_preferred',
+          speechEngineOrder: aiCfg.speechEngineOrder,
           preferGeminiNeural: aiCfg.useServerGeminiTts !== false,
           speechRate: rate,
           pitch,
@@ -1227,28 +1327,36 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
   }
 
   const stageSize = isMobile
-    ? helperConfig.mobileCharacterSizePx || 82
-    : helperConfig.characterSizePx || 94;
+    ? helperConfig.mobileCharacterSizePx || 52
+    : helperConfig.characterSizePx || 60;
   const wrapperSize = stageSize + 4;
+  const smartAnchor = resolveFloatingAssistantAnchorStyle({
+    config: helperConfig,
+    isMobile,
+    hasMobileBottomNav: layoutMetrics.hasMobileBottomNav,
+    hasRightSidebarRail: layoutMetrics.hasRightSidebarRail,
+    mobileBottomNavHeightPx: layoutMetrics.mobileBottomNavHeightPx,
+    cartRect: layoutMetrics.cartRect,
+  });
   const anchorStyle = pos
     ? { left: `${pos.x}px`, top: `${pos.y}px` }
-    : computeCharacterAnchorStyle(helperConfig);
+    : smartAnchor.style;
   const isRightSide = pos
     ? typeof window !== 'undefined' && pos.x > window.innerWidth / 2
-    : helperConfig.anchorPreset.endsWith('right');
+    : smartAnchor.side === 'right';
   const motionClass =
     helperConfig.motionStyle === 'lively' && !pausedByUser ? 'animate-bounce' : '';
 
   const isTopHalf = pos
     ? typeof window !== 'undefined' && pos.y < window.innerHeight * 0.42
-    : helperConfig.anchorPreset.startsWith('top');
+    : smartAnchor.isTopHalf;
   const captionPosClass = isMobile
-    ? `${isTopHalf ? 'top-full mt-2.5' : 'bottom-full mb-2.5'} ${
+    ? `${isTopHalf ? 'top-full mt-2' : 'bottom-full mb-2'} ${
         isRightSide ? 'right-0' : 'left-0'
-      } w-max max-w-[min(265px,calc(100vw-2rem))]`
+      } w-max max-w-[min(250px,calc(100vw-1.5rem))]`
     : `top-1/2 -translate-y-1/2 ${
         isRightSide ? 'right-full mr-2.5' : 'left-full ml-2.5'
-      } w-max max-w-[280px]`;
+      } w-max max-w-[270px]`;
 
   return (
     <div
@@ -1308,7 +1416,7 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
 
       <div
         style={{ width: wrapperSize, height: wrapperSize }}
-        className={`relative flex items-center justify-center ${
+        className={`relative flex items-center justify-center rounded-full ${
           motionClass ? '[animation-duration:3.2s]' : ''
         }`}
       >
@@ -1318,7 +1426,7 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
             <span
               aria-hidden="true"
               style={{ borderColor: ringColor }}
-              className="absolute inset-0.5 rounded-full border-2 animate-ping pointer-events-none"
+              className="absolute inset-0 rounded-full border-2 animate-ping pointer-events-none"
             />
           )}
         {helperConfig.showHaloRing && (
@@ -1326,23 +1434,41 @@ export const FloatingVoiceCharacter: React.FC<FloatingVoiceCharacterProps> = ({
             aria-hidden="true"
             style={{
               boxShadow: !pausedByUser
-                ? `0 0 18px ${ringColor}, 0 8px 18px rgba(18, 22, 25, 0.22)`
-                : `0 6px 14px rgba(18, 22, 25, 0.14)`,
+                ? `0 6px 18px rgba(18, 22, 25, 0.16), 0 0 0 1px rgba(255,255,255,0.85)`
+                : `0 4px 12px rgba(18, 22, 25, 0.12)`,
               borderColor: ringColor,
             }}
-            className="absolute inset-0.5 rounded-full border-2 bg-white/95 transition-shadow duration-200 pointer-events-none"
+            className="absolute inset-0 rounded-full border-2 bg-white transition-shadow duration-200 pointer-events-none"
           />
         )}
-        <Character3DStage
-          mascotId={profile.mascotId}
-          mood={pausedByUser ? 'IDLE' : mood}
-          accentHex={accentHex}
-          ringHex={profile.ringHex}
-          size={stageSize}
-          interactive={false}
-          forceCssFallback={helperConfig.renderMode === 'css_lite'}
-          alt={profile.nameAr}
-          className="relative z-10 pointer-events-none"
+        <div
+          style={{ width: stageSize - 2, height: stageSize - 2 }}
+          className="relative z-10 rounded-full overflow-hidden flex items-center justify-center bg-[#F7F6F2] pointer-events-none"
+        >
+          <Character3DStage
+            mascotId={profile.mascotId}
+            mood={pausedByUser ? 'IDLE' : mood}
+            accentHex={accentHex}
+            ringHex={profile.ringHex}
+            size={stageSize - 2}
+            interactive={false}
+            circular
+            forceCssFallback={helperConfig.renderMode === 'css_lite'}
+            alt={profile.nameAr}
+            className="pointer-events-none"
+          />
+        </div>
+        <span
+          aria-hidden="true"
+          className={`absolute bottom-0.5 left-0.5 z-20 w-3 h-3 rounded-full border-2 border-white shadow-xs pointer-events-none ${
+            pausedByUser
+              ? 'bg-gray-400'
+              : mood === 'LISTENING'
+                ? 'bg-sky-400'
+                : mood === 'THINKING' || mood === 'SPEAKING'
+                  ? 'bg-amber-400'
+                  : 'bg-[#0E7C5B]'
+          }`}
         />
       </div>
     </div>

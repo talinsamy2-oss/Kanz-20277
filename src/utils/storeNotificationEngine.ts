@@ -266,7 +266,170 @@ export async function unsubscribeBrowserWebPush(params: {
   }
 }
 
-export function playNotificationChime(): void {
+export type NotificationTone =
+  | 'default'
+  | 'order'
+  | 'transport'
+  | 'healthcare'
+  | 'urgent';
+
+export interface NotificationAudioCandidate {
+  id?: string;
+  title?: string;
+  body?: string;
+  section?: string;
+  eventType?: string;
+  kind?: string;
+  type?: string;
+  priority?: 'normal' | 'high' | 'urgent';
+}
+
+export function resolveNotificationTone(
+  notif: NotificationAudioCandidate
+): NotificationTone {
+  const kind = String(notif.kind || notif.type || '').toLowerCase();
+  if (
+    notif.priority === 'urgent' ||
+    kind.includes('healthcare_call') ||
+    kind.includes('healthcare:call') ||
+    kind.includes('dispute')
+  ) {
+    return 'urgent';
+  }
+  if (
+    notif.section === 'healthcare' ||
+    notif.section === 'doctor' ||
+    notif.eventType === 'healthcare_activity' ||
+    kind.includes('healthcare')
+  ) {
+    return 'healthcare';
+  }
+  if (
+    notif.section === 'driver' ||
+    notif.section === 'transport' ||
+    notif.eventType === 'transport_activity' ||
+    kind.includes('transport')
+  ) {
+    return 'transport';
+  }
+  if (
+    notif.section === 'merchant' ||
+    notif.eventType === 'order_status' ||
+    kind.includes('order')
+  ) {
+    return 'order';
+  }
+  return 'default';
+}
+
+export function shouldSpeakNotification(
+  notif: NotificationAudioCandidate,
+  prefs?: {
+    enabled?: boolean;
+    voiceReadoutEnabled?: boolean;
+    voiceReadoutUrgentOnly?: boolean;
+  } | null
+): boolean {
+  if (!prefs) return false;
+  if (prefs.enabled === false) return false;
+  if (!prefs.voiceReadoutEnabled) return false;
+  if (prefs.voiceReadoutUrgentOnly) {
+    const tone = resolveNotificationTone(notif);
+    return (
+      notif.priority === 'urgent' ||
+      notif.priority === 'high' ||
+      tone === 'urgent' ||
+      tone === 'order' ||
+      tone === 'transport' ||
+      tone === 'healthcare'
+    );
+  }
+  return true;
+}
+
+export function buildSpokenNotificationText(
+  notif: NotificationAudioCandidate
+): string {
+  const clean = (value?: string) =>
+    String(value || '')
+      .replace(/https?:\/\/\S+/g, '')
+      .replace(/[\u200f\u200e]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const title = clean(notif.title);
+  const body = clean(notif.body);
+  const tone = resolveNotificationTone(notif);
+
+  let prefix = '';
+  if (tone === 'urgent') {
+    prefix = 'تنبيه عاجل: ';
+  } else if (tone === 'healthcare') {
+    prefix = 'تنبيه طبي: ';
+  } else if (tone === 'transport') {
+    prefix = 'تنبيه توصيل: ';
+  } else if (tone === 'order' && String(notif.kind || '').includes('created')) {
+    prefix = 'طلب جديد: ';
+  }
+
+  const combined =
+    body && !title.includes(body) ? `${prefix}${title}. ${body}` : `${prefix}${title || body}`;
+  return combined.slice(0, 220).trim();
+}
+
+export interface RoleNotificationSummary {
+  title: string;
+  subtitle: string;
+  badge: string;
+  highlights: string[];
+  sampleVoiceMessage: string;
+}
+
+export function getRoleNotificationSummary(
+  role?: string | null
+): RoleNotificationSummary {
+  switch (role) {
+    case 'driver':
+      return {
+        badge: 'وضع السائق والكابتن',
+        title: 'تنبيهات الرحلات والتوصيل الفورية',
+        subtitle: 'تصلك رحلات التوصيل والشحن القريبة مع قراءة صوتية واضحة أثناء القيادة دون الحاجة للنظر للشاشة.',
+        highlights: ['إشعار فوري لرحلات التوصيل القريبة', 'نغمة ثلاثية واضحة على الطريق', 'قراءة صوتية تلقائية للمسار والسعر'],
+        sampleVoiceMessage: 'تنبيه توصيل: طلب توصيل جاهز للاستلام بالقرب منك.',
+      };
+    case 'merchant':
+    case 'staff':
+      return {
+        badge: 'وضع التاجر والمتجر',
+        title: 'تنبيهات الطلبات الجديدة والتجهيز',
+        subtitle: 'لا يفوتك أي طلب جديد أو تأكيد دفع أو وصول كابتن للاستلام مع نغمة مميزة وقراءة صوتية فورية.',
+        highlights: ['تنبيه فوري للطلبات الجديدة', 'إشعار وصول الكابتن والحوالات', 'قراءة صوتية أثناء التغليف والتجهيز'],
+        sampleVoiceMessage: 'طلب جديد: وصل طلب عميل جديد إلى متجرك وهو بانتظار الاعتماد.',
+      };
+    case 'hospital':
+    case 'clinic':
+    case 'doctor':
+    case 'pharmacy':
+    case 'medical_wholesaler':
+      return {
+        badge: 'الوضع الطبي والمستشفيات',
+        title: 'تنبيهات المواعيد والاستشارات ومكالمات الفيديو',
+        subtitle: 'تزامن فوري للمواعيد الجديدة وتأكيدات الدفع والمكالمات المباشرة وطلبات التوريد الطبي.',
+        highlights: ['رنين عاجل لمكالمات الفيديو المباشرة', 'إشعار فوري لحجوزات المرضى والمدفوعات', 'قراءة صوتية لحالات الاستقبال والعيادات'],
+        sampleVoiceMessage: 'تنبيه طبي: لديك حجز موعد جديد في المنشأة بانتظار التأكيد.',
+      };
+    default:
+      return {
+        badge: 'وضع العميل والمتابعة',
+        title: 'تحديثات طلباتك وعروضك لحظة بلحظة',
+        subtitle: 'تابع تجهيز طلباتك ووصول الكابتن ومواعيدك الطبية وتخفيضات المتاجر التي تتابعها فور حدوثها.',
+        highlights: ['تتبع صوتي ومرئي لحالة الطلب', 'تأكيد فوري لمواعيد المستشفيات', 'تنبيهات التخفيضات للمتاجر المتابعة'],
+        sampleVoiceMessage: 'تنبيه من كنز اليمن: تم تفعيل القراءة الصوتية لتنبيهاتك بنجاح.',
+      };
+  }
+}
+
+export function playNotificationChime(tone: NotificationTone = 'default'): void {
   if (typeof window === 'undefined') return;
   try {
     const AudioCtx =
@@ -275,21 +438,182 @@ export function playNotificationChime(): void {
         .webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(660, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12);
-    gain.gain.setValueAtTime(0.06, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.26);
+    const now = ctx.currentTime;
+
+    const scheduleBeep = (
+      freqStart: number,
+      freqEnd: number,
+      startOffset: number,
+      duration: number,
+      volume: number,
+      type: OscillatorType = 'sine'
+    ) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, now + startOffset);
+      osc.frequency.exponentialRampToValueAtTime(
+        freqEnd,
+        now + startOffset + duration * 0.65
+      );
+      gain.gain.setValueAtTime(volume, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + duration + 0.02);
+    };
+
+    if (tone === 'urgent') {
+      scheduleBeep(880, 1046, 0, 0.16, 0.18, 'triangle');
+      scheduleBeep(880, 1046, 0.2, 0.16, 0.18, 'triangle');
+      scheduleBeep(1046, 1175, 0.4, 0.22, 0.18, 'triangle');
+    } else if (tone === 'transport') {
+      scheduleBeep(659, 880, 0, 0.12, 0.15, 'sine');
+      scheduleBeep(784, 988, 0.15, 0.12, 0.15, 'sine');
+      scheduleBeep(988, 1175, 0.3, 0.18, 0.15, 'sine');
+    } else if (tone === 'healthcare') {
+      scheduleBeep(587, 784, 0, 0.18, 0.14, 'sine');
+      scheduleBeep(784, 988, 0.22, 0.24, 0.14, 'sine');
+    } else if (tone === 'order') {
+      scheduleBeep(523, 659, 0, 0.14, 0.14, 'sine');
+      scheduleBeep(659, 880, 0.16, 0.22, 0.14, 'sine');
+    } else {
+      scheduleBeep(660, 880, 0, 0.22, 0.11, 'sine');
+    }
+
     window.setTimeout(() => {
       void ctx.close().catch(() => {});
-    }, 350);
+    }, 850);
   } catch {
     // Audio playback may be blocked until user interaction
   }
 }
+
+const spokenNotificationIds = new Set<string>();
+const voiceQueue: Array<{ text: string; rate: number; id?: string }> = [];
+let isProcessingVoiceQueue = false;
+let voiceQueueAbort: AbortController | null = null;
+
+function rememberSpokenId(id?: string): void {
+  if (!id) return;
+  spokenNotificationIds.add(id);
+  if (spokenNotificationIds.size > 200) {
+    const first = spokenNotificationIds.values().next().value;
+    if (first) spokenNotificationIds.delete(first);
+  }
+}
+
+export function hasNotificationBeenSpoken(id?: string): boolean {
+  return Boolean(id && spokenNotificationIds.has(id));
+}
+
+export function stopNotificationVoiceQueue(): void {
+  voiceQueue.length = 0;
+  if (voiceQueueAbort) {
+    voiceQueueAbort.abort();
+    voiceQueueAbort = null;
+  }
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+async function processVoiceQueue(options?: {
+  authHeaders?: () => Headers;
+}): Promise<void> {
+  if (isProcessingVoiceQueue || typeof window === 'undefined') return;
+  isProcessingVoiceQueue = true;
+
+  try {
+    const { playArabicSpeech } = await import('./arabicSpeechPlayer');
+    while (voiceQueue.length > 0) {
+      const next = voiceQueue.shift();
+      if (!next?.text) continue;
+      const controller = new AbortController();
+      voiceQueueAbort = controller;
+      try {
+        await playArabicSpeech({
+          text: next.text,
+          speechRate: next.rate,
+          signal: controller.signal,
+        });
+      } catch {
+        // Silently continue queue if a single announcement fails
+      } finally {
+        if (voiceQueueAbort === controller) {
+          voiceQueueAbort = null;
+        }
+      }
+    }
+  } catch {
+    // Dynamic import fallback ignored
+  } finally {
+    isProcessingVoiceQueue = false;
+  }
+}
+
+export function enqueueNotificationVoiceAnnouncement(
+  notif: NotificationAudioCandidate,
+  options?: {
+    rate?: number;
+    force?: boolean;
+    authHeaders?: () => Headers;
+  }
+): boolean {
+  if (typeof window === 'undefined') return false;
+  if (!options?.force && notif.id && spokenNotificationIds.has(notif.id)) {
+    return false;
+  }
+  const text = buildSpokenNotificationText(notif);
+  if (!text) return false;
+  if (!options?.force) {
+    rememberSpokenId(notif.id);
+  }
+  const rate = Math.min(1.4, Math.max(0.85, Number(options?.rate) || 1.1));
+  if (voiceQueue.length >= 5) {
+    voiceQueue.shift();
+  }
+  voiceQueue.push({ text, rate, id: notif.id });
+  void processVoiceQueue({ authHeaders: options?.authHeaders });
+  return true;
+}
+
+export async function testVoiceNotificationReadout(options?: {
+  message?: string;
+  role?: string | null;
+  rate?: number;
+  authHeaders?: () => Headers;
+}): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  try {
+    const { unlockArabicAudioPlayback } = await import('./arabicSpeechPlayer');
+    unlockArabicAudioPlayback();
+  } catch {
+    // ignore unlock error
+  }
+  const text =
+    options?.message ||
+    getRoleNotificationSummary(options?.role).sampleVoiceMessage;
+  playNotificationChime(
+    options?.role === 'driver'
+      ? 'transport'
+      : options?.role === 'merchant'
+        ? 'order'
+        : options?.role === 'hospital' ||
+            options?.role === 'clinic' ||
+            options?.role === 'doctor' ||
+            options?.role === 'pharmacy'
+          ? 'healthcare'
+          : 'default'
+  );
+  return enqueueNotificationVoiceAnnouncement(
+    { title: text, body: '' },
+    { rate: options?.rate, force: true, authHeaders: options?.authHeaders }
+  );
+}
+

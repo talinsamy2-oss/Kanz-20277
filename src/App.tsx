@@ -110,8 +110,13 @@ import {
   createDefaultNotificationPreferences,
 } from './utils/notificationEngine';
 import {
+  enqueueNotificationVoiceAnnouncement,
   playNotificationChime,
+  resolveNotificationTone,
+  shouldSpeakNotification,
   showMobileServiceWorkerNotification,
+  stopNotificationVoiceQueue,
+  testVoiceNotificationReadout,
 } from './utils/storeNotificationEngine';
 import { type AppSection } from './components/TopNavbar';
 import { AppWorkspaceShell } from './components/AppWorkspaceShell';
@@ -448,11 +453,86 @@ export default function App() {
   const [gmpBannerDismissed, setGmpBannerDismissed] = useState(false);
   const sessionTokenRef = useRef<string | null>(null);
   const lastSyncRevisionRef = useRef<number | null>(null);
+  const notificationPrefsRef = useRef<UserNotificationPreferences | undefined>(
+    undefined
+  );
+  const currentUserRef = useRef<PlatformUser | null>(null);
+  const seenNotificationIdsRef = useRef<Set<string>>(new Set());
+  const hasHydratedNotificationsRef = useRef(false);
+  const handleNavigateNotificationRef = useRef<
+    ((notif: RealtimeNotification) => void) | null
+  >(null);
   const appliedDeepLinkRef = useRef(false);
   const loadedScopeRevisionRef = useRef<Map<string, number>>(new Map());
   const etagByRequestKeyRef = useRef<Map<string, string>>(new Map());
   const rateLimitedUntilRef = useRef<number>(0);
   const inFlightStateScopeRef = useRef<Map<string, Promise<void>>>(new Map());
+
+  useEffect(() => {
+    notificationPrefsRef.current = state.notificationPreferences;
+  }, [state.notificationPreferences]);
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+    if (!currentUser) {
+      seenNotificationIdsRef.current.clear();
+      hasHydratedNotificationsRef.current = false;
+      stopNotificationVoiceQueue();
+    }
+  }, [currentUser]);
+
+  const triggerLiveNotificationFeedback = useCallback(
+    (notif: RealtimeNotification) => {
+      if (!notif?.id) return;
+      if (seenNotificationIdsRef.current.has(notif.id)) return;
+      seenNotificationIdsRef.current.add(notif.id);
+      if (seenNotificationIdsRef.current.size > 300) {
+        const first = seenNotificationIdsRef.current.values().next().value;
+        if (first) seenNotificationIdsRef.current.delete(first);
+      }
+
+      const prefs = notificationPrefsRef.current;
+      if (prefs?.enabled === false) return;
+
+      const tone = resolveNotificationTone(notif);
+      const isUrgent = tone === 'urgent';
+      const isImportant = tone === 'order' || tone === 'transport' || tone === 'healthcare';
+
+      notifySystem(
+        `${notif.title}: ${notif.body}`,
+        isUrgent ? 'warning' : isImportant ? 'info' : 'info',
+        isUrgent ? 10000 : isImportant ? 7000 : 5500,
+        {
+          actionLabel: 'فتح',
+          onAction: () => handleNavigateNotificationRef.current?.(notif),
+          onSpeak: () => {
+            void enqueueNotificationVoiceAnnouncement(notif, {
+              force: true,
+              rate: prefs?.voiceReadoutRate,
+            });
+          },
+        }
+      );
+
+      if (!prefs || prefs.soundEnabled !== false) {
+        playNotificationChime(tone);
+      }
+      if (shouldSpeakNotification(notif, prefs)) {
+        void enqueueNotificationVoiceAnnouncement(notif, {
+          rate: prefs?.voiceReadoutRate,
+        });
+      }
+      if (prefs?.mobilePushEnabled !== false) {
+        void showMobileServiceWorkerNotification({
+          title: notif.title,
+          body: notif.body,
+          url: buildNotificationDeepLinkUrl(notif),
+          tag: `kanz-${notif.id}`,
+        });
+      }
+    },
+    []
+  );
   const hasStaticGeoCachedRef = useRef<boolean>(Boolean(readCachedStaticGeo()));
   const activeSectionRef = useRef<AppSection>(activeSection);
   activeSectionRef.current = activeSection;
@@ -737,6 +817,25 @@ export default function App() {
                 preserveStableReference
               )
             );
+            if (Array.isArray(data.notifications)) {
+              const incomingList = data.notifications as RealtimeNotification[];
+              if (!hasHydratedNotificationsRef.current) {
+                incomingList.forEach((n) => {
+                  if (n?.id) seenNotificationIdsRef.current.add(n.id);
+                });
+                hasHydratedNotificationsRef.current = true;
+              } else {
+                const newlyArrived = incomingList
+                  .filter((n) => n?.id && !n.read && !seenNotificationIdsRef.current.has(n.id))
+                  .slice(0, 3);
+                newlyArrived.reverse().forEach((n) => {
+                  triggerLiveNotificationFeedback(n);
+                });
+              }
+            }
+            if (data.notificationPreferences) {
+              notificationPrefsRef.current = data.notificationPreferences;
+            }
 
             setLastSyncedAt(
               new Date().toLocaleTimeString('en-GB', {
@@ -884,24 +983,7 @@ export default function App() {
               notifications: [notif, ...currentList].slice(0, 120),
             };
           });
-          const notifType = (notif as { type?: string }).type;
-          notifySystem(
-            `${notif.title}: ${notif.body}`,
-            notifType === 'healthcare_call' ? 'warning' : 'info',
-            notifType === 'healthcare_call' ? 9000 : undefined
-          );
-          const prefs = state.notificationPreferences;
-          if (!prefs || prefs.soundEnabled !== false) {
-            playNotificationChime();
-          }
-          if (prefs?.mobilePushEnabled !== false) {
-            void showMobileServiceWorkerNotification({
-              title: notif.title,
-              body: notif.body,
-              url: buildNotificationDeepLinkUrl(notif),
-              tag: `kanz-${notif.id}`,
-            });
-          }
+          triggerLiveNotificationFeedback(notif);
           return;
         }
       }
@@ -1722,10 +1804,42 @@ export default function App() {
       preferences?: UserNotificationPreferences;
     };
     if (data.preferences) {
+      notificationPrefsRef.current = data.preferences;
       setState((prev) => ({
         ...prev,
         notificationPreferences: data.preferences,
       }));
+    }
+  };
+
+  const handleToggleVoiceAlerts = async () => {
+    const current = notificationPrefsRef.current;
+    const nextEnabled = !current?.voiceReadoutEnabled;
+    if (!nextEnabled) {
+      stopNotificationVoiceQueue();
+    } else {
+      void testVoiceNotificationReadout({
+        role: currentUserRef.current?.role,
+        rate: current?.voiceReadoutRate,
+        message: 'تم تفعيل القراءة الصوتية الفورية للتنبيهات.',
+        authHeaders: () => authHeaders(),
+      });
+    }
+    try {
+      await handleSaveNotificationPreferences({
+        enabled: true,
+        soundEnabled: true,
+        voiceReadoutEnabled: nextEnabled,
+      });
+      notifySystem(
+        nextEnabled
+          ? 'تم تفعيل القراءة الصوتية الفورية للتنبيهات ومزامنتها.'
+          : 'تم إيقاف القراءة الصوتية التلقائية للتنبيهات.',
+        nextEnabled ? 'success' : 'info',
+        3500
+      );
+    } catch {
+      notifySystem('تعذر حفظ إعداد الصوت حالياً.', 'error');
     }
   };
 
@@ -1835,6 +1949,7 @@ export default function App() {
       setActiveSection(targetSection);
     }
   };
+  handleNavigateNotificationRef.current = handleNavigateNotification;
 
   const handleRequestCraftQuote = async (payload: {
     storeId: string;
@@ -2840,6 +2955,8 @@ export default function App() {
           unreadNotificationsCount={
             (state.notifications || []).filter((n) => !n.read).length
           }
+          voiceAlertsEnabled={Boolean(state.notificationPreferences?.voiceReadoutEnabled)}
+          onToggleVoiceAlerts={() => void handleToggleVoiceAlerts()}
           onOpenRoleGuide={handleOpenRoleGuide}
           liteMode={liteMode}
           onToggleLiteMode={() => setLiteMode((v) => !v)}
@@ -2868,9 +2985,9 @@ export default function App() {
           displayPrefs.bottomNavEnabled
             ? displayPrefs.bottomNavDesktopVisible &&
               activeShellMode.id !== 'floating_dock'
-              ? 'pb-28 md:pb-24'
-              : 'pb-28 md:pb-12'
-            : 'pb-10'
+              ? 'pb-32 lg:pb-24'
+              : 'pb-32 lg:pb-12'
+            : 'pb-20 lg:pb-10'
         }
       >
         {loading && state.stores.length === 0 ? (
@@ -3134,8 +3251,16 @@ export default function App() {
                   setSelectedOrderId(orderId);
                   setActiveSection('tracking');
                 }}
+                onNavigateSection={setActiveSection}
                 activeCurrency={activeCurrency}
                 onChangeCurrency={handleChangeCurrency}
+                notifications={state.notifications || []}
+                voiceAlertsEnabled={Boolean(state.notificationPreferences?.voiceReadoutEnabled)}
+                voiceReadoutRate={state.notificationPreferences?.voiceReadoutRate}
+                onToggleVoiceAlerts={() => void handleToggleVoiceAlerts()}
+                onMarkNotificationRead={handleMarkNotificationRead}
+                onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+                onOpenNotificationsCenter={() => setStoreNotificationsOpen(true)}
               />
             )}
 
@@ -3268,6 +3393,7 @@ export default function App() {
                 onFetchOtpQueue={handleFetchOtpQueue}
                 onAcknowledgeDocument={handleAcknowledgeDocument}
                 directTransportRequests={state.directTransportRequests}
+                transportBids={state.transportBids}
                 harajListings={state.harajListings}
                 harajReports={state.harajReports}
                 onModerateHarajReport={handleModerateHarajReport}

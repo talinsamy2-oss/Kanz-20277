@@ -159,10 +159,10 @@ export function createStaticCompressionMiddleware(distPath: string) {
           encoding === 'br'
             ? zlib.brotliCompressSync(raw, {
                 params: {
-                  [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
+                  [zlib.constants.BROTLI_PARAM_QUALITY]: 4,
                 },
               })
-            : zlib.gzipSync(raw, { level: 6 });
+            : zlib.gzipSync(raw, { level: 5 });
         if (compressed.length >= raw.length) {
           next();
           return;

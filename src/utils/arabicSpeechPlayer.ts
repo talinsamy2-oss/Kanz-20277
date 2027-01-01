@@ -50,7 +50,9 @@ export interface ArabicSpeechRequest {
   speechRate?: number;
   pitch?: number; // 0.60 (deep male) to 1.35 (bright female)
   gender?: VoiceGender; // 'male' | 'female'
-  speechEngine?: VoiceSpeechEngine; // 'lahgtna_omnivoice' | 'auto_hybrid' | 'native_neural' | 'dsp_acoustic'
+  speechEngine?: VoiceSpeechEngine; // 'lahgtna_omnivoice' | 'auto_hybrid' | 'native_neural' | 'dsp_acoustic' | 'azure_preferred' | 'gemini_preferred' | 'piper_preferred' | 'custom_order'
+  speechEngineOrder?: Array<'azure' | 'gemini' | 'piper' | 'browser'>;
+  bypassCache?: boolean;
   preferGeminiNeural?: boolean;
   publicFallbackOnly?: boolean;
   section?: string;
@@ -1078,8 +1080,9 @@ export async function playArabicSpeech(
 
   const engineMode = req.speechEngine || 'lahgtna_omnivoice';
   const preferGemFlag = req.preferGeminiNeural === false ? 'nogem' : 'gem';
-  const cacheKey = `tts_v6_ar_${cleanedText}_${req.voiceName || 'Charon'}_${req.dialect || 'yemeni_balanced'}_${req.section || 'default'}_${resolvedGender}_${engineMode}_${preferGemFlag}_${req.ttsModel || 'gemini-3.8-flash-tts'}_${timbre.speechRate}`;
-  const cachedEntry = getLocalCachedAudioEntry(cacheKey);
+  const engineOrderKey = Array.isArray(req.speechEngineOrder) ? req.speechEngineOrder.join('-') : 'def';
+  const cacheKey = `tts_v7_ar_${cleanedText}_${req.voiceName || 'Charon'}_${req.dialect || 'yemeni_balanced'}_${req.section || 'default'}_${resolvedGender}_${engineMode}_${engineOrderKey}_${preferGemFlag}_${req.ttsModel || 'gemini-3.8-flash-tts'}_${timbre.speechRate}`;
+  const cachedEntry = req.bypassCache ? null : getLocalCachedAudioEntry(cacheKey);
   const localClips = cachedEntry?.base64 ? [cachedEntry.base64] : [];
 
   if (localClips.length > 0 && cachedEntry) {
@@ -1235,6 +1238,9 @@ export async function playArabicSpeech(
             section: req.section,
             ttsModel: req.ttsModel || 'gemini-3.8-flash-tts',
             speechRate: timbre.speechRate,
+            speechEngine: req.speechEngine,
+            speechEngineOrder: req.speechEngineOrder,
+            bypassCache: Boolean(req.bypassCache),
             ...(typeof req.preferGeminiNeural === 'boolean'
               ? { preferGeminiNeural: req.preferGeminiNeural }
               : {}),

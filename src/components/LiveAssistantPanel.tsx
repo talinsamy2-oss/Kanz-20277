@@ -489,17 +489,24 @@ export const LiveAssistantPanel: React.FC<LiveAssistantPanelProps> = ({
       try {
         const sectionKey = activeScreen || 'storefront';
         const sectionVoice = resolveCharacterVoiceProfile(sectionKey);
+        const resolvedVoiceName =
+          activeAiSettings.voiceName || sectionVoice.voiceName;
+        const resolvedGender: 'male' | 'female' =
+          resolvedVoiceName === 'Kore' || resolvedVoiceName === 'Zephyr'
+            ? 'female'
+            : 'male';
         await playArabicSpeech({
           text: clean,
           personaId: activePersona.id,
-          voiceName: sectionVoice.voiceName,
-          dialect: 'yemeni_balanced',
+          voiceName: resolvedVoiceName,
+          dialect: activeAiSettings.dialect || 'yemeni_balanced',
           section: sectionKey,
-          ttsModel: 'gemini-3.8-flash-tts',
-          speechRate: getStoredVoiceSpeed(),
-          gender: sectionVoice.gender,
-          speechEngine: 'auto_hybrid',
-          preferGeminiNeural: activeAiSettings.useServerGeminiTts,
+          ttsModel: activeAiSettings.ttsModel || 'gemini-3.8-flash-tts',
+          speechRate: getStoredVoiceSpeed() || activeAiSettings.defaultRate || 1.0,
+          gender: resolvedGender,
+          speechEngine: activeAiSettings.speechEngine || 'gemini_preferred',
+          speechEngineOrder: activeAiSettings.speechEngineOrder,
+          preferGeminiNeural: activeAiSettings.useServerGeminiTts !== false,
           publicFallbackOnly: isGuestVisitor,
           signal: controller.signal,
           onAudioElement: (el) => {

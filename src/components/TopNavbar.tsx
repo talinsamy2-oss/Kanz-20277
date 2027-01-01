@@ -158,7 +158,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = React.memo(({
         {/* Zone 2: Desktop Navigation Links */}
         <nav
           aria-label="التنقل الرئيسي"
-          className="hidden md:flex items-center gap-2.5 lg:gap-3 xl:gap-3.5 text-xs xl:text-[13px] font-medium min-w-0 overflow-x-auto no-scrollbar"
+          className="hidden lg:flex items-center gap-2.5 xl:gap-3.5 text-xs xl:text-[13px] font-medium min-w-0 overflow-x-auto no-scrollbar"
         >
           {visibleNavItems.map((item) => {
             const isActive =
@@ -244,15 +244,15 @@ export const TopNavbar: React.FC<TopNavbarProps> = React.memo(({
               aria-pressed={easyMode}
               title="الوضع الميسّر لكبار السن وذوي التعليم المحدود"
               aria-label="الوضع الميسّر"
-              className={`inline-flex items-center gap-1 px-2 sm:px-3 py-2 min-h-[42px] sm:min-h-[44px] text-[11px] sm:text-xs font-extrabold border rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0E7C5B] ${
+              className={`inline-flex items-center justify-center gap-1 px-2 sm:px-3 py-2 min-h-[42px] sm:min-h-[44px] min-w-[42px] text-[11px] sm:text-xs font-extrabold border rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0E7C5B] ${
                 easyMode
                   ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
                   : 'bg-[#ECFDF5] text-[#065F46] border-[#0E7C5B]/40 hover:bg-[#D1FAE5]'
               }`}
             >
               <HeartHandshake className="w-4 h-4 shrink-0" />
-              <span className="sm:hidden">{easyMode ? 'ميسّر ✓' : 'ميسّر'}</span>
-              <span className="hidden sm:inline">{easyMode ? 'الوضع الميسّر ✓' : 'الوضع الميسّر'}</span>
+              <span className="hidden sm:inline lg:hidden">{easyMode ? 'ميسّر ✓' : 'ميسّر'}</span>
+              <span className="hidden lg:inline">{easyMode ? 'الوضع الميسّر ✓' : 'الوضع الميسّر'}</span>
             </button>
           )}
           {onOpenEnhancements && (
@@ -261,10 +261,10 @@ export const TopNavbar: React.FC<TopNavbarProps> = React.memo(({
               onClick={onOpenEnhancements}
               title="مركز التطوير والخدمات الذكية"
               aria-label="مركز الخدمات الذكية"
-              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] text-xs font-bold bg-[#0E7C5B]/10 text-[#0E7C5B] border border-[#0E7C5B]/30 rounded-xl hover:bg-[#0E7C5B]/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden lg:inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-2 min-h-[44px] text-xs font-bold bg-[#0E7C5B]/10 text-[#0E7C5B] border border-[#0E7C5B]/30 rounded-xl hover:bg-[#0E7C5B]/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Compass className="w-4 h-4 shrink-0" />
-              <span>خدمات ذكية</span>
+              <span className="hidden xl:inline">خدمات ذكية</span>
             </button>
           )}
           <AndroidApkNavButton isAdmin={currentUser?.role === 'admin' || currentUser?.role === 'staff'} />

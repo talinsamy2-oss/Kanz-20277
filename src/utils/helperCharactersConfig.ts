@@ -156,16 +156,16 @@ export const DEFAULT_HELPER_CHARACTERS_CONFIG: HelperCharactersAdminConfig = {
   reactToOrderDeltas: true,
   idleTimeoutSeconds: 45,
   reactionCooldownSec: 60,
-  characterSizePx: 88,
-  mobileCharacterSizePx: 76,
+  characterSizePx: 60,
+  mobileCharacterSizePx: 52,
   speechSpeed: 1.08,
   speechPitch: 1.0,
   speechLang: 'ar-YE',
   responseStyle: 'concise',
-  defaultSide: 'left',
-  anchorPreset: 'bottom-left',
+  defaultSide: 'right',
+  anchorPreset: 'bottom-right',
   offsetXPx: 16,
-  defaultBottomPx: 80,
+  defaultBottomPx: 20,
   allowUserDrag: true,
   opacity: 1.0,
   showHaloRing: true,
@@ -242,9 +242,20 @@ export function sanitizeHelperCharactersConfig(
       ? 'bottom-right'
       : 'bottom-left';
 
+  const isUntouchedLegacyDefault =
+    src.characterSizePx === 88 &&
+    src.mobileCharacterSizePx === 76 &&
+    (src.anchorPreset === 'bottom-left' || src.anchorPreset === undefined) &&
+    src.defaultBottomPx === 80;
+
+  if (isUntouchedLegacyDefault) {
+    anchorPreset = DEFAULT_HELPER_CHARACTERS_CONFIG.anchorPreset;
+  }
+
   // Keep defaultSide synced with anchorPreset if caller only updated anchorPreset
   const derivedSide: 'left' | 'right' = anchorPreset.endsWith('right') ? 'right' : 'left';
   if (
+    !isUntouchedLegacyDefault &&
     src.defaultSide &&
     !src.anchorPreset &&
     (src.defaultSide === 'right' || src.defaultSide === 'left')
@@ -309,22 +320,26 @@ export function sanitizeHelperCharactersConfig(
         DEFAULT_HELPER_CHARACTERS_CONFIG.reactionCooldownSec
       )
     ),
-    characterSizePx: Math.round(
-      clamp(
-        src.characterSizePx ?? DEFAULT_HELPER_CHARACTERS_CONFIG.characterSizePx,
-        72,
-        128,
-        DEFAULT_HELPER_CHARACTERS_CONFIG.characterSizePx
-      )
-    ),
-    mobileCharacterSizePx: Math.round(
-      clamp(
-        src.mobileCharacterSizePx ?? DEFAULT_HELPER_CHARACTERS_CONFIG.mobileCharacterSizePx,
-        64,
-        112,
-        DEFAULT_HELPER_CHARACTERS_CONFIG.mobileCharacterSizePx
-      )
-    ),
+    characterSizePx: isUntouchedLegacyDefault
+      ? DEFAULT_HELPER_CHARACTERS_CONFIG.characterSizePx
+      : Math.round(
+          clamp(
+            src.characterSizePx ?? DEFAULT_HELPER_CHARACTERS_CONFIG.characterSizePx,
+            48,
+            128,
+            DEFAULT_HELPER_CHARACTERS_CONFIG.characterSizePx
+          )
+        ),
+    mobileCharacterSizePx: isUntouchedLegacyDefault
+      ? DEFAULT_HELPER_CHARACTERS_CONFIG.mobileCharacterSizePx
+      : Math.round(
+          clamp(
+            src.mobileCharacterSizePx ?? DEFAULT_HELPER_CHARACTERS_CONFIG.mobileCharacterSizePx,
+            44,
+            112,
+            DEFAULT_HELPER_CHARACTERS_CONFIG.mobileCharacterSizePx
+          )
+        ),
     speechSpeed: Number(
       clamp(
         src.speechSpeed ?? DEFAULT_HELPER_CHARACTERS_CONFIG.speechSpeed,
@@ -349,7 +364,11 @@ export function sanitizeHelperCharactersConfig(
       typeof src.responseStyle === 'string' && VALID_STYLES.has(src.responseStyle)
         ? (src.responseStyle as HelperResponseStyle)
         : DEFAULT_HELPER_CHARACTERS_CONFIG.responseStyle,
-    defaultSide: src.anchorPreset ? derivedSide : fallbackSide,
+    defaultSide: isUntouchedLegacyDefault
+      ? DEFAULT_HELPER_CHARACTERS_CONFIG.defaultSide
+      : src.anchorPreset
+        ? derivedSide
+        : fallbackSide,
     anchorPreset,
     offsetXPx: Math.round(
       clamp(
@@ -359,14 +378,16 @@ export function sanitizeHelperCharactersConfig(
         DEFAULT_HELPER_CHARACTERS_CONFIG.offsetXPx
       )
     ),
-    defaultBottomPx: Math.round(
-      clamp(
-        src.defaultBottomPx ?? DEFAULT_HELPER_CHARACTERS_CONFIG.defaultBottomPx,
-        16,
-        180,
-        DEFAULT_HELPER_CHARACTERS_CONFIG.defaultBottomPx
-      )
-    ),
+    defaultBottomPx: isUntouchedLegacyDefault
+      ? DEFAULT_HELPER_CHARACTERS_CONFIG.defaultBottomPx
+      : Math.round(
+          clamp(
+            src.defaultBottomPx ?? DEFAULT_HELPER_CHARACTERS_CONFIG.defaultBottomPx,
+            16,
+            180,
+            DEFAULT_HELPER_CHARACTERS_CONFIG.defaultBottomPx
+          )
+        ),
     allowUserDrag:
       typeof src.allowUserDrag === 'boolean'
         ? src.allowUserDrag
@@ -455,6 +476,99 @@ export function computeCharacterAnchorStyle(
     style.bottom = `${config.defaultBottomPx}px`;
   }
   return style;
+}
+
+export interface FloatingAssistantAnchorInput {
+  config: HelperCharactersAdminConfig;
+  isMobile: boolean;
+  hasMobileBottomNav: boolean;
+  hasRightSidebarRail?: boolean;
+  mobileBottomNavHeightPx?: number;
+  cartRect?: {
+    side: 'left' | 'right';
+    bottomPx: number;
+    heightPx: number;
+  } | null;
+}
+
+export interface FloatingAssistantAnchorResult {
+  style: Record<string, string>;
+  side: 'left' | 'right';
+  isTopHalf: boolean;
+  bottomPx: number;
+}
+
+/**
+ * Computes responsive, collision-free viewport anchoring for the floating
+ * voice assistant so it stays clear of the mobile bottom navigation bar,
+ * avoids the right desktop sidebar rail, and cleanly stacks above the
+ * floating shopping cart whenever both share the same bottom corner.
+ */
+export function resolveFloatingAssistantAnchorStyle(
+  input: FloatingAssistantAnchorInput
+): FloatingAssistantAnchorResult {
+  const {
+    config,
+    isMobile,
+    hasMobileBottomNav,
+    hasRightSidebarRail = false,
+    mobileBottomNavHeightPx = 64,
+    cartRect = null,
+  } = input;
+
+  const isTop = config.anchorPreset.startsWith('top-');
+  const isMid = config.anchorPreset.startsWith('mid-');
+  let side: 'left' | 'right' = config.anchorPreset.endsWith('right') ? 'right' : 'left';
+
+  // On desktop workspace layouts with a docked right navigation rail, avoid
+  // floating over the sidebar or awkwardly mid-screen by docking on the left rail.
+  if (!isMobile && hasRightSidebarRail && side === 'right' && !isMid) {
+    side = 'left';
+  }
+
+  // Keep tight, symmetric corner alignment on mobile and desktop.
+  const horizontalPx = isMobile
+    ? Math.max(8, Math.min(20, config.offsetXPx === 16 ? 12 : config.offsetXPx))
+    : config.offsetXPx;
+
+  if (isTop) {
+    const topPx = Math.max(16, Math.min(200, config.defaultBottomPx));
+    return {
+      style: { [side]: `${horizontalPx}px`, top: `${topPx}px` },
+      side,
+      isTopHalf: true,
+      bottomPx: 0,
+    };
+  }
+
+  if (isMid) {
+    return {
+      style: { [side]: `${horizontalPx}px`, top: '50%', transform: 'translateY(-50%)' },
+      side,
+      isTopHalf: false,
+      bottomPx: 0,
+    };
+  }
+
+  const baseBottomPx = hasMobileBottomNav
+    ? Math.max(mobileBottomNavHeightPx + 12, config.defaultBottomPx + 56)
+    : config.defaultBottomPx;
+
+  let resolvedBottomPx = baseBottomPx;
+  if (cartRect && cartRect.side === side) {
+    const gapPx = isMobile ? 10 : 12;
+    const minAboveCart = Math.ceil(cartRect.bottomPx + cartRect.heightPx + gapPx);
+    if (resolvedBottomPx < minAboveCart) {
+      resolvedBottomPx = minAboveCart;
+    }
+  }
+
+  return {
+    style: { [side]: `${horizontalPx}px`, bottom: `${resolvedBottomPx}px` },
+    side,
+    isTopHalf: false,
+    bottomPx: resolvedBottomPx,
+  };
 }
 
 export function normalizeArabicVoiceText(input: string): string {

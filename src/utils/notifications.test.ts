@@ -12,10 +12,18 @@ import {
   buildNotificationDeepLinkUrl,
   canUserAccessNotificationSection,
   createDefaultNotificationPreferences,
+  mapLegacyNotificationEventType,
+  migrateNotificationPreferences,
   sanitizeNotificationPreferences,
   shouldNotifyUser,
   toggleFollowedTarget,
 } from './notificationEngine';
+import {
+  buildSpokenNotificationText,
+  getRoleNotificationSummary,
+  resolveNotificationTone,
+  shouldSpeakNotification,
+} from './storeNotificationEngine';
 import type {
   PlatformUser,
   ProductItem,
@@ -572,3 +580,106 @@ test('HTTP integration: cross-section push preferences, store/product following,
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('notificationEngine: migrates legacy v1 prefs to include healthcare/doctor/healthcare_activity and maps legacy event types', () => {
+  const legacyPrefs = {
+    userId: 'u-hospital-1',
+    enabled: true,
+    mobilePushEnabled: true,
+    soundEnabled: true,
+    enabledSections: ['storefront', 'tracking'] as any,
+    enabledEventTypes: ['order_status', 'system_alert'] as any,
+    followedStores: [],
+    followedProducts: [],
+    updatedAt: new Date().toISOString(),
+  };
+
+  const { prefs, migrated } = migrateNotificationPreferences(legacyPrefs);
+  assert.equal(migrated, true);
+  assert.ok(prefs.enabledSections.includes('healthcare'));
+  assert.ok(prefs.enabledSections.includes('doctor'));
+  assert.ok(prefs.enabledEventTypes.includes('healthcare_activity'));
+  assert.equal(prefs.schemaVersion, 2);
+
+  // Calling migrate again is idempotent
+  const second = migrateNotificationPreferences(prefs);
+  assert.equal(second.migrated, false);
+
+  assert.equal(mapLegacyNotificationEventType('healthcare_call'), 'healthcare_activity');
+  assert.equal(mapLegacyNotificationEventType('healthcare_appointment'), 'healthcare_activity');
+  assert.equal(mapLegacyNotificationEventType('healthcare_message'), 'chat_message');
+  assert.equal(mapLegacyNotificationEventType('price_drop'), 'price_update');
+  assert.equal(mapLegacyNotificationEventType('new_offer'), 'offer_discount');
+
+  // Verify doctor/hospital access to healthcare & doctor sections
+  const doctorUser = {
+    id: 'doc-1',
+    role: 'doctor',
+    accountStatus: 'active',
+    permissions: [],
+  } as any;
+  assert.equal(canUserAccessNotificationSection(doctorUser, 'healthcare'), true);
+  assert.equal(canUserAccessNotificationSection(doctorUser, 'doctor'), true);
+});
+
+test('storeNotificationEngine: resolves role tones, formats spoken Arabic alerts, and respects voice readout toggles', () => {
+  const urgentCall = {
+    id: 'n-call-1',
+    section: 'doctor',
+    eventType: 'healthcare_activity',
+    kind: 'healthcare_call',
+    priority: 'urgent' as const,
+    title: 'مكالمة فيديو مباشرة',
+    body: 'المريض أحمد يدعوك للدخول https://example.com/room',
+  };
+  assert.equal(resolveNotificationTone(urgentCall), 'urgent');
+  const spoken = buildSpokenNotificationText(urgentCall);
+  assert.ok(spoken.startsWith('تنبيه عاجل: '));
+  assert.ok(!spoken.includes('https://'), 'URLs must be stripped from spoken text');
+
+  const driverTrip = {
+    id: 'n-trip-1',
+    section: 'driver',
+    eventType: 'transport_activity',
+    kind: 'transport:dispatched',
+    priority: 'high' as const,
+    title: 'رحلة توصيل جاهزة',
+    body: 'استلام من شارع حدة',
+  };
+  assert.equal(resolveNotificationTone(driverTrip), 'transport');
+  assert.equal(
+    shouldSpeakNotification(driverTrip, { enabled: true, voiceReadoutEnabled: false }),
+    false
+  );
+  assert.equal(
+    shouldSpeakNotification(driverTrip, {
+      enabled: true,
+      voiceReadoutEnabled: true,
+      voiceReadoutUrgentOnly: true,
+    }),
+    true
+  );
+
+  const infoAlert = {
+    id: 'n-info-1',
+    section: 'storefront',
+    eventType: 'new_product',
+    priority: 'normal' as const,
+    title: 'منتج جديد',
+    body: 'تمت إضافة صنف',
+  };
+  assert.equal(
+    shouldSpeakNotification(infoAlert, {
+      enabled: true,
+      voiceReadoutEnabled: true,
+      voiceReadoutUrgentOnly: true,
+    }),
+    false
+  );
+
+  assert.equal(getRoleNotificationSummary('driver').badge, 'وضع السائق والكابتن');
+  assert.equal(getRoleNotificationSummary('merchant').badge, 'وضع التاجر والمتجر');
+  assert.equal(getRoleNotificationSummary('hospital').badge, 'الوضع الطبي والمستشفيات');
+  assert.equal(getRoleNotificationSummary('customer').badge, 'وضع العميل والمتابعة');
+});
+

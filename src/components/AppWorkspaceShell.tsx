@@ -25,6 +25,8 @@ import {
   Tag,
   Truck,
   UserCheck,
+  Volume2,
+  VolumeX,
   Wrench,
   X,
   Zap,
@@ -72,6 +74,8 @@ interface AppWorkspaceShellProps {
   onOpenAiAssistant: () => void;
   onOpenStoreNotifications?: () => void;
   unreadNotificationsCount?: number;
+  voiceAlertsEnabled?: boolean;
+  onToggleVoiceAlerts?: () => void;
   onOpenEnhancements?: () => void;
   onOpenRoleGuide?: (tab?: 'current' | 'role' | 'all') => void;
   liteMode: boolean;
@@ -107,6 +111,8 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
   onOpenAiAssistant,
   onOpenStoreNotifications,
   unreadNotificationsCount = 0,
+  voiceAlertsEnabled = false,
+  onToggleVoiceAlerts,
   onOpenEnhancements,
   onOpenRoleGuide,
   liteMode,
@@ -528,6 +534,41 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         <Zap className="w-3.5 h-3.5 shrink-0" />
         <span className="hidden xl:inline">وضع سريع</span>
       </button>
+      {onToggleVoiceAlerts && (
+        <button
+          type="button"
+          data-testid="toggle-voice-alerts-btn"
+          onClick={onToggleVoiceAlerts}
+          aria-pressed={voiceAlertsEnabled}
+          title={
+            voiceAlertsEnabled
+              ? 'إيقاف القراءة الصوتية الفورية للتنبيهات'
+              : 'تفعيل القراءة الصوتية الفورية للتنبيهات'
+          }
+          aria-label={
+            voiceAlertsEnabled
+              ? 'إيقاف القراءة الصوتية للتنبيهات'
+              : 'تفعيل القراءة الصوتية للتنبيهات'
+          }
+          className={`relative p-2 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+            voiceAlertsEnabled
+              ? 'bg-emerald-50 border-[#0E7C5B]/50 text-[#0E7C5B]'
+              : 'kanz-theme-surface border text-[#6B7280] hover:opacity-90'
+          }`}
+        >
+          {voiceAlertsEnabled ? (
+            <>
+              <Volume2 className="w-4 h-4" />
+              <span
+                aria-hidden="true"
+                className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 animate-pulse"
+              />
+            </>
+          ) : (
+            <VolumeX className="w-4 h-4" />
+          )}
+        </button>
+      )}
       {onOpenStoreNotifications && (
         <button
           type="button"
@@ -565,15 +606,15 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
           aria-pressed={easyMode}
           title="الوضع الميسّر لكبار السن وذوي التعليم المحدود"
           aria-label="الوضع الميسّر"
-          className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-2 min-h-[40px] text-[11px] sm:text-xs font-extrabold border rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+          className={`inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 py-2 min-h-[40px] min-w-[40px] text-[11px] sm:text-xs font-extrabold border rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             easyMode
               ? 'bg-[#0E7C5B] text-white border-[#0E7C5B]'
               : 'bg-[#ECFDF5] text-[#065F46] border-[#0E7C5B]/40'
           }`}
         >
           <HeartHandshake className="w-4 h-4 shrink-0" />
-          <span className="sm:hidden">{easyMode ? 'ميسّر ✓' : 'ميسّر'}</span>
-          <span className="hidden sm:inline">{easyMode ? 'الوضع الميسّر ✓' : 'الوضع الميسّر'}</span>
+          <span className="hidden sm:inline lg:hidden">{easyMode ? 'ميسّر ✓' : 'ميسّر'}</span>
+          <span className="hidden lg:inline">{easyMode ? 'الوضع الميسّر ✓' : 'الوضع الميسّر'}</span>
         </button>
       )}
       <ApkDownloadButton apkUrl={apkDownloadUrl} compactMobile />
@@ -1063,7 +1104,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
     shellMode === 'floating_dock' ? (
         <div
           data-testid="app-floating-dock"
-          className="no-print hidden md:flex fixed bottom-3 left-1/2 -translate-x-1/2 z-40 items-center gap-1.5"
+          className="no-print hidden lg:flex fixed bottom-3 left-1/2 -translate-x-1/2 z-40 items-center gap-1.5"
         >
           {focusBarHidden ? (
             <button
@@ -1197,7 +1238,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
         {/* Tier 2: Crisp 44px Segmented Portal Rail */}
         <nav
           aria-label="شريط بوابات المنصة"
-          className="hidden md:block border-t h-11"
+          className="hidden lg:block border-t h-11"
           style={{
             borderColor: surfaceTheme.borderColor,
             backgroundColor: surfaceTheme.surfaceMutedBg,
@@ -1257,7 +1298,7 @@ export const AppWorkspaceShell: React.FC<AppWorkspaceShellProps> = ({
               shellMode === 'floating_dock'
                 ? focusBarHidden
                   ? 'pb-4'
-                  : 'md:pb-20'
+                  : 'lg:pb-20'
                 : ''
             }`}
           >
